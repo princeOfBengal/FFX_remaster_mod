@@ -1,0 +1,47 @@
+{
+  "depotManifest": "1235377778411650212",
+  "recorded": "2026-12-01",
+  "files": {
+    "FFX.exe": {
+      "size": 10687744,
+      "sha256": "0537B2A1047F3266E73495CD4E35F63F0777F4231D417699F979954686DA686D"
+    },
+    "FFX-2.exe": {
+      "size": 12281600,
+      "sha256": "6EA7F142F129A43BDAEA7EAABDA4477A9057E60D12FDAE367530C63E9A14CD69"
+    },
+    "FFX&X-2_Will.exe": {
+      "size": 10641152,
+      "sha256": "18E1B899A091A1A21F0732EAB8A49F7067E5347CB442DC35D5910BB23652D123"
+    },
+    "FFX&X-2_LAUNCHER.exe": {
+      "size": 1550592,
+      "sha256": "BE63D566DB4222856F7B95CC4C4789BC9F6105EDA2FBD3BA56F10521DB9EFE91"
+    },
+    "steam_api.dll": {
+      "size": 145600,
+      "sha256": "025A1FD2B3E81A1A3D474B1707E3696CBC1A0FF2DEE65C4F74B186E688F01EC9"
+    },
+    "fmodex.dll": {
+      "size": 1263104,
+      "sha256": "85664452F2EF04E8A2E2BFAC13D7FBC33515CF5D1291C1A43D63F2E1CED5CCE3"
+    },
+    "fmod_event.dll": {
+      "size": 417792,
+      "sha256": "095FEC863C0FE5268E9C5854F02540367A2EDB79BF5BE834BAB1CA12DB5BAD5D"
+    },
+    "iggy_w32.dll": {
+      "size": 860672,
+      "sha256": "8FF2AF46CB90B70B8453BB03AD5524247143B203D0FDD74319C4549169FBFBBA"
+    },
+    "data\\FFX_Data.vbf": {
+      "size": 20701622962
+    },
+    "data\\FFX2_Data.vbf": {
+      "size": 17867755892
+    },
+    "data\\metamenu.vbf": {
+      "size": 21709755
+    }
+  }
+}

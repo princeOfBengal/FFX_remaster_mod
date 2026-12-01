@@ -1,0 +1,13 @@
+<!-- Core of the FFX Overhaul mod set: shared utilities, game-state inspector, extended save state. -->
+<Project Sdk="Fahrenheit.Sdk/1.0.0-alpha12">
+    <PropertyGroup>
+        <AssemblyName>ffxo.core</AssemblyName>
+        <RootNamespace>FFXO.Core</RootNamespace>
+        <AssemblyTitle>FFX Overhaul - Core</AssemblyTitle>
+        <Product>FFX Overhaul</Product>
+        <Description>Shared foundation for the FFX Overhaul mods: game-state inspector, events, extended save state.</Description>
+        <Version>0.1.0</Version>
+        <Authors>FFX Overhaul team</Authors>
+        <FhManifestFlags>NONE</FhManifestFlags>
+    </PropertyGroup>
+</Project>

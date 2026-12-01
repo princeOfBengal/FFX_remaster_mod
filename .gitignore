@@ -1,0 +1,17 @@
+# Build output
+artifacts/
+bin/
+obj/
+*.user
+.vs/
+*.suo
+
+# Never commit game files or anything extracted/derived from them
+*.vbf
+*.phyre
+*.ahwin32
+*.ebp
+*.fsb
+*.fev
+extracted/
+lab/

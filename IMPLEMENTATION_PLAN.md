@@ -1,0 +1,450 @@
+# FFX HD Remaster Overhaul Mod: Implementation Plan
+
+Status: draft v1, 2026-12-01
+Target: *FINAL FANTASY X/X-2 HD Remaster*, Steam, depot manifest `1235377778411650212` (the October 2026 update)
+Foundation: [Fahrenheit](https://github.com/fahrenheit-crew/fahrenheit) `v1.0.0-alpha12`
+
+---
+
+## 0. Summary
+
+This plan covers four workstreams on one shared engine foundation:
+
+| # | Workstream | Core technique | Difficulty |
+|---|---|---|---|
+| A | Next-gen character models (FF7 Remake-class skin, eyes, hair, hair physics) | An in-process **sidecar renderer** that draws our own models in place of the game's actors, posed from the game's skeleton each frame | Very high |
+| B | Side quests and side stories with in-game cutscenes | A C# **quest runtime** plus a **cutscene director** that drives the game's own event-script (ATEL) functions | High |
+| C | New locations | **Map cloning** to new map IDs, then custom geometry, walkmesh and scripts from a Blender toolchain | Very high |
+| D | Modifiable menus and an in-game Settings menu | Hooks into the native menu system (`TkMenu`/`TkWindow`) plus a mod UI layer and settings store | Medium |
+
+Two facts from the recon shape every decision:
+
+1. **`FFX.exe` is a 32-bit (PE32, i386) executable, and the October 2026 build already has the "4GB patch" (large-address-aware flag) applied.** That patch raises the limit from 2 GB to 4 GB of address space; no patch can take a 32-bit process past 4 GB. What matters is that this limit applies to CPU-side memory. Textures and meshes uploaded to the GPU mostly live in VRAM and don't count against it (to be measured in Phase 1, section 9.1). So model detail is limited by VRAM and GPU speed, and the 4 GB limit only means our code must not keep CPU-side copies of model data.
+2. **Fahrenheit already solves the hardest groundwork.** It handles loading, .NET hosting, function hooking, an ATEL call table (1,516 call targets), a save-system reimplementation, a load-order-aware file loader, ImGui overlays, settings, localization and a dialogue compiler. We build on it as a dependency. We do not fork it.
+
+Scale: this is a multi-person, multi-year project, comparable to a total-conversion mod. The order below is chosen so each phase ships something usable and lowers risk for the next phase. Rough sizes are in section 10.
+
+---
+
+## 1. Recon findings (this machine)
+
+| Item | Finding | Consequence |
+|---|---|---|
+| Install path | `C:\Program Files (x86)\Steam\steamapps\common\FINAL FANTASY FFX&FFX-2 HD Remaster` | Never develop in this folder. Use a lab copy (Phase 0). |
+| Build | Steam build `25501027`, depot manifest `1235377778411650212`, `FFX.exe` PE timestamp `0x6AA2219C` | Matches the build Fahrenheit alpha12 supports. |
+| Bitness | `FFX.exe` is PE32, LAA flag set (the 4GB patch is already in the official build). The `.Backup` / `_LAUnaware.bak` files are the 2015 build without LAA. | 4 GB address-space ceiling for CPU-side memory. GPU resources mostly sit outside it. |
+| Engine | Sony **PhyreEngine** (`*.dae.phyre` meshes, `*.dds.phyre` textures), Direct3D 11, **FMOD Ex** (`fmodex.dll`, `fmod_event.dll`), **Iggy** (Flash UI middleware, `iggy_w32.dll`) | Models, textures and sound all have known container formats. Iggy is probably used only for launcher/meta menus (`metamenu.vbf`); verify this. |
+| Data | `data/FFX_Data.vbf` (20.7 GB), `FFX2_Data.vbf`, `metamenu.vbf` | Assets are read from VBF archives. Overrides go through a file loader. |
+| Asset paths | Example: `gamedata/ps3data/chr/pc/c001/mdl/d3d11/c001.dae.phyre`, `.../c001/tex/d3d11/c001.dds.phyre`, `.../c001/c001.ahwin32` | `chr/pc/c0xx` = playable characters, `chr/npc`, `chr/mon`, `chr/obj`, `btlmap/...` = battle maps. |
+| Existing loaders | `dinput8.dll` + `hook.ini` + `modules/ff10-file-loader.dll` (ffgriever's External File Loader 1.1.2); `dxgi.dll` + `unx.dll` (UnX / Special K); `.ffxmod` texture/model packs under `data/mods` | Conflicts with Fahrenheit. Fahrenheit's own EFL replaces ffgriever's. UnX is unsupported. Special K needs `--extdbg`. Keep these out of the lab copy. |
+| Backups present | `data.zip` (39 GB), `UnX_Res.zip`, `*.Backup` executables | Useful as a restore source. Note that `*.Backup` is the old 2015 build and must not be copied over the current exe. |
+
+---
+
+## 2. Target architecture
+
+```
+ FFX.exe (32-bit, PhyreEngine, D3D11)
+   |
+   +-- Fahrenheit Stage 0/1 (native) ----- injects, hosts .NET, hooks entry point
+   |
+   +-- Fahrenheit Core + Runtime (.NET) -- hooks, ATEL table, saves, EFL, ImGui, settings, i18n
+   |
+   +-- OUR MODS (Fahrenheit mods, C#, load order below)
+        1. ffxo.core        shared utilities, game-struct extensions, event bus, extended save block
+        2. ffxo.render      C# side of the sidecar renderer (actor tracking, pose extraction, P/Invoke)
+             '-- ffxo_render.dll (native C++ / D3D11): PBR, skin, eyes, hair, physics, model streaming
+        3. ffxo.ui          menu hooks, native-styled widgets, Settings menu, quest log
+        4. ffxo.quests      quest runtime, triggers, cutscene director, dialogue/voice
+        5. ffxo.maps        new-map registry, table extension, transitions, encounters
+        6. ffxo.content.*   data-only content packs (each side story / location is its own mod)
+
+ Offline toolchain (tools/ in this repo)
+   phyre-inspect   dump .phyre meshes/skeletons/materials to JSON/glTF
+   vbf-index       list/extract VBF contents (or use Fahrenheit's vbf.cs)
+   fxm-build       glTF -> runtime model format (.fxm): LODs, BC7, skin remap, physics chains
+   ffxo-blender    Blender add-on: skeleton import, rig-to-FFX validation, map/walkmesh/entity export
+   quest-lint      validates quest + cutscene JSON against schemas
+```
+
+Principles:
+
+- **Content as data, engine as code.** Quests, cutscenes, maps and settings are data files validated by schemas. Writing a new side quest should not need a recompile.
+- **Every replacement can fall back.** If a model or map asset is missing or fails to load, the original game path runs.
+- **Native code only where it pays off.** Rendering, physics and mesh streaming go in C++ for speed and direct D3D11 access. Everything else stays in C#, alongside Fahrenheit.
+- **Pinned versions.** Pin Fahrenheit alpha12 and the game manifest. Game updates break address-dependent code, so the lab copy is not auto-updated by Steam.
+
+---
+
+## 3. Phase 0: Lab, toolchain, version control (weeks 1-2)
+
+### 3.1 Lab copy of the game
+1. Copy the install to `F:\FFX_Lab\game\`, leaving out `data.zip`, `UnX_Res.zip` and the `.bak`/`.Backup` files (saves about 41 GB).
+2. In the lab copy, remove `dinput8.dll`, `hook.ini`, `modules/`, `dxgi.dll`, `dxgi.ini`, `unx.dll` and `UnX*.ini`, and move `data/mods*` out. That leaves a clean game plus Fahrenheit.
+3. Record SHA-256 hashes of `FFX.exe`, `FFX-2.exe` and the three VBFs in `docs/baseline-hashes.txt`. A startup check in `ffxo.core` refuses to run against a different binary.
+4. Steam: set the game to update only on launch, and always run the lab copy through Fahrenheit's `fhstage0.exe`, not Steam. When Steam does update the real install, the lab copy stays as it is until Fahrenheit supports the new build.
+
+### 3.2 Toolchain
+| Tool | Purpose |
+|---|---|
+| Visual Studio 2026 (C++ desktop + .NET desktop workloads), Windows SDK with Debugging Tools, vcpkg | Building Fahrenheit's stages and `ffxo_render.dll` |
+| .NET 11 SDK + x86 and x64 runtimes, VC++ redistributables (x86 and x64) | Fahrenheit requirements |
+| Ghidra (with a shared project) and/or IDA, x64dbg/x32dbg, Cheat Engine | Static and live reverse engineering |
+| RenderDoc (attached through `--extdbg`/`--wait`), PIX is not available for 32-bit D3D11, so RenderDoc is the main tool | Finding render passes, constant-buffer layouts and camera matrices |
+| Karifean's [FFXDataParser](https://github.com/Karifean/FFXDataParser) | Reading event scripts (ATEL), battle and Excel data |
+| Fahrenheit DEdit (`fhdedit.exe`) | Compiling and decompiling dialogue in the game's encoding |
+| Noesis (Phyre plugin) and community Phyre tools | Early inspection of `.dae.phyre`. Our own `phyre-inspect` replaces them once the format is mapped. |
+| Blender 4.x, ZBrush or Blender sculpt, Substance Painter, a hair-card tool | Asset authoring |
+| FMOD Designer (the FMOD Ex era tool) or `fsbank` | Building voice and music banks |
+| Rhubarb Lip Sync | Generating visemes from voice lines |
+
+### 3.3 Repository layout (this folder)
+```
+FFX_remaster_mod/
+  Directory.Build.props       pins Fahrenheit.Sdk 1.0.0-alpha12
+  src/
+    ffxo.core/  ffxo.render/  ffxo.ui/  ffxo.quests/  ffxo.maps/   (C#, Fahrenheit mods)
+    native/ffxo_render/       (C++ / CMake or vcxproj, Win32 x86 target)
+  content/                    (content packs: quests, cutscenes, maps, models; Git LFS)
+  tools/                      (phyre-inspect, vbf-index, fxm-build, quest-lint, blender add-on)
+  schemas/                    (JSON Schemas for quests, cutscenes, maps, model manifests)
+  docs/                       (RE notes, address maps, struct layouts, decisions)
+  scripts/                    (build, deploy-to-lab, launch, package)
+```
+- `git init` with Git LFS for binaries. Add a `.gitignore` that excludes every game-derived file. Extracted game assets never enter the repo.
+- `scripts/deploy.ps1` builds everything and copies the output to `F:\FFX_Lab\game\fahrenheit\mods\` and updates `loadorder`.
+- `scripts/launch.ps1` runs `fhstage0.exe ..\..\FFX.exe` with an optional `--wait` for debugging.
+
+### 3.4 Exit criteria
+- Fahrenheit's template mod loads in the lab copy and shows in the F7 loaded-mods list.
+- An `ffxo.core` "hello" mod logs the game state each frame and draws an ImGui window.
+- RenderDoc captures a frame from the game.
+
+---
+
+## 4. Phase 1: Reverse-engineering foundation (weeks 2-10)
+
+Everything later depends on knowing these structures. Record each one in `docs/re/` with its address, signature, struct layout and evidence. Where Fahrenheit already defines a struct or function, use its definition and add only what's missing.
+
+| Topic | What to find | How |
+|---|---|---|
+| Asset catalog | Full file list of `FFX_Data.vbf`; which folders hold field maps, event scripts, animations, menus, sound banks | `vbf-index` built on Fahrenheit's `vbf.cs`; produce `docs/re/vbf-tree.txt` |
+| `.dae.phyre` format | Meshes, vertex layouts, index format, skin weights per vertex, bone palette size per draw, materials, shader references | `phyre-inspect` plus Noesis for comparison; confirm with a round-trip test (parse, write, load in game unchanged) |
+| Skeletons | Bone names, hierarchy and bind pose for `c001` (Tidus) to `c008`, plus variants (`c1xx`) | Parse `.dae.phyre` and `.ahwin32`. Confirm the purpose of `.ahwin32` (likely animation hierarchy or attachment data). |
+| Animations | Where clips live, how they're sampled, whether face motion is bone-based or morph-based | Ghidra on the animation update path; live breakpoints while a character talks |
+| Actor/chr object | The runtime object per on-screen character: model ID, world transform, current pose (bone world matrices), visibility, LOD, which scene (field, battle, cutscene) | Cheat Engine: find Tidus's position, trace to the owning struct. Cross-reference Fahrenheit `src/core/ffx/`. |
+| Render path | Where Phyre submits each character's draw calls; where the scene depth buffer and HDR target are; the point after opaque geometry but before post-processing and UI | RenderDoc event list plus Ghidra on Phyre's render-list submission |
+| Camera | View and projection matrices per frame (field, battle, cutscene) | Constant-buffer inspection in RenderDoc, then the owning camera struct |
+| Lighting | Per-map light directions/colours, character light rigs, shadow technique | RenderDoc shader inspection |
+| Map system | Map/room ID tables, map loading, walkmesh ("hit") format, entrance/exit tables, encounter tables, per-map event script binding | FFXDataParser plus Ghidra; Fahrenheit's `cd.cs` already overrides fixed-size tables |
+| ATEL | Script VM: workers, entry points, how NPC "talk" and touch triggers dispatch, how cutscenes block player control | Fahrenheit `FhCall` (1,516 targets) plus FFXDataParser's decompiler |
+| Menus | `TkMenu`/`TkWindow` (already in Fahrenheit), main-menu item list, Config menu, cursor/input handling, font/text drawing | Ghidra from Fahrenheit's definitions |
+| Settings and audio | Where launcher settings are stored and read; how FMOD banks load; how voice and text language are chosen | Procmon on launcher and game; Ghidra on FMOD calls |
+| Memory | Peak working set and largest free address-space block in the heaviest scenes (Luca, Zanarkand, Sin battle) | VMMap plus a periodic logger in `ffxo.core` |
+
+### Deliverables
+- `ffxo.core` defines every struct and function found here, with hook wrappers.
+- An ImGui **inspector** (part of `ffxo.core`, debug builds only): lists live actors, shows their skeletons, draws bones in 3D, shows camera matrices, current map ID, ATEL workers and story-progress variables. Every workstream uses it.
+- A **memory budget report** that sets hard limits for workstreams A and C (see 9.1).
+
+---
+
+## 5. Workstream A: Next-generation character models
+
+### 5.1 Why we need an engine-side renderer
+Swapping `.dae.phyre` files (as the installed "fully refined" mods already do) can raise polygon counts and texture resolution. It cannot reach the target, because the game's fixed Phyre shaders have no subsurface skin, no anisotropic hair shading, no layered eyes, and nothing moves hair or cloth except baked animation. So there are two tiers:
+
+- **Tier 1, asset swap (low risk, ships early):** higher-poly meshes and 4K textures in Phyre format, skinned to the original skeleton, loaded through Fahrenheit's EFL (`efl\x\gamedata\ps3data\chr\pc\c001\...`). This proves the skeleton pipeline and gives a fallback.
+- **Tier 2, sidecar renderer (the real goal):** our own D3D11 renderer inside the game's frame. It draws our models in place of the game's character draws, posed from the game's skeleton every frame, with modern shading and real-time physics.
+
+### 5.2 Sidecar renderer design (`ffxo_render.dll` + `ffxo.render`)
+
+**Frame flow**
+```
+game animation update  -> [hook] read bone world matrices for each replaced actor (C#)
+game render list build -> [hook] drop the replaced actor's draws (or keep them as depth/shadow only)
+after opaque pass      -> [hook] ffxo_render: physics step -> skinning (compute) -> draw our actors
+                          into the game's own HDR target + depth buffer, using the game's camera
+game post-process, UI  -> runs as normal on top, so fog, bloom, fades and menus all still apply
+```
+
+**Integration details**
+- Get the game's `ID3D11Device` / immediate context from Fahrenheit's platform layer (`platform.cs`) or by hooking `D3D11CreateDevice`.
+- Save and restore all D3D11 state around our pass (a state-block helper), so the game never sees our state changes.
+- Use the game's view/projection matrices for the current camera. Match its depth convention (standard or reversed Z) and its near/far planes so occlusion with the environment is correct.
+- Detect camera cuts (big jump in the view matrix) and scene changes, and reset physics there so hair doesn't fling.
+
+**Actor binding**
+- `ModelReplacementTable` (JSON): game model ID (`c001`, `c101`, ...) to our model asset, per context (field, battle, cutscene, special outfits). Unmapped actors render as normal.
+- Each frame the C# side sends a compact pose buffer (bone matrices + actor transform + visibility + tint/fade) to native code through one P/Invoke call per frame, not per bone.
+
+**Skeleton strategy**
+- New models use an **extended skeleton**: every original FFX bone (same name, hierarchy and bind orientation), plus extra bones the game doesn't know about: hair chains, cloth chains, twist bones, extra face bones.
+- Original bones are copied from the game's pose. Extra bones are driven by: physics (hair and cloth), procedural rules (twist bones from limb rotation, corrective bones), or facial systems.
+- `ffxo-blender` imports the game skeleton (from `phyre-inspect` output) as the rig template, and its validator rejects a model whose base bones don't match the game's.
+
+**Shading** (aiming at FF7 Remake-class results)
+| Feature | Technique |
+|---|---|
+| Base material | Metallic/roughness PBR (GGX specular, Lambert or Burley diffuse), BC7 textures, BC5 normals |
+| Skin | Pre-integrated skin BRDF plus a screen-space subsurface blur pass on a skin stencil mask; detail-normal tiling for pores; micro-occlusion |
+| Eyes | Separate cornea/iris meshes, iris parallax refraction, wet-layer specular, limbal ring, contact shadow (eye AO) |
+| Hair | Hair cards with alpha; Marschner-approximation shading (dual-lobe Kajiya-Kay); depth prepass + opaque core + sorted alpha-blended edges, or alpha-to-coverage with MSAA |
+| Cloth | Sheen lobe (Charlie) for fabric; anisotropic specular for belts and leather |
+| Lighting | Lights taken from the game's per-map/per-scene setup, plus per-map image-based lighting probes we pre-capture, so our models match the environment's mood. Shadows: our own shadow-map pass for replaced actors, sampling the game's shadow data if possible. |
+| Outline/rim | Optional rim light to match FFX's stylized lighting where needed |
+
+**Hair and cloth physics**
+- Default: **position-based dynamics on bone chains** (as used in most current games for hair cards). Each chain has stiffness, damping, gravity and drag. Collision capsules sit on head, neck, shoulders and chest. Wind comes from per-map settings. Fixed 60 Hz substeps, separate from the frame rate. Runs on the CPU in native code (cheap for ~200-400 bones total).
+- Physics parameters live in the model manifest so artists can tune them without code. An ImGui panel edits them live.
+- Option for later: strand-based hair with AMD **TressFX 3.x** (MIT license, has a D3D11 version). It costs much more memory and GPU time, so treat it as an "Ultra" setting only after cards work.
+- Skirts, sashes and Lulu's dress belts use the same chain solver. Lulu's dress may need a coarse cloth grid (PBD triangles) driving bones.
+
+**Faces**
+- Map the game's facial motion (bones or morphs, whichever Phase 1 finds) onto our face rig.
+- Add procedural blinking, eye saccades and look-at toward the speaking actor or camera.
+- For new voiced lines (workstream B), visemes come from Rhubarb Lip Sync and are blended on top.
+
+**Model format and streaming**
+- Author in glTF 2.0. `fxm-build` converts to a runtime `.fxm` binary: pre-split by bone palette, LOD0-LOD3, BC7/BC5 textures with mips, physics-chain and collision data, and a manifest.
+- Streaming: load a character's `.fxm` when its actor appears, then free CPU copies right after uploading to the GPU. Use LOD and texture-mip limits picked by the quality setting and the memory budget.
+
+**Detail targets per character**
+
+These are art targets and performance guides, not limits imposed by the 32-bit process. The GPU holds the model data. The only hard rule is that the process keeps no CPU-side copy after upload.
+
+| Item | Field/cutscene LOD0 | Battle LOD0 |
+|---|---|---|
+| Triangles | 80-150k (hair cards 30-50k of that); higher if GPU time allows | 60-100k |
+| Texture sets | Body, face, hair, eyes; 4K face/body, 2K others; BC7 (8K possible on "Ultra") | 2K-4K |
+| Physics bones | 100-250 | 100-250 |
+| VRAM | Set by the minimum-spec GPU (section 11) | same |
+| Process memory after upload | Small (pose buffers, physics state, file handles) | same |
+
+### 5.3 Asset production
+- Build original models to the quality target. **Do not rip or redistribute assets from FF7 Remake or other games.** They are copyrighted by Square Enix, and using them would make the mod impossible to publish. FF7 Remake is a style and quality reference only.
+- Per character: high-poly sculpt, retopology, UVs, bake, texturing, hair cards, rigging on the extended skeleton, physics-chain setup, face rig, validation in `ffxo-blender`, then `fxm-build`.
+- Order: Tidus first (most screen time; the test case for everything), then Yuna, then the others.
+
+### 5.4 Milestones
+1. **A1 Tier 1:** Tidus re-export through `phyre-inspect` round trip, loaded via EFL. Proves the skeleton and weights.
+2. **A2 Render hook:** draw a static debug mesh at Tidus's position with correct depth occlusion in field, battle and cutscene.
+3. **A3 Skinned replacement:** Tidus's original draw hidden, our skinned model following game animation in every context.
+4. **A4 Shading:** skin, eyes, hair; lighting matched per map.
+5. **A5 Physics:** hair and cloth chains with collisions; reset on cuts.
+6. **A6 Faces:** facial retarget plus blinking and look-at.
+7. **A7 Full party** plus outfits; memory and performance pass on the heaviest scenes.
+
+### 5.5 Risks
+| Risk | Mitigation |
+|---|---|
+| Game skeleton too coarse for good deformation | Extended skeleton with corrective and twist bones driven procedurally |
+| Some actors (e.g. FMV-adjacent scenes, special cutscene models) use other code paths | Inventory in Phase 1; fall back to the original model there |
+| Lighting mismatch makes models look pasted in | Per-map IBL probes and a light-matching tool in the inspector; optional stylization controls |
+| CPU-side copies of model data filling the 4 GB address space | Free CPU copies after GPU upload, stream from memory-mapped files, memory logger (section 9.1) |
+| Transparency sorting between our hair and game effects | Draw after opaque but before game transparents where possible; Phase 1 must find that point |
+
+---
+
+## 6. Workstream B: Side quests, side stories and cutscenes
+
+### 6.1 Building blocks
+| Component | Mod | Responsibility |
+|---|---|---|
+| Quest runtime | `ffxo.quests` | Loads quest definitions, tracks state, evaluates conditions, fires actions |
+| Trigger hooks | `ffxo.core` | Turns game moments into events: map entered/left, NPC talked to, area touched, item obtained, battle won/lost, story progress changed, time of day where relevant, Blitzball result |
+| Extended save block | `ffxo.core` | Quest state, flags and counters saved in a mod section of Fahrenheit's save system (`save_impl` reimplements saves, which makes this practical). Old saves without the block load with defaults. |
+| Cutscene director | `ffxo.quests` | Plays timeline-based cutscenes that drive the game's own ATEL functions |
+| Dialogue | `ffxo.quests` + Fahrenheit `lang` + DEdit + `MessageCue` | Localized lines shown in the game's own message windows |
+| Voice and audio | `ffxo.quests` | Plays voice lines and music through FMOD Ex, with lip sync data for new models |
+| NPC spawner | `ffxo.quests` | Places existing or new NPC models in a map, with walk paths and talk handlers |
+| Quest log UI | `ffxo.ui` | Journal in the main menu (section 8) |
+
+### 6.2 Quest definition (data format sketch)
+```jsonc
+// content/quests/q_besaid_lost_charm/quest.json
+{
+  "id": "q_besaid_lost_charm",
+  "title": "@lang:q_besaid_lost_charm.title",
+  "available_when": { "story_progress": { "gte": 210 }, "flag_not": "q_besaid_lost_charm.done" },
+  "stages": [
+    { "id": "start",
+      "on": { "talk": { "map": "bsil0300", "npc": "ffxo_npc_village_girl" } },
+      "do": [ { "cutscene": "cs_lost_charm_intro" }, { "set_stage": "search" } ] },
+    { "id": "search",
+      "on": { "touch": { "map": "bsil0600", "zone": "beach_rock_3" } },
+      "do": [ { "give_item": "ffxo_charm", "count": 1 }, { "set_stage": "return" } ] },
+    { "id": "return",
+      "on": { "talk": { "map": "bsil0300", "npc": "ffxo_npc_village_girl" } },
+      "do": [ { "cutscene": "cs_lost_charm_outro" }, { "give_item": "elixir", "count": 2 }, { "complete": true } ] }
+  ]
+}
+```
+Map and NPC IDs here are placeholders until Phase 1 produces the real map ID table. For logic that data can't express, a quest can name a C# handler class in a content mod.
+
+### 6.3 Cutscene director
+- Cutscenes are **timelines with tracks**, stored as JSON: camera (keyframed position/target/FOV, or "use map camera"), actors (spawn, move along a path, play an animation clip, face a target, set an expression), dialogue (message window plus voice line), audio (BGM change, SFX), screen (fade, letterbox, shake), flow (wait for input, branch on a choice, set a flag).
+- Playback calls the game's own ATEL functions through Fahrenheit's `FhCall` table (moving actors, playing motions, camera control, message windows, locking player control). Cutscenes then behave like native ones: they block input, respect skipping, and work with the save/menu state.
+- **In-game authoring tool** (ImGui, debug builds): scrub the timeline, fly the camera and record keyframes, place actors, preview dialogue, save back to JSON. Hot-reload on file change.
+- **Animation:** start with the large library of existing FFX motions (catalogued in Phase 1). For new motions, animate on the extended skeleton in Blender. Our renderer can play them on replaced characters, while the base bones are also written back to the game actor so the game's own logic stays in sync. Getting new clips into the game's own animation system is a stretch goal.
+- **Choices** use the game's existing choice-window functions where Phase 1 finds them; otherwise a native-styled `ffxo.ui` widget.
+
+### 6.4 Two levels of script integration
+1. **Director-driven (first):** our C# runtime runs alongside the map's existing ATEL script and calls into the engine. No ATEL bytecode is changed. Fast to build and safe.
+2. **ATEL-native (later, optional):** an ATEL assembler/compiler in `tools/`, built on FFXDataParser's decompiler knowledge, adds new workers or entry points to a map's script. Needed only where director-driven control proves insufficient (for example, if a new NPC must use the map's own interaction system).
+
+### 6.5 Dialogue, voice and localization
+- Text lives in Fahrenheit's `lang` folders (one file per language), keyed by ID. DEdit compiles text with the game's control codes (colours, button icons, character names).
+- Voice: build FMOD Ex sound banks per language (`content/audio/<lang>/*.fsb`). Play them through the game's FMOD system if it can be reached (Phase 1), or through a second FMOD Ex instance otherwise. Volume follows the game's voice setting.
+- Subtitles follow the subtitle toggle in the Settings menu (section 8).
+- Voice acting must be original recordings or properly licensed voices. No AI clones of the original cast without permission.
+
+### 6.6 Milestones
+- **B1:** trigger hooks plus the extended save block, shown in the inspector.
+- **B2:** a "hello quest": talk to an existing NPC, get a dialogue box and an item, quest state survives save/load.
+- **B3:** cutscene director with camera, actor and dialogue tracks; in-game editor.
+- **B4:** NPC spawner, voice playback, quest log UI.
+- **B5:** first full side story (from your story outline) as a content pack, including localized text and voice.
+
+---
+
+## 7. Workstream C: New locations
+
+### 7.1 What a FFX location consists of (confirm in Phase 1)
+- A **map/room entry** in the game's tables (ID, file references, BGM, area name, encounter table, save/airship flags).
+- **Geometry**: the field's 3D environment mesh and textures (Phyre).
+- **Walkmesh / collision** ("hit" data): triangles the player can walk on, with flags for zones, encounter regions, exits.
+- **Event script** (ATEL): entrances, exits, NPCs, chests, save spheres, triggers, cameras.
+- **Camera setup** for the area.
+- **Battle maps** (`btlmap/...`) and encounter formations for random battles.
+- **Audio**: BGM and ambience.
+
+### 7.2 Approach: clone first, custom second
+1. **C1, clone an existing map to a new ID.** Extend the fixed-size map tables (Fahrenheit's `cd.cs` already does this kind of table override), duplicate an existing map's data under the new ID, and add an exit to it from an existing map. This proves the registry, loading, transitions and saves without any new art.
+2. **C2, replace the walkmesh and script.** Generate both from Blender. Place NPCs, chests, a save sphere and exits from Blender entities.
+3. **C3, custom geometry.** Two options, decided after Phase 1:
+   - (a) Export new geometry to Phyre format, so the game renders it with its own shaders (lower visual ceiling, but simpler and fully native).
+   - (b) Render the environment with `ffxo_render` (same PBR pipeline as workstream A) while the game gets only an empty or minimal Phyre scene plus the real walkmesh. Higher quality, but every rendering feature (fog, lighting, transparency, reflections) is ours to build.
+   - Recommendation: (a) for the first locations, (b) only if the art direction needs it.
+4. **C4, encounters and battle maps:** new formations from existing monsters, then new battle backdrops. New monster types are a separate, later effort.
+5. **C5, world integration:** reachable from existing maps, and listed as an **airship destination** (the airship's destination menu is a natural place to add new locations late in the game).
+
+### 7.3 Tooling: `ffxo-blender` add-on
+- Import an existing map (geometry + walkmesh + entities) for reference and scale.
+- Author layers: render geometry, walkmesh (with per-triangle flags), trigger volumes, cameras, entity markers (NPC, chest, save sphere, exit with target map/entrance, encounter zone).
+- Export to `content/maps/<map_id>/` as: Phyre geometry (or `.fxm`), walkmesh in the game's binary format, and `map.json` (entities, exits, BGM, encounter table, display name).
+- `ffxo.maps` registers maps at startup from those folders.
+
+### 7.4 Milestones
+C1 to C5 as listed above. The first new location should be small (one room plus one exit) and serve as the setting of the first side story (B5).
+
+### 7.5 Risks
+| Risk | Mitigation |
+|---|---|
+| Map tables or IDs hard-coded in many places | Phase 1 inventory of every reader of the table; Fahrenheit's table-override pattern |
+| Walkmesh format has engine assumptions (connectivity, precomputed adjacency) | Round-trip an existing walkmesh through our exporter before making new ones |
+| New maps break saves that are loaded without the mod | Store a safe fallback map ID in the save; on load without the mod, the player is placed at the entrance map |
+
+---
+
+## 8. Workstream D: Menus and the in-game Settings menu
+
+### 8.1 Menu framework (`ffxo.ui`)
+- Hook the main menu's item-list construction (from Fahrenheit's `TkMenu`/`TkWindow` definitions plus Phase 1 work) to **add entries**: "Settings" and "Quests". Optionally also on the title screen.
+- Native-styled widgets: windows, lists, toggles, sliders, option pickers and tabs, drawn with the game's own window and text primitives so they look like FFX. Controller and keyboard navigation use the game's input layer.
+- Prototype each screen in ImGui first (Fahrenheit already has ImGui and an F7 settings menu), then build the native-styled version.
+- A **menu extension API** so other mods (quests, maps) can register their own pages.
+
+### 8.2 Settings menu contents
+Store settings through Fahrenheit's `FhSettingProvider<T>`. Each setting is marked "live" or "applies after restart".
+
+| Setting | How it's applied | Live? |
+|---|---|---|
+| Resolution, display mode (windowed / borderless / fullscreen) | Phase 1 finds where the launcher's settings are stored and where the game creates its swap chain and render targets. First version: write the setting and apply on restart. Later: `IDXGISwapChain::ResizeBuffers` plus recreating the game's render targets. | Restart first, live later |
+| Internal render scale | Only if the game's render-target sizes can be overridden (Phase 1) | Restart |
+| Frame-rate / V-sync | Swap-chain present interval; the game's simulation is tied to frame rate, so cap options carefully | Live |
+| Model quality (Original / High / Ultra) | `ffxo_render`: model swap on/off, LOD, texture mip limit | Live (reloads models) |
+| Hair physics, cloth physics, subsurface skin, shadow quality, strand hair (if TressFX lands) | `ffxo_render` feature flags | Live |
+| Voice language | Phase 1 confirms which voice banks the Steam build has and how they're chosen; redirect bank loading by language through the file loader. Applies at the next area load. | Next area load |
+| Text language | The game's existing language selection, plus our `lang` files | Restart (to check) |
+| Subtitles on/off | Hook the message window: when a voiced line plays and subtitles are off, suppress the window but keep the timing | Live |
+| Volume (music, SFX, voice) | FMOD channel-group volumes | Live |
+| Mod features | Turn workstreams on or off (e.g. disable model replacement) | Live where possible |
+
+### 8.3 Milestones
+- **D1:** ImGui Settings page that saves and reloads settings (Fahrenheit F7 menu).
+- **D2:** "Settings" entry added to the native main menu, with native-styled widgets.
+- **D3:** subtitle toggle, volume and model/physics quality working live.
+- **D4:** voice language switching.
+- **D5:** live resolution and display-mode changes.
+
+---
+
+## 9. Cross-cutting concerns
+
+### 9.1 Memory and performance (32-bit)
+- The official build already has the 4GB (LAA) patch, which is the maximum a 32-bit process can address. The limit covers CPU-side memory: the game, the .NET runtime, our code, and any asset data kept in system RAM.
+- **Phase 1 test (one day):** a small 32-bit D3D11 test program uploads several GB of textures and meshes while VMMap watches its address space. This confirms how much of a GPU upload the driver maps into the process on our target GPUs. Expected result: little or none, so VRAM, not the 4 GB limit, sets how detailed models can be. If a driver does map large amounts, revisit the detail targets in 5.2.
+- Native code keeps no CPU copies of GPU data. Use memory-mapped file reads for model streaming, then unmap.
+- `ffxo.core` logs committed memory, largest free virtual-address block and VRAM use every few seconds, and warns in the inspector if address-space headroom gets low.
+- The .NET runtime is already in the process. Avoid large managed allocations each frame (use pooled buffers).
+- Performance target: hold the game's 60 fps on a mid-range GPU (to be set) with the full party replaced at "High". Profile with RenderDoc and GPU timestamp queries shown in the inspector.
+
+### 9.2 Saves and compatibility
+- All mod state goes in the extended save block. A save made with the mod must load without crashing when the mod is removed (fallbacks for new maps and items).
+- Each content pack declares its version. The save records which versions were used, and the runtime handles migration.
+
+### 9.3 Localization
+- Every user-facing string goes through Fahrenheit's localization (`lang` folders). English first; the structure supports the game's other text languages.
+
+### 9.4 Testing
+- **Unit tests** for format parsers (round trips on real files from the lab copy, which never get committed), quest logic and schema validation (`quest-lint` in CI).
+- **In-game test scenes:** a debug menu that warps to a map with a set story-progress value and party, so each feature can be checked quickly.
+- **Automated smoke test:** a script launches the lab copy, loads a test save, checks the log for errors and takes a screenshot (using the game-automation approach).
+- **Regression captures:** RenderDoc captures of fixed scenes, compared before and after renderer changes.
+
+### 9.5 Packaging and distribution
+- Each mod ships as a Fahrenheit mod folder (`<id>.manifest.json`, DLLs, `efl/`, `lang/`, `resources/`). Users install Fahrenheit plus our mods and add them to `loadorder`.
+- Releases contain **no game files and no extracted or derived game assets**: only our code, our original assets, and data that refers to game assets by ID or path.
+- Build mods against the global `Fahrenheit.Sdk` (Fahrenheit says publicly distributed mods must use it).
+
+### 9.6 Legal and community
+- FINAL FANTASY X is Square Enix's IP. A free, non-commercial mod that ships only original work is the norm in this community. Don't sell it, and don't include ripped assets from any game, including FF7 Remake.
+- Fahrenheit is LGPL-3.0-or-later. Using it as a dependency is fine; any changes we make to Fahrenheit itself must be released under the LGPL.
+- **Fahrenheit does not accept AI-assisted issues or pull requests.** If we find bugs or need new hooks in Fahrenheit, a human writes those reports and patches. Keep AI-assisted work in this repo.
+
+---
+
+## 10. Order and rough size
+
+```
+Phase 0 Lab/toolchain ---> Phase 1 RE foundation ---+--> D1-D3 Settings + menus
+                                                    +--> B1-B4 Quest + cutscene framework --+--> B5 First side story
+                                                    +--> C1-C2 Map clone + walkmesh --------+     (in C3's first new location)
+                                                    +--> A1-A3 Model pipeline + render hook --> A4-A7 Shading, physics, faces, full party
+```
+
+| Phase | Depends on | Rough size (one experienced developer, plus artists for A) |
+|---|---|---|
+| 0 Lab and toolchain | nothing | 1-2 weeks |
+| 1 RE foundation | 0 | 2-3 months (and continues as needed) |
+| D Menus and settings (D1-D3) | 1 | 1-2 months; D4-D5 another 1-2 months |
+| B Quest framework (B1-B4) | 1 | 3-4 months |
+| C Locations (C1-C2) | 1 | 2-3 months; C3-C5 3-6 months more |
+| A Render pipeline (A2-A6) | 1 | 6-9 months of engine work |
+| A Character art | A1 skeleton export | ~2-4 months per character for one senior character artist at FF7 Remake quality |
+| Content (each side story / location) | B, C | depends on scope |
+
+Suggested first public slice: **D1-D3 + B1-B4 + one short side quest in an existing map.** It's the lowest risk, it proves the framework, and it doesn't wait for the character art.
+
+---
+
+## 11. Decisions and inputs needed
+
+1. **Story and quest outlines** (you said these will come later). Needed by B5.
+2. **Location designs.** Needed by C3.
+3. **Character art source:** your own artists, commissioned artists, or a mix? This decides the schedule for workstream A.
+4. **Voice acting:** new voiced lines or text only for the first side stories?
+5. **Scope of FFX-2:** this plan targets FFX only. Supporting FFX-2 too would roughly double the Phase 1 work.
+6. **Minimum PC spec** to set the performance target.
+7. **Existing mods:** are the current `.ffxmod` texture packs and UnX meant to coexist with this mod? Supporting UnX/Special K adds compatibility work (Fahrenheit needs `--extdbg` with Special K).
