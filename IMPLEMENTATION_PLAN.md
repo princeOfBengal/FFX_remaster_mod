@@ -365,7 +365,7 @@ Store settings through Fahrenheit's `FhSettingProvider<T>`. Each setting is mark
 | Frame-rate / V-sync | Swap-chain present interval; the game's simulation is tied to frame rate, so cap options carefully | Live |
 | Model quality (Original / High / Ultra) | `ffxo_render`: model swap on/off, LOD, texture mip limit | Live (reloads models) |
 | Hair physics, cloth physics, subsurface skin, shadow quality, strand hair (if TressFX lands) | `ffxo_render` feature flags | Live |
-| Voice language | Phase 1 confirms which voice banks the Steam build has and how they're chosen; redirect bank loading by language through the file loader. Applies at the next area load. | Next area load |
+| Voice language | Found in Phase 1 ([docs/re/ffx-exe.md](docs/re/ffx-exe.md), "Settings and language"): voice follows the region, and a hook on `FmodVoice::setRegion` switches JP/US banks independently of text language (prototype works; applied at sound init, so restart first, live later). | Restart first |
 | Text language | The game's existing language selection, plus our `lang` files | Restart (to check) |
 | Subtitles on/off | Hook the message window: when a voiced line plays and subtitles are off, suppress the window but keep the timing | Live |
 | Volume (music, SFX, voice) | FMOD channel-group volumes | Live |

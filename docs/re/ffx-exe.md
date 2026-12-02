@@ -121,6 +121,50 @@ Ruled out along the way:
 - Fix (user side): exclude `FFX.exe` in RTSS (application profile, detection level None) or close RTSS while modding. **Confirmed:** with RTSS closed, `render_imgui` runs every frame (900 calls per 600 updates) and the inspector and overlay draw.
 - With ImGui active its keyboard navigation can capture keys meant for the game. The inspector window therefore uses `NoFocusOnAppearing | NoNav | NoBringToFrontOnFocus`. Diagnostic: [present_diag.cs](../../src/ffxo.core/present_diag.cs) logs this at frame 300.
 
+## Settings and language [decomp] [runtime]
+**Storage:** `%USERPROFILE%\Documents\SQUARE ENIX\FINAL FANTASY X&X-2 HD Remaster\GameSetting.ini`. Plain `Key=Value` lines, shared by the launcher and the game.
+
+**Loading:**
+- `FUN_0062ee50` (WinMain-style startup) builds the ini path with `SHGetFolderPathW(CSIDL_PERSONAL)`, allocates a 0x63C-byte settings object and stores it at **`+0x1EFB504`** (module offset; Ghidra VA `0x22FB504`).
+- `FUN_00401e00` reads the file line by line.
+- `FUN_00401930` stores each key at `object + key_index × 4`. `Resolution` is packed as `width << 16 | height`; the three key-binding lists start at +0x60.
+
+**Keys and encodings**, from the name table at VA `0xC8A248` and the per-key enum names at VA `0xC89F48 + key × 8` pointers:
+
+| Index | Offset | Key | Values |
+|---|---|---|---|
+| 0 | +0x00 | Language | jp en fr de it es kr ch |
+| 1 | +0x04 | Resolution | packed w<<16 \| h |
+| 2 | +0x08 | ScreenMode | SM_WINDOW SM_FULLSCREEN SM_BORDERLESS |
+| 3 | +0x0C | Quality | VQ_LOW VQ_MEDIUM VQ_HIGH VQ_CUSTOM |
+| 4 | +0x10 | Mute | Off On |
+| 5–9 | +0x14…+0x24 | MasterVolume, VoiceVolume, MusicVolume, SFXVolume, Brightness | integers |
+| 10 | +0x28 | VSync | Off On |
+| 11 | +0x2C | Anisotropic | 1 2 4 8 16 |
+| 12 | +0x30 | Shadow | 0–3 |
+| 13 | +0x34 | TextureQuality | TQ_HIGH TQ_MEDIUM TQ_LOW |
+| 14 | +0x38 | MSAA | integer |
+| 15 | +0x3C | ColorCorrection | Off On |
+| 16 | +0x40 | PostAA | PAA_OFF PAA_FXAA PAA_SMAA1–4 |
+| 17 | +0x44 | UnSharpMask | Off On |
+| 18 | +0x48 | HDAO | Off Low Medium High |
+| 19 | +0x4C | Invincible | Off On (booster) |
+| 20 | +0x50 | EncounterRate | ER_OFF ER_NORMAL ER_HIGH (booster) |
+| 21–23 | +0x54… | ffx/ffx2/lm KeyBinding | lists |
+
+Verified at runtime: every value read from the object matches the user's ini. Code: [game_settings.cs](../../src/ffxo.core/game_settings.cs); the F9 inspector has a Settings section. The remaster's own pause-menu "System setting" screen (Flash) changes volumes live: `onMasterVolumeChanged` and `onVoiceVolumeChanged` are registered in `FUN_006ffa20`.
+
+**There is no voice-language key; voice follows the region.**
+- The language manager singleton is at **`+0x8DED58`** (getter `FUN_006db070`). Its first int is a region: 0 JP (title ID `PCSG00219`), 1 US (`PCSE00293`), 2 EU, and 3/4 further regions. Region 1 with `Language=en` was observed.
+- Sound init (`FUN_00707080`) passes the region to **`FUN_0070b3f0`** (`FmodVoice::setRegion`, module offset `+0x30B3F0`). That stores the region at +8 and sets the byte at +4: **JP banks for regions 0, 3, 4**, US banks for 1, 2.
+- `FmodVoice::initData` (`FUN_0070aa30`) and `dataChange` (`FUN_0070a630`) then load `Voice/JP/…` or `Voice/US/…` banks by that byte.
+- Sound effects use their own flag, set the same way: `SFX/JP/%04d.fev` vs `SFX/US/…`, `FUN_0070cf10`. Videos and their lists also have JP/US variants (`FUN_006d82f0`).
+
+**Voice language override (prototype for plan D4):** [VoiceLanguage](../../src/ffxo.core/game_settings.cs) hooks `FUN_0070b3f0` at mod init and replaces the region with 0 (JP) or 1 (US). The setting is read from `fahrenheit\ffxo_settings.json` as `{ "voice_language": "game" | "jp" | "en" }`.
+- Tested: with `jp`, English text stays (region 1) while the voice object switches to JP banks.
+- The opening played on through its voiced lines with no loader errors or crash.
+- **Confirmed by ear (2026-12-02):** the opening narration plays in Japanese with English text. The SFX flag is not overridden yet: JP effect banks may hold voiced battle grunts.
+
 ## Debug probes in `ffxo.core`
 - **F8**, or creating `<game>\fahrenheit\ffxo_probe.trigger` (checked every 30 frames), runs these on the game thread and logs the results:
   - the actor list;

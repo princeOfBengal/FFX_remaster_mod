@@ -25,6 +25,8 @@ public sealed unsafe class CoreModule : FhModule {
     public override bool init(FhModContext mod_context, FileStream global_state_file) {
         _logger.Info($"ffxo.core {mod_context.Manifest.Version} initialising");
 
+        bool voice_hook = VoiceLanguage.install(this);
+        _logger.Info($"Voice language hook {(voice_hook ? "installed" : "FAILED")}, setting '{VoiceLanguage.setting}'");
         FhApi.Events.Common.GameLoop.PostUpdate  .subscribe(on_post_update);
         // debug: while the game is paused (no updates), the trigger file is handled on this timer thread instead
         _paused_probe_timer = new System.Threading.Timer(_ => paused_probe_tick(), null, 1000, 500);
@@ -58,6 +60,9 @@ public sealed unsafe class CoreModule : FhModule {
         _frame_count++;
         if (_frame_count == 300) {
             foreach (var line in PresentDiag.report()) _logger.Info($"PresentDiag: {line}");
+            _logger.Info("Settings: " + string.Join(", ", Enumerable.Range(0, GameSettings.KEYS.Length).Select(k => $"{GameSettings.KEYS[k]}={GameSettings.describe(k)}")));
+            _logger.Info($"Language manager region {GameSettings.region}; voice setRegion called with {VoiceLanguage.game_region}, applied {VoiceLanguage.applied_region}, " +
+                         $"voice object {(uint)VoiceLanguage.voice_object:X8} uses {(VoiceLanguage.uses_us_voice is bool us ? (us ? "US" : "JP") : "?")} banks");
             bool ok = GpuCameraHook.install(this, out string note);
             _logger.Info($"GpuCameraHook: {(ok ? "ok" : "failed")} - {note}");
         }
@@ -134,6 +139,10 @@ public sealed unsafe class CoreModule : FhModule {
                 ImGui.Text($"Gil:            {save->gil}");
             }
             ImGui.Text($"Event ID:       {*Globals.event_id}");
+            if (ImGui.CollapsingHeader("Settings###settings")) {
+                for (int k = 0; k < GameSettings.KEYS.Length; k++) ImGui.Text($"{GameSettings.KEYS[k],-16} {GameSettings.describe(k)}");
+                ImGui.Text($"Region {GameSettings.region}; voice {VoiceLanguage.describe} (setting {VoiceLanguage.setting})");
+            }
 
             draw_actor_table();
         }
