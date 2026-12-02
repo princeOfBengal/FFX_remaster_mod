@@ -53,6 +53,65 @@ public static unsafe class GameSettings {
         return ENUMS.TryGetValue(key, out var names) && v >= 0 && v < names.Length ? names[v] : v.ToString();
     }
 
+    // ---- changing settings while the game runs -----------------------------------------------------------------
+    // Mirrors the game's own (unused on PC) graphics-config dialog apply, FUN_006ff290: set each value
+    // (FUN_00402a00: object + key * 4 = value), raise the framework's reload flags, then re-apply.
+
+    public const int K_LANGUAGE = 0, K_RESOLUTION = 1, K_SCREEN_MODE = 2, K_QUALITY = 3, K_MUTE = 4, K_SFX_VOLUME = 8,
+                     K_BRIGHTNESS = 9, K_VSYNC = 10, K_ANISOTROPIC = 11, K_TEXTURE_QUALITY = 13, K_HDAO = 18;
+
+    private const nint FRAMEWORK_PTR = 0x8C9CD8;   // DAT_00cc9cd8 (FUN_00623b90 returns it)
+
+    [System.Runtime.InteropServices.UnmanagedFunctionPointer(CallingConvention.Cdecl)]    public delegate void d_void();
+    [System.Runtime.InteropServices.UnmanagedFunctionPointer(CallingConvention.ThisCall)] public delegate void d_this(nint self);
+
+    private static void call(nint offset) => new FhCallHandle<d_void>(new FhCallLocation(offset, 0)).fnptr!();
+    private static void call_this(nint offset, nint self) => new FhCallHandle<d_this>(new FhCallLocation(offset, 0)).fnptr!(self);
+
+    /// <summary>
+    ///     Sets a setting in the game's settings object and applies it the way the game does. Call on the game thread.
+    ///     Returns false when the setting only takes effect after a restart.
+    /// </summary>
+    public static bool set(int key, int value) {
+        int* s = settings;
+        if (s == null) return false;
+        int old = s[key];
+        s[key] = value;
+        byte* fw = (byte*)FhUtil.get_at<nint>(FRAMEWORK_PTR);
+        bool live = true;
+        switch (key) {
+            case >= K_MUTE and <= K_SFX_VOLUME:
+                call(0x27A600);                               // FUN_0067a600: push volumes to the sound system
+                break;
+            case K_RESOLUTION:
+                if (fw != null) fw[0x17] = 1;                 // resize request
+                if (s[K_SCREEN_MODE] == 1) call(0x22BF00);    // fullscreen: change the display mode (FUN_0062bf00)
+                break;
+            case K_SCREEN_MODE:
+                if (old != value) call(0x22BF00);             // FUN_0062bf00: window style / display mode
+                break;
+            case >= K_BRIGHTNESS and <= K_HDAO:
+                if (fw != null) {
+                    if (key is K_BRIGHTNESS or K_VSYNC) fw[0x18] = 1;
+                    if (key == K_TEXTURE_QUALITY) fw[0x15] = 1;
+                    if (key == K_ANISOTROPIC) fw[0x16] = 1;
+                }
+                call(0x2F9B0);                                // FUN_0042f9b0 -> FUN_0066f010: re-apply renderer settings
+                call_this(0x2A20, (nint)s);                   // FUN_00402a20: recompute the Quality preset
+                break;
+            default:
+                live = false;                                 // language, encounter rate, invincible: not known to apply live
+                break;
+        }
+        return live;
+    }
+
+    /// <summary>Writes GameSetting.ini with the game's own writer (FUN_00401d80), as the game does on exit.</summary>
+    public static void save() {
+        int* s = settings;
+        if (s != null) call_this(0x1D80, (nint)s);
+    }
+
     /// <summary>Region from the language manager: 0 JP, 1 US, 2 EU, 3/4 other (JP voice for 0, 3, 4).</summary>
     public static int region {
         get {
@@ -87,6 +146,13 @@ public static unsafe class VoiceLanguage {
             if (doc.RootElement.TryGetProperty("voice_language", out var v)) setting = v.GetString() ?? "game";
         }
         catch (Exception) { setting = "game"; }
+    }
+
+    /// <summary>Saves the voice language setting (applied at the next start: the sound system initialises once).</summary>
+    public static void save_setting(string value) {
+        setting = value;
+        try { File.WriteAllText(_settings_path, $"{{ \"voice_language\": \"{value}\" }}" + Environment.NewLine); }
+        catch (IOException) { }
     }
 
     public static bool install(FhModule owner) {

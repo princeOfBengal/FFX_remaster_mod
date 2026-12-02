@@ -378,6 +378,14 @@ Store settings through Fahrenheit's `FhSettingProvider<T>`. Each setting is mark
 - **D4:** voice language switching.
 - **D5:** live resolution and display-mode changes.
 
+**Status (2026-12-02):**
+- **D2 done.** "Settings" and "Quit Game" are on the native main menu. Settings opens the game's own Config screen with our option list: 21 settings, scrolling, with values stepped by left/right. Quit Game asks with the game's Yes/No dialog. See [docs/re/ffx-exe.md](docs/re/ffx-exe.md), "Main menu" and "Config screen".
+- **Applied live:** brightness and volume, confirmed in game. They go through the game's own apply routines: the unused PC graphics dialog and the sound-volume push.
+- **Should apply live, not yet confirmed:** graphics options and resolution/display mode (D5).
+- **After a restart:** text language, voice language (D4, confirmed JP with EN text), encounter rate and invincible.
+- **Saving:** changes persist through the game's own GameSetting.ini writer. The game rewrites that file from memory on exit.
+- **Still open:** the D1 ImGui page was skipped in favour of D2; the subtitle toggle and model/physics quality (D3); a menu extension API for other pages.
+
 ---
 
 ## 9. Cross-cutting concerns

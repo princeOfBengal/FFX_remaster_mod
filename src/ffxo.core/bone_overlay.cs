@@ -15,7 +15,7 @@ public static unsafe class BoneOverlay {
     public static readonly Matrix4x4 FLIP_YZ = Matrix4x4.CreateScale(1, -1, -1);
 
     public static readonly List<Candidate> candidates = new();
-    public static bool enabled = true;
+    public static bool enabled;   // debug view, toggled in the inspector
 
     // static camera (module offsets): projection, camera-to-world, view (world-to-camera)
     public const nint CAM_PROJ = 0x88FC08, CAM_TO_WORLD = 0x88FCFC, CAM_VIEW = 0x88FD3C;

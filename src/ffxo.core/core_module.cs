@@ -6,7 +6,7 @@ namespace FFXO.Core;
 /// </summary>
 [FhLoad(FhGameId.FFX)]
 public sealed unsafe class CoreModule : FhModule {
-    private bool   _show_inspector = true;
+    private bool   _show_inspector;   // F9; hidden by default (hovering an ImGui window blocks game input)
     private bool   _f9_was_down;
     private ulong  _frame_count;
     private float  _last_delta;
@@ -27,6 +27,11 @@ public sealed unsafe class CoreModule : FhModule {
 
         bool voice_hook = VoiceLanguage.install(this);
         _logger.Info($"Voice language hook {(voice_hook ? "installed" : "FAILED")}, setting '{VoiceLanguage.setting}'");
+        bool menu_hooks = MainMenuExt.install(this);
+        MainMenuExt.log = msg => _logger.Info(msg);
+        _logger.Info($"Main menu extension hooks {(menu_hooks ? "installed" : "FAILED")}");
+        bool settings_hooks = NativeSettings.install(this);
+        _logger.Info($"Native settings screen hooks {(settings_hooks ? "installed" : "FAILED")}");
         FhApi.Events.Common.GameLoop.PostUpdate  .subscribe(on_post_update);
         // debug: while the game is paused (no updates), the trigger file is handled on this timer thread instead
         _paused_probe_timer = new System.Threading.Timer(_ => paused_probe_tick(), null, 1000, 500);
@@ -57,6 +62,7 @@ public sealed unsafe class CoreModule : FhModule {
     private void on_post_update(Fahrenheit.Events.UpdateLoopEventArgs args) {
         System.Threading.Interlocked.Exchange(ref _last_update_ticks, Environment.TickCount64);
         GameCamera.sample();
+        MainMenuExt.update();
         _frame_count++;
         if (_frame_count == 300) {
             foreach (var line in PresentDiag.report()) _logger.Info($"PresentDiag: {line}");
@@ -139,6 +145,7 @@ public sealed unsafe class CoreModule : FhModule {
                 ImGui.Text($"Gil:            {save->gil}");
             }
             ImGui.Text($"Event ID:       {*Globals.event_id}");
+            ImGui.Checkbox("Bone overlay (debug)", ref BoneOverlay.enabled);
             if (ImGui.CollapsingHeader("Settings###settings")) {
                 for (int k = 0; k < GameSettings.KEYS.Length; k++) ImGui.Text($"{GameSettings.KEYS[k],-16} {GameSettings.describe(k)}");
                 ImGui.Text($"Region {GameSettings.region}; voice {VoiceLanguage.describe} (setting {VoiceLanguage.setting})");
@@ -303,7 +310,7 @@ public sealed unsafe class CoreModule : FhModule {
         }
         dump.Append(']');
         File.WriteAllText(Path.Combine(Path.GetDirectoryName(Environment.ProcessPath) ?? ".", "fahrenheit", "ffxo_proj.json"), dump.ToString());
-        BoneOverlay.enabled = true;
+        // (camera search no longer forces the overlay on; toggle it in the inspector)
 
         // live instances: referrers of each mesh that are valid PMeshInstances; which actor's model object holds them?
         var models = new List<(int slot, uint model)>();

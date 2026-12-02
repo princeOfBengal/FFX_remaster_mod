@@ -165,6 +165,91 @@ Verified at runtime: every value read from the object matches the user's ini. Co
 - The opening played on through its voiced lines with no loader errors or crash.
 - **Confirmed by ear (2026-12-02):** the opening narration plays in Japanese with English text. The SFX flag is not overridden yet: JP effect banks may hold voiced battle grunts.
 
+## Main menu (native) [decomp]
+Module offsets are relative to FFX.exe (Ghidra VA = offset + 0x400000). Fahrenheit already defines `TkMenu` (6 callbacks: ctrl, draw, init, open(arg), sleep, deactivate; byte flags at +0x18; state at +0x1C) and `TkWindow`.
+
+**Menu registry** (25 slots):
+- `DAT_01840888[0..24]` (`+0x1440888`) holds `TkMenu*` per menu ID.
+- `FUN_008aaab0(id, menu)` (`+0x4AAAB0`) registers a menu and calls its init.
+- `FUN_008aa100(id, arg)` (`+0x4AA100`) opens it: it calls `menu+0xC(menu, arg)` then the ctrl callback, sets the flags at +0x18 to `0x101`, and sets bit `id` in the active mask `DAT_018408EC`.
+- `FUN_008aa780` registers the whole menu set when the menu system opens. The main menu is ID 1 (record at VA `0xC5B2B0`: ctrl `0x8E0350`, draw `0x8E0BA0` = the party panel, init `0x8E1910`). Others: 0, 2, 3, 4, 6, 7, 9, 0xA, 0xB, 0xF, 0x10, 0x13, 0x14, 0x15, 0x17, plus special modes 0xC, 0xD, 0xE, 0x11, 0x16. IDs 5, 8, 0x12 and 0x18 look unused (0x18 is the clamp value).
+
+**Main menu entry list:**
+- `FUN_008e1c60(window_flag, mode)` (`+0x4E1C60`) builds it.
+- In normal mode it computes a bitmask of available entry types from story progress (`FUN_0086c470`) and other state. It orders them by a per-type position table at VA `0xC5B2D4` (32 bytes) and writes 8-byte entries `{int type; short enabled; short needs_character}` to `DAT_01871568` (`+0x1471568`), with the count at `+0x1471688` (room for 36).
+- It then creates the window. The window takes its item count from the list each frame; the widest label is kept at `+0x1471550`.
+- Special modes `0xC`–`0x10` and `0x18` build single-entry lists.
+
+**Labels and help text:** `FUN_008ddf80(type)` / `FUN_008ddf60(type)` (`+0x4DDF80` / `+0x4DDF60`) read message table 9 (`FUN_0078fcf0`/`FUN_0078fbb0`) in FFX text encoding. Label width: `FUN_008dc9e0(text)` (`+0x4DC9E0`).
+
+**Selecting an entry:** the main menu ctrl (`FUN_008e0350`) reads the cursor at `DAT_01871548`. If an entry needs a character it runs character selection; otherwise `FUN_008e24c0(index)` (`+0x4E24C0`) maps the type to a submenu and opens it:
+
+| Type | 0 | 1 | 2 | 4 | 5 | 7 | 8 | 10 | 0xF | 0x14 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Submenu ID | 3 | 2 | 4 | 6 | 7 | 9 | 0xA | 0xF | 0x15 | 0x14 |
+
+Type 6 is handled inline (states 10+, party order); types 3 and 9 go through states 0x1B/0x1F. Afterwards the main menu enters state 0x19, then waits in **0x1A until `DAT_01871554` (`+0x1471554`) is non-zero**, then resumes (state 2).
+
+**Submenu protocol:**
+- Opening: `FUN_008aa100(sub_id, 0)`, then `FUN_008aad70(1)` (`+0x4AAD70`), which deactivates the main menu.
+- Closing: `FUN_008aad70(own_id)`, then `FUN_008aa100(1, 0)`. Re-opening the main menu runs its open callback (around `0x8E1950`), which rebuilds the menu and sets the flag at `+0x1471554`.
+
+Setting that flag directly, without deactivating and re-opening, leaves the menu visible but unresponsive. The first prototype did exactly that.
+
+**Some menu must stay active.** If the main menu is deactivated and nothing else is opened, the game drops out of menu mode and the field resumes: the character walked around under the Settings page. The page therefore registers an all-null `TkMenu` (0x20 bytes) in an unused slot (8, else 5 or 0x12) and opens it with `FUN_008aa100` before deactivating the main menu. The registry loops (`FUN_008aa200` ctrl, `FUN_008aa290` draw) and `FUN_008aa100`/`FUN_008aad70`/`FUN_008aab20` null-check every callback, so an empty record is valid. `FUN_008aa570` clears the registry when the menu system resets, so the slot is re-registered on each use.
+
+**Main menu button column** (`FUN_008e22a0(index, x, y, z, anim)`, cdecl, 5 dwords):
+- Each button is drawn at `y = 194 + index * 75`, where the float at `+0x75EEC8` is shared with other menus.
+- Its frame is cut from a texture at `v = index * 74.7`, where the double at `+0x766878` is used only here. The frame is 67 tall, from `u = 1118` to `1599`.
+- The texture has 11 slices and the panel fits 11 rows. A 12th entry gets an empty frame and falls below the panel.
+- [main_menu_ext.cs](../../src/ffxo.core/main_menu_ext.cs) hooks the function. Beyond 11 entries it shrinks the row pitch and maps the frame slice back to slice 10, patching both constants only around the call.
+
+**Config screen** (menu 0xA, record at VA `0xC5A5E4`: ctrl `0x8CB0E0`, draw `0x8CB320` → `FUN_008cbab0`, init `0x8CB350`, open `0x8CB3C0`):
+- It is a generic option list:
+  - pointer array `DAT_0186a44c` (`+0x146A44C`);
+  - count `DAT_0186a448` (8 natively, from static arrays at VA `0xC5A554`/`0xC5A578`/`0xC5A598`/`0xC5A5C0`, chosen by platform in init);
+  - cursor byte `DAT_0186a444`.
+- Option record (0x2C bytes):
+  - `+4` value count, `+8` current value, `+0xC` enabled (rows with a value other than 1 are skipped);
+  - `+0x10` load(obj) and `+0x14` changed(obj), both cdecl;
+  - `+0x18` ushort label text id, `+0x1A` ushort 3;
+  - then `{ushort text id, ushort 0}` per value.
+- Open calls every load. Left and right step `+8` with wrap, then call changed. Up and down move the cursor. Cancel goes to state 4, which asks to save only if `FUN_007851d0()` changed, then 0xB: `FUN_008aad70(10)`, `FUN_008aa100(1, 0)`.
+- Layout: rows share 740 px from y 220. Values are drawn at `x = 750 + i * 420`, so 2–3 fit per row. The selected value gets a marker, and its help text (`FUN_008dc970(value id)`) goes to the HELP bar (`FUN_008aaeb0`).
+- Text: labels come from `FUN_008dc9b0(id)` → `FUN_0078fcf0(7, id, lang)`; help from `FUN_008dc970(id)` → table 7 or 0xE.
+- Row index `DAT_0186a438` (bss, 0) is drawn with system strings (`FUN_006412d0(0x1CD…)`), a PC-only row.
+- [native_settings.cs](../../src/ffxo.core/native_settings.cs) opens this screen for Settings:
+  - it swaps in its own list (count, cursor, special row -1) and restores the native list once the menu's active flag clears;
+  - it hooks both text lookups for ids from 0x7000;
+  - options with more than 2 values use 3 slots with one visible ("<  value  >"): the game sets `+8` to 1 (right) or 2 (left), and the callback steps and resets it;
+  - the list scrolls: 8 rows are shown, and hooks on cursor down/up (`FUN_008cba20`/`FUN_008cba60`, cdecl void) move a window over the full list. The game would otherwise just wrap within the rows.
+
+**Quit Game entry:** this is entry type 0x1F, appended after Settings. It opens the game's Yes/No dialog:
+- `FUN_008e33a0(text, choice0, choice1)` → `FUN_008e33d0`, which builds a window in `DAT_023cc120` (`+0x1FCC120`, also returned by `FUN_008e3390`). The cursor starts on choice 1 (`+0x48 = 1`).
+- The answer: `+0x45` is 0 while open, > 0 when answered, < 0 when cancelled; `+0x48` is the chosen index. Close the dialog with `FUN_008e2de0`. Example user: `FUN_008d7690`.
+- The main menu stays active (waiting as for a submenu) while the dialog is up. Answering No re-runs the submenu close protocol (`FUN_008aad70(1)`, `FUN_008aa100(1, 0)`). Answering Yes posts `WM_CLOSE` to the game window (`DAT_00cc9ce8`, +0x8C9CE8). That is the game's own shutdown path: the main loop posts the same message itself, and shutdown rewrites GameSetting.ini.
+- FFX text accepts `{LF}` (op 0x03) for a line break.
+- **Windows:** the pool is at `+0x1440900`, 0x98 bytes each (`FUN_008aa1a0` allocates). `FUN_008a9690(layer)` draws every window whose byte `+0x3E` equals `layer`, calling `+0x10(window)`. `FUN_008aa290` draws layer 0, then the menus, then layers 1–8. The main menu window is on layer 7 and a choice dialog defaults to 2. So the quit dialog is moved to layer 8, otherwise it draws behind the main menu.
+- The dialog is created two frames after selection, once confirm is released. Created at once, it took the selecting press as its answer.
+- The main menu keeps handling input after `FUN_008e24c0` returns our type. While the dialog is pending or open, a hook on its ctrl (`FUN_008e0350`) skips it; the menu is still drawn.
+
+**Prototype: "Settings" entry** ([main_menu_ext.cs](../../src/ffxo.core/main_menu_ext.cs)):
+- A post-hook on the builder appends type 0x1E, which the game never sets in its mask.
+- Hooks on the label and help functions return our FFX-encoded text (`FhEncoding.encode`).
+- A hook on `FUN_008e24c0` opens the Config screen with our options (see "Config screen"): `FUN_008aa100(0xA, 0)`, then `FUN_008aad70(1)`. Config's own close path returns to the main menu.
+- An earlier ImGui page was replaced. It had to read `FhInput.raw` (+0xF270C0) itself, because ImGui input capture makes Fahrenheit skip `PInput::Update`. It also needed an active placeholder menu: with no menu active, the game leaves menu mode and the field resumes.
+- **The game rewrites GameSetting.ini from memory on exit.** `FUN_00401d80` (fastcall, this = settings object) opens `object + 0x430` (the path) with `_wfopen(..., L"wb")` and serializes with `FUN_004022f0`; it runs from the shutdown paths (`FUN_0068fcf0`/`FUN_0068fe60`). The ini's timestamp matched the moment the game exited. So editing only the file has no effect: the game overwrites it at exit.
+- **Live apply** mirrors the game's own, unused on PC, graphics-config dialog: `FUN_006fcca0` builds it and `FUN_006ff290` applies it.
+  - Set each value with `FUN_00402a00(this, key, value)`, i.e. `object + key*4 = value`.
+  - Raise the reload flags on the framework object (`DAT_00cc9cd8`, +0x8C9CD8): +0x17 resolution, +0x18 brightness/VSync, +0x15 texture quality, +0x16 anisotropic.
+  - Call `FUN_0062bf00` for screen mode (and resolution in fullscreen), which uses `ChangeDisplaySettings` and the window style.
+  - Call `FUN_0042f9b0` → `FUN_0066f010(renderer)`, which re-applies brightness (+0x24), shadows (+0x30), MSAA (+0x38, `FUN_00697e10` accepts 0/2/4/8/16), unsharp (+0x44), HDAO (+0x48) and PostAA (+0x40).
+  - Call `FUN_00402a20(this)`, which recomputes the Quality preset (3 presets in the table at 0xB7CBB8, otherwise custom).
+  - Audio: `FUN_0067a600` (cdecl, no args) pushes Mute/Master/Voice/Music/SFX to the sound system.
+  - No live reader was found for Language, EncounterRate or Invincible.
+- Implemented in `GameSettings.set` / `GameSettings.save` ([game_settings.cs](../../src/ffxo.core/game_settings.cs)). The page keeps a one-time `GameSetting.ini.ffxo-backup`.
+- **Built, not yet seen in game:** the lab boots straight into a new game, and the main menu is only reachable once a game is under player control.
+
 ## Debug probes in `ffxo.core`
 - **F8**, or creating `<game>\fahrenheit\ffxo_probe.trigger` (checked every 30 frames), runs these on the game thread and logs the results:
   - the actor list;
