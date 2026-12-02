@@ -15,4 +15,89 @@ public static unsafe class GameAddrs {
 
     /// <summary>The in-use flag is the byte at +2 (Fahrenheit reads it as a ushort).</summary>
     public static bool actor_in_use(Actor* a) => *((byte*)a + 2) != 0;
+
+    /// <summary>Per-actor runtime model object (cleared by the table allocator; found by memory search).</summary>
+    public const int ACTOR_MODEL = 0x830;
+
+    /// <summary>
+    ///     How far into the runtime model object to look for the mesh instance. The object is a small arena of
+    ///     debug-heap sub-blocks (header <c>ABCDEF12, size, align, ...</c>), so the instance's offset depends on
+    ///     allocation order: +0x74 for most party members, but up to 0x31DD4 seen for Tidus.
+    /// </summary>
+    public const int MODEL_SCAN_BYTES = 0x80000;
+
+    /// <summary>Runtime PArray count: bit 31 is a flag (the engine reads <c>count &amp; 0x7FFFFFFF</c>).</summary>
+    public static int array_count(nint parray) => (int)(*(uint*)parray & 0x7FFFFFFF);
+
+    /// <summary>True if <paramref name="mesh"/> looks like a loaded PMesh (see docs/re/character-assets.md).</summary>
+    public static bool is_mesh(nint mesh, out int joints) {
+        joints = 0;
+        if ((mesh & 3) != 0 || !Mem.readable(mesh, 0x38)) return false;
+        int j = array_count(mesh + 0x18);
+        if (j < 2 || j > 1024 || array_count(mesh + 0x20) != j || array_count(mesh + 0x28) != j) return false;
+        int segs = array_count(mesh);
+        nint parents = Mem.ptr_at(mesh + 0x2C);
+        if (segs < 1 || segs > 256 || !Mem.readable(parents, j * 4) || *(int*)parents != -1) return false;
+        joints = j;
+        return true;
+    }
+
+    /// <summary>
+    ///     A PMeshInstance at <paramref name="inst"/>: m_mesh (+0) is a valid PMesh and m_currentPose (+8 count,
+    ///     +0xC pointer) holds one matrix per joint.
+    /// </summary>
+    public static bool is_mesh_instance(nint inst, out nint mesh, out int joints, out nint pose) {
+        mesh = 0; pose = 0; joints = 0;
+        if ((inst & 3) != 0 || !Mem.readable(inst, 0x10)) return false;
+        mesh = Mem.ptr_at(inst);
+        if (!is_mesh(mesh, out joints) || array_count(inst + 8) != joints) return false;
+        pose = Mem.ptr_at(inst + 0xC);
+        return (pose & 3) == 0 && Mem.readable(pose, joints * 64);
+    }
+
+    // model object -> offsets of every PMeshInstance found inside it (thread-safe: render and game threads both read)
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<nint, int[]> _instance_offsets_by_model = new();
+
+    /// <summary>
+    ///     actor -> runtime model object (+0x830) -> its PMeshInstance. A model object can hold several instances
+    ///     (all found by one scan, then cached per model object); the one whose root joint has moved away from the
+    ///     mesh's default pose is the animated one, otherwise the first is returned. 0 if none.
+    /// </summary>
+    public static nint actor_mesh_instance(Actor* a) {
+        nint model = Mem.ptr_at((nint)a + ACTOR_MODEL);
+        if (!Mem.readable(model, 0x10)) return 0;
+        if (!_instance_offsets_by_model.TryGetValue(model, out int[]? offsets)) {
+            offsets = scan_instances(model);
+            _instance_offsets_by_model[model] = offsets;
+        }
+        nint first = 0;
+        foreach (int off in offsets) {
+            nint inst = model + off;
+            if (!is_mesh_instance(inst, out nint mesh, out int joints, out nint pose) || joints < 2) continue;
+            if (first == 0) first = inst;
+            float* cur = (float*)(pose + 64);                          // joint 1, translation at 12..14
+            float* def = (float*)Mem.ptr_at(mesh + 0x1C) + 16;         // m_defaultPose[1]
+            if (!Mem.readable((nint)def, 64)) continue;
+            float dx = cur[12] - def[12], dy = cur[13] - def[13], dz = cur[14] - def[14];
+            if (dx * dx + dy * dy + dz * dz > 0.25f) return inst;
+        }
+        return first;
+    }
+
+    private static int[] scan_instances(nint model) {
+        Mem.reset();
+        long limit = MODEL_SCAN_BYTES;       // don't run into the next actor's model object
+        Actor* actors = Globals.actors;
+        for (int i = 0, n = actor_count; i < n; i++) {
+            long other = (long)(uint)Mem.ptr_at((nint)(&actors[i]) + ACTOR_MODEL) - (uint)model;
+            if (other > 0 && other < limit) limit = other;
+        }
+        var found = new List<int>();
+        for (int off = 0; off + 0x10 <= limit && Mem.readable(model + off, 0x10); off += 4)
+            if (is_mesh_instance(model + off, out _, out _, out _)) found.Add(off);
+        return found.ToArray();
+    }
+
+    /// <summary>Forget cached instance offsets (call on room change: model objects are reallocated).</summary>
+    public static void clear_model_cache() => _instance_offsets_by_model.Clear();
 }

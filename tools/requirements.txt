@@ -1,1 +1,4 @@
 numpy>=2.0
+pillow>=11
+scipy>=1.14
+minidump>=0.0.24
