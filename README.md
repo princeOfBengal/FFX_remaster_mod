@@ -27,6 +27,10 @@ Requirements: Windows, Steam running with the game owned, a .NET 10+ SDK, the **
 VC++ redistributables (x86 and x64). The repo's `nuget.config` points at nuget.org so the `Fahrenheit.Sdk`
 package restores even when no user-level NuGet source is configured.
 
+Offline tools (Python 3.12+): `python -m venv .venv`, then `.venv\Scripts\python.exe -m pip install -r tools\requirements.txt`,
+and run them with `.venv\Scripts\python.exe -I`. The model exporter and previews are described in
+[docs/re/character-assets.md](docs/re/character-assets.md); Ghidra notes are in [docs/re/ffx-exe.md](docs/re/ffx-exe.md).
+
 The inspector window (`ffxo.core`) toggles with **F9**. Fahrenheit's own mod list shows on the title menu and its
 settings menu opens with F7. Logs: `<gameDir>\fahrenheit\logs\<timestamp>\`.
 

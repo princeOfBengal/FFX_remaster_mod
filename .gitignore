@@ -15,3 +15,7 @@ obj/
 *.fev
 extracted/
 lab/
+
+# Python
+.venv/
+__pycache__/

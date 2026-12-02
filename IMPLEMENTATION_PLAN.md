@@ -152,7 +152,7 @@ Everything later depends on knowing these structures. Record each one in `docs/r
 ## 5. Workstream A: Next-generation character models
 
 ### 5.1 Why we need an engine-side renderer
-Swapping `.dae.phyre` files (as the installed "fully refined" mods already do) can raise polygon counts and texture resolution. It cannot reach the target, because the game's fixed Phyre shaders have no subsurface skin, no anisotropic hair shading, no layered eyes, and nothing moves hair or cloth except baked animation. So there are two tiers:
+Swapping `.dae.phyre` files (as the installed "fully refined" mods already do) can raise polygon counts and texture resolution. It cannot reach the target, because the game's fixed Phyre shaders have no subsurface skin, no anisotropic hair shading, no layered eyes, and hair is bound rigidly to the head (only a few small cloth pieces such as Tidus's hood use PhyreEngine's cloth simulation; see [docs/re/character-assets.md](docs/re/character-assets.md)). So there are two tiers:
 
 - **Tier 1, asset swap (low risk, ships early):** higher-poly meshes and 4K textures in Phyre format, skinned to the original skeleton, loaded through Fahrenheit's EFL (`efl\x\gamedata\ps3data\chr\pc\c001\...`). This proves the skeleton pipeline and gives a fallback.
 - **Tier 2, sidecar renderer (the real goal):** our own D3D11 renderer inside the game's frame. It draws our models in place of the game's character draws, posed from the game's skeleton every frame, with modern shading and real-time physics.
@@ -201,7 +201,7 @@ game post-process, UI  -> runs as normal on top, so fog, bloom, fades and menus 
 - Skirts, sashes and Lulu's dress belts use the same chain solver. Lulu's dress may need a coarse cloth grid (PBD triangles) driving bones.
 
 **Faces**
-- Map the game's facial motion (bones or morphs, whichever Phase 1 finds) onto our face rig.
+- Phase 1 first look ([docs/re/character-assets.md](docs/re/character-assets.md)): the game animates faces by **swapping texture regions** (23 `cXXX_anim_*` textures plus a texture-animation set per character), not with face bones. So the face rig is driven by the game's current texture-animation frame indices (mouth shape, eye state) mapped to blendshape weights. To confirm on the live actor.
 - Add procedural blinking, eye saccades and look-at toward the speaking actor or camera.
 - For new voiced lines (workstream B), visemes come from Rhubarb Lip Sync and are blended on top.
 

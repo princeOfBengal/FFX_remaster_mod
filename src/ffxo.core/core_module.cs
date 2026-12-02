@@ -14,6 +14,7 @@ public sealed unsafe class CoreModule : FhModule {
     private ushort _last_story_progress = ushort.MaxValue;
     private bool   _logged_first_update;
     private bool   _logged_first_imgui;
+    private ulong  _actor_log_at_frame = ulong.MaxValue;
 
     public override bool init(FhModContext mod_context, FileStream global_state_file) {
         _logger.Info($"ffxo.core {mod_context.Manifest.Version} initialising");
@@ -33,9 +34,11 @@ public sealed unsafe class CoreModule : FhModule {
         if (save == null) return;
 
         if (save->current_room_id != _last_room_id) {
-            _logger.Info($"Room changed: {_last_room_id} -> {save->current_room_id}");
+            _logger.Info($"Room changed: {_last_room_id} -> {save->current_room_id} (actor slots: {GameAddrs.actor_count})");
             _last_room_id = save->current_room_id;
+            _actor_log_at_frame = _frame_count + 60;
         }
+        if (_frame_count == _actor_log_at_frame) log_actors();
         if (save->story_progress != _last_story_progress) {
             _logger.Info($"Story progress: {_last_story_progress} -> {save->story_progress}");
             _last_story_progress = save->story_progress;
@@ -66,12 +69,47 @@ public sealed unsafe class CoreModule : FhModule {
             }
             ImGui.Text($"Event ID:       {*Globals.event_id}");
 
-            Actor* actors = Globals.actors;
-            if (actors != null && actors[0].chr_enabled != 0) {
-                Vector4 p = actors[0].chr_pos_vec;
-                ImGui.Text($"Actor 0: chr {actors[0].chr_id}  pos ({p.X:0.0}, {p.Y:0.0}, {p.Z:0.0})");
-            }
+            draw_actor_table();
         }
         ImGui.End();
+    }
+
+    private void log_actors() {
+        Actor* actors = Globals.actors;
+        int    count  = actors == null ? 0 : GameAddrs.actor_count;
+        var    sb     = new System.Text.StringBuilder();
+        for (int i = 0; i < count; i++) {
+            Actor* a = &actors[i];
+            if (!GameAddrs.actor_in_use(a)) continue;
+            Vector4 p = a->chr_pos_vec;
+            sb.Append($" [{i}] chr {a->chr_id} @ ({p.X:0.0}, {p.Y:0.0}, {p.Z:0.0});");
+        }
+        _logger.Info($"Room {_last_room_id}: {count} actor slots, in use:{sb}");
+    }
+
+    private static void draw_actor_table() {
+        Actor* actors = Globals.actors;
+        int    count  = actors == null ? 0 : GameAddrs.actor_count;
+        if (count < 0 || count > 1024) { ImGui.Text($"Actor count looks wrong: {count}"); return; }
+
+        int in_use = 0;
+        for (int i = 0; i < count; i++) if (GameAddrs.actor_in_use(&actors[i])) in_use++;
+
+        if (!ImGui.CollapsingHeader($"Actors: {in_use} in use / {count} slots###actors", ImGuiTreeNodeFlags.DefaultOpen)) return;
+        if (!ImGui.BeginTable("actors", 3, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit)) return;
+        ImGui.TableSetupColumn("slot");
+        ImGui.TableSetupColumn("chr");
+        ImGui.TableSetupColumn("position");
+        ImGui.TableHeadersRow();
+        for (int i = 0; i < count; i++) {
+            Actor* a = &actors[i];
+            if (!GameAddrs.actor_in_use(a)) continue;
+            Vector4 p = a->chr_pos_vec;
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn(); ImGui.Text($"{i}");
+            ImGui.TableNextColumn(); ImGui.Text($"{a->chr_id}");
+            ImGui.TableNextColumn(); ImGui.Text($"{p.X:0.0}, {p.Y:0.0}, {p.Z:0.0}");
+        }
+        ImGui.EndTable();
     }
 }
