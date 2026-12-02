@@ -250,6 +250,30 @@ Setting that flag directly, without deactivating and re-opening, leaves the menu
 - Implemented in `GameSettings.set` / `GameSettings.save` ([game_settings.cs](../../src/ffxo.core/game_settings.cs)). The page keeps a one-time `GameSetting.ini.ffxo-backup`.
 - **Built, not yet seen in game:** the lab boots straight into a new game, and the main menu is only reachable once a game is under player control.
 
+## Field interactions, treasure and battle state (B1 triggers) [disasm]
+- **Interaction request:** `FUN_008764f0(source, worker, kind)` (module +0x4764F0, cdecl) starts a field worker's interaction script.
+  - The field code always passes source 0xFFFF.
+  - Confirm at an NPC (VA 0x867B13) passes kind 0 or 1 (`controller+0x1E6`). The worker comes from the nearest-talkable scan, which keeps the candidate worker in controller `+0x1E8` (0xFFFF = none) and its distance in `+0x1EC` (VA 0x866C98). The controller is `*(0x1326B28)`.
+  - Collision and zone checks (VA 0x866AAC, 0x866F60, 0x867079..0x8670CA, 0x868255, 0x86866C, 0x868771..0x8687C1) pass kinds 3, 4, 5 and 6.
+  - **Assumption, not yet checked in game:** the script entry run is kind + 2 (talk, scout, cross, touch, e06, e07, e08).
+  - `FUN_00865650(worker, kind)` runs just before, but only for confirm interactions.
+  - `FUN_008764a0(x, kind)` is a script-side wrapper.
+- **Worker by index:** `FUN_0086a830(worker)` (+0x46A830, cdecl) returns the worker. Its `+0xA8` holds the event chr id.
+- **ATEL request list** (+0xD35D70, count +0xD3456C, 16 entries max): filled by `FUN_00797b70(type, a, b, c)` with types 2, 3 and 4 during map setup. It is not the talk path.
+- **Treasure:** `MsFieldItemGet(treasure_id)` (+0x398FD0).
+- **Battle:** `MsBattleCheck()` (+0x380C90) returns nonzero while in battle. `Btl.battle_end_type` (+0xD2C9F1) is 1 on game over (from Fahrenheit's reset module) and 2 on victory (seen in game). Other values are unconfirmed.
+- **Gil** counts up a few per frame on the victory screen, so the trigger reports a change once gil has been still for 20 updates.
+- **Interaction kinds seen in game:** confirm at an NPC gives kind 0 (talk). Walking into an NPC's zone gives kind 2 (cross) first. Touch (kind 3) is reported every frame while in contact (party members following the player), so the trigger fires only on the start of contact.
+
+## Encounter level (random battles) [disasm] [runtime]
+- `MsBattleEncountExe` (VA 0x780D10) scales the walked distance by the live encounter level at VA 0xC421D8 (module +0x8421D8): 0 none, 1 normal, 2 ×10.
+  - VA 0xC421CC is a separate script-controlled "encounters allowed" flag (set by `FUN_00782f70`).
+- **Nothing reads `EncounterRate` from the settings object.** The level starts at 1 and changes only through the encounter booster hotkey, which cycles it `(v + 1) % 3` (`FUN_00657300`, messages 0x2F9..0x2FB).
+- The main loop resets all boosters every frame while the event id is 0x17, 0x15C or 0x15D (title screen and opening; VA 0x6571E9 → 0x657497). This sets the encounter level to 1, high speed (0x12FB7CC) to 0 and 0x133D6E0 to 0.
+- **No Encounters gate:** at level 1, `MsBattleEncountExe` also needs the byte at VA 0x112A9D7 to be 1. `FUN_00785b10` / `FUN_00786900` clear it when an active party member has the No Encounters auto-ability. That is bit 2 of `PlySave + 0x4E` (auto-ability effects map, byte 2, bit 1); the per-character byte is at 0x11320AA + chr * 0x94. Level 2 skips this check. Seen in game: Lulu with No Encounters equipped stopped all random battles at Normal.
+- `GameSettings.sync_encounter_level` applies the saved setting when a game starts or loads. After that it copies hotkey changes back into the setting. The Settings menu's Encounters row reads and writes the live value.
+- Implemented in [triggers.cs](../../src/ffxo.core/triggers.cs). Map, story progress, inventory (ids +0x3ECC, counts +0x40CC, 256 slots) and gil are polled once per update.
+
 ## Debug probes in `ffxo.core`
 - **F8**, or creating `<game>\fahrenheit\ffxo_probe.trigger` (checked every 30 frames), runs these on the game thread and logs the results:
   - the actor list;

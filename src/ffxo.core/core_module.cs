@@ -11,8 +11,8 @@ public sealed unsafe class CoreModule : FhModule {
     private ulong  _frame_count;
     private float  _last_delta;
     private ushort _last_room_id = ushort.MaxValue;
-    private ushort _last_story_progress = ushort.MaxValue;
     private bool   _logged_first_update;
+    private int    _last_encounter_level = -1;
     private bool   _logged_first_imgui;
     private ulong  _actor_log_at_frame = ulong.MaxValue;
     private bool   _f8_was_down;
@@ -32,11 +32,18 @@ public sealed unsafe class CoreModule : FhModule {
         _logger.Info($"Main menu extension hooks {(menu_hooks ? "installed" : "FAILED")}");
         bool settings_hooks = NativeSettings.install(this);
         _logger.Info($"Native settings screen hooks {(settings_hooks ? "installed" : "FAILED")}");
+        Triggers.log = msg => _logger.Info(msg);
+        ModSave.log  = msg => _logger.Info(msg);
+        Triggers.fired += ModSave.count;
+        Triggers.fired += t => { if (t.kind == TriggerKind.MapEntered) _logger.Info($"Encounters: {GameSettings.encounter_diag()}"); };
+        bool trigger_hooks = Triggers.install(this);
+        _logger.Info($"Trigger hooks {(trigger_hooks ? "installed" : "FAILED")}");
         FhApi.Events.Common.GameLoop.PostUpdate  .subscribe(on_post_update);
         // debug: while the game is paused (no updates), the trigger file is handled on this timer thread instead
         _paused_probe_timer = new System.Threading.Timer(_ => paused_probe_tick(), null, 1000, 500);
         FhApi.Events.Common.GameLoop.PostLoadGame.subscribe(on_post_load_game);
         FhApi.Events.Common.GameLoop.PostNewGame .subscribe(_ => _logger.Info("New game started"));
+        FhApi.Events.Common.GameLoop.PostReturnToTitle.subscribe(_ => { ModSave.reset("returned to title"); Triggers.resync(); });
         return true;
     }
 
@@ -63,6 +70,7 @@ public sealed unsafe class CoreModule : FhModule {
         System.Threading.Interlocked.Exchange(ref _last_update_ticks, Environment.TickCount64);
         GameCamera.sample();
         MainMenuExt.update();
+        Triggers.update();
         _frame_count++;
         if (_frame_count == 300) {
             foreach (var line in PresentDiag.report()) _logger.Info($"PresentDiag: {line}");
@@ -75,7 +83,15 @@ public sealed unsafe class CoreModule : FhModule {
         if (_frame_count % 300 == 0 && BoneOverlay.last_stats.Length > 0) { _logger.Info($"Overlay: {BoneOverlay.last_stats}; gpu cb seen {GpuCameraHook.seen} accepted {GpuCameraHook.accepted} from_gpu {GameCamera.from_gpu}"); BoneOverlay.last_stats = ""; }
         if (_frame_count % 600 == 0) { _logger.Info($"Rate: {_imgui_frames - _imgui_frames_at_last_rate} render_imgui calls in the last 600 updates"); _imgui_frames_at_last_rate = _imgui_frames; }
         _last_delta = args.delta;
-        if (!_logged_first_update) { _logged_first_update = true; _logger.Info("First PostUpdate received"); }
+        if (!_logged_first_update) {
+            _logged_first_update = true;
+            _logger.Info("First PostUpdate received");
+        }
+        GameSettings.sync_encounter_level();
+        if (GameSettings.encounter_level != _last_encounter_level) {
+            _logger.Info($"Encounter level: {_last_encounter_level} -> {GameSettings.encounter_level} (event {*Globals.event_id}, EncounterRate setting {GameSettings.raw(GameSettings.K_ENCOUNTER_RATE)})");
+            _last_encounter_level = GameSettings.encounter_level;
+        }
 
         SaveData* save = Globals.save_data;
         if (save == null) return;
@@ -97,14 +113,19 @@ public sealed unsafe class CoreModule : FhModule {
             log_actors(); probe_poses(); global_pose_search();
             _actor_log_at_frame = _frame_count;   // resample_poses fires 30 frames later
         }
-        if (save->story_progress != _last_story_progress) {
-            _logger.Info($"Story progress: {_last_story_progress} -> {save->story_progress}");
-            _last_story_progress = save->story_progress;
-        }
     }
 
     private void on_post_load_game(Fahrenheit.Events.SaveLoadEventArgs args) {
         _logger.Info($"Loaded save slot {args.save_slot_idx}");
+        Triggers.resync(announce_map: true);
+        ModSave.after_load(args.save_slot_idx);
+    }
+
+    public override void save_local_state(FileStream local_state_file) => ModSave.write(local_state_file);
+
+    public override void load_local_state(FileStream local_state_file, FhLocalStateInfo local_state_info) {
+        _logger.Info($"Mod save block written by ffxo.core {local_state_info.Version}");
+        ModSave.read(local_state_file);
     }
 
     public override void render_imgui() {
@@ -143,6 +164,7 @@ public sealed unsafe class CoreModule : FhModule {
                 ImGui.Text($"Room:           {save->current_room_id} (last {save->last_room_id})");
                 ImGui.Text($"Story progress: {save->story_progress}");
                 ImGui.Text($"Gil:            {save->gil}");
+                ImGui.TextWrapped($"Encounters:     {GameSettings.encounter_diag()}");
             }
             ImGui.Text($"Event ID:       {*Globals.event_id}");
             ImGui.Checkbox("Bone overlay (debug)", ref BoneOverlay.enabled);
@@ -151,6 +173,8 @@ public sealed unsafe class CoreModule : FhModule {
                 ImGui.Text($"Region {GameSettings.region}; voice {VoiceLanguage.describe} (setting {VoiceLanguage.setting})");
             }
 
+            draw_triggers();
+            draw_mod_save();
             draw_actor_table();
         }
         ImGui.End();
@@ -383,6 +407,27 @@ public sealed unsafe class CoreModule : FhModule {
             sb.Append($" [{i}] chr {a->chr_id} @ ({p.X:0.0}, {p.Y:0.0}, {p.Z:0.0});");
         }
         _logger.Info($"Room {_last_room_id}: {count} actor slots, in use:{sb}");
+    }
+
+    private static void draw_triggers() {
+        if (!ImGui.CollapsingHeader($"Triggers ({Triggers.recent.Count})###triggers", ImGuiTreeNodeFlags.DefaultOpen)) return;
+        ImGui.Text($"Map {Triggers.current_map} ({Triggers.event_name})");
+        int shown = 0;
+        foreach (var t in Triggers.recent) {
+            if (shown++ >= 16) break;
+            ImGui.TextWrapped($"{t.frame,7}  {t}");
+        }
+    }
+
+    private static void draw_mod_save() {
+        if (!ImGui.CollapsingHeader("Mod save block###modsave", ImGuiTreeNodeFlags.DefaultOpen)) return;
+        ImGui.TextWrapped(ModSave.status);
+        foreach (var (k, v) in ModSave.values) ImGui.Text($"{k,-24} {v}");
+        foreach (var (k, v) in ModSave.stages) ImGui.Text($"{k,-24} stage {v}");
+        if (ModSave.values.Count == 0 && ModSave.stages.Count == 0) ImGui.TextDisabled("(no values)");
+        if (ImGui.Button("+1 test.counter")) ModSave.add("test.counter");
+        ImGui.SameLine();
+        if (ImGui.Button("Clear")) ModSave.reset("cleared in inspector");
     }
 
     private static void draw_actor_table() {

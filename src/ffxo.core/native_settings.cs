@@ -167,8 +167,9 @@ public static unsafe class NativeSettings {
         string[] languages = ["Japanese", "English", "French", "German", "Italian", "Spanish", "Korean", "Chinese"];
         Option text_lang = game_option("Language", "Text Language", "Choose the text language." + RESTART,
             _ => languages.Select((n, i) => (i, n)).ToList(), dynamic: true);
-        Option encounters = game_option("EncounterRate", "Encounters", "Set how often random battles occur." + RESTART,
+        Option encounters = game_option("EncounterRate", "Encounters", "Set how often random battles occur.",
             _ => list((0, "None"), (1, "Normal"), (2, "High")), dynamic: false);
+        encounters.get = () => GameSettings.encounter_level;   // the live value (the booster hotkey changes it too)
         Option invincible = game_option("Invincible", "Invincible", "Party members take no damage." + RESTART, _ => off_on(), false);
 
         _rows = [resolution, screen_mode, vsync, brightness, colour, sharpen,

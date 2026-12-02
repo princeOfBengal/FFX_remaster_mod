@@ -58,7 +58,57 @@ public static unsafe class GameSettings {
     // (FUN_00402a00: object + key * 4 = value), raise the framework's reload flags, then re-apply.
 
     public const int K_LANGUAGE = 0, K_RESOLUTION = 1, K_SCREEN_MODE = 2, K_QUALITY = 3, K_MUTE = 4, K_SFX_VOLUME = 8,
-                     K_BRIGHTNESS = 9, K_VSYNC = 10, K_ANISOTROPIC = 11, K_TEXTURE_QUALITY = 13, K_HDAO = 18;
+                     K_BRIGHTNESS = 9, K_VSYNC = 10, K_ANISOTROPIC = 11, K_TEXTURE_QUALITY = 13, K_HDAO = 18,
+                     K_ENCOUNTER_RATE = 20;
+
+    /// <summary>
+    ///     The encounter level the game actually uses (VA 0xC421D8: 0 none, 1 normal, 2 tenfold walked distance;
+    ///     read by MsBattleEncountExe, FUN_00780d10). Starts at 1 and is otherwise only cycled by the encounter
+    ///     booster hotkey (FUN_00657300); nothing reads EncounterRate from the settings object.
+    /// </summary>
+    public const nint ENCOUNTER_LEVEL = 0x8421D8;
+
+    public static int encounter_level {
+        get => *FhUtil.ptr_at<int>(ENCOUNTER_LEVEL);
+        set => *FhUtil.ptr_at<int>(ENCOUNTER_LEVEL) = value;
+    }
+
+    /// <summary>Copies the saved EncounterRate setting into the live encounter level (the game never does).</summary>
+    public static void apply_encounter_setting() {
+        int v = raw(K_ENCOUNTER_RATE);
+        if (v is >= 0 and <= 2) encounter_level = v;
+    }
+
+    /// <summary>
+    ///     Random encounters at level 1 also need the ability gate (VA 0x112A9D7) to be 1. FUN_00785b10 / FUN_00786900
+    ///     clear it when an active party member has bit 2 in the byte at 0x11320AA + chr * 0x94 (the No Encounters
+    ///     auto-ability). Level 2 skips the gate. 0xC421CC is the script "encounters allowed" flag.
+    /// </summary>
+    public static string encounter_diag() {
+        byte gate = *FhUtil.ptr_at<byte>(0xD2A9D7);
+        int allowed = *FhUtil.ptr_at<int>(0x8421CC);
+        var no_enc = new List<int>();
+        for (int c = 0; c < 18; c++) if ((*FhUtil.ptr_at<byte>(0xD320AA + c * 0x94) & 2) != 0) no_enc.Add(c);
+        return $"level {encounter_level}, ability gate {gate}, script flag {allowed}, chr with no-encounter bit: [{string.Join(",", no_enc)}]";
+    }
+
+    private static bool _was_title = true;
+
+    /// <summary>
+    ///     Call once per update. The game's main loop (FUN_00656xxx, VA 0x6571E9) resets all boosters, encounter
+    ///     level included, every frame while the event id is 0x17, 0x15C or 0x15D (title screen and opening).
+    ///     When a game starts or loads, the saved setting is applied; afterwards changes made with the booster
+    ///     hotkey are copied back into the setting, so the Settings menu and GameSetting.ini follow them.
+    /// </summary>
+    public static void sync_encounter_level() {
+        int* s = settings;
+        if (s == null) return;
+        bool title = *Globals.event_id is 0x17 or 0x15C or 0x15D;
+        if (title) { _was_title = true; return; }
+        if (_was_title) { _was_title = false; apply_encounter_setting(); return; }
+        int live = encounter_level;
+        if (live is >= 0 and <= 2 && s[K_ENCOUNTER_RATE] != live) s[K_ENCOUNTER_RATE] = live;
+    }
 
     private const nint FRAMEWORK_PTR = 0x8C9CD8;   // DAT_00cc9cd8 (FUN_00623b90 returns it)
 
@@ -99,8 +149,11 @@ public static unsafe class GameSettings {
                 call(0x2F9B0);                                // FUN_0042f9b0 -> FUN_0066f010: re-apply renderer settings
                 call_this(0x2A20, (nint)s);                   // FUN_00402a20: recompute the Quality preset
                 break;
+            case K_ENCOUNTER_RATE:
+                encounter_level = value;                      // the live value; the settings copy only persists it
+                break;
             default:
-                live = false;                                 // language, encounter rate, invincible: not known to apply live
+                live = false;                                 // language, invincible: not known to apply live
                 break;
         }
         return live;

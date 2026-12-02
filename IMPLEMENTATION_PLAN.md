@@ -301,6 +301,13 @@ Map and NPC IDs here are placeholders until Phase 1 produces the real map ID tab
 
 ### 6.6 Milestones
 - **B1:** trigger hooks plus the extended save block, shown in the inspector.
+  - *Status:* built (`triggers.cs`, `mod_save.cs`) and mostly tested in game.
+    - Seen working: map, talk, cross and touch (fires only when contact starts), treasure, items, gil, battle start/end (victory = end type 2), story progress.
+    - The save block is written by autosaves and read back on load.
+    - Not yet tested: a manual save-sphere round trip of the save block, and the escape / game-over end types.
+  - Also fixed along the way: the Settings menu's Encounters row now drives the live encounter level, which the game never read from GameSetting.ini.
+  - Triggers: map entered/left, NPC interaction (talk and touch kinds), treasure, item gained/lost, gil, battle start/end, story progress.
+  - The save block holds named values and quest stages, stored per save slot through Fahrenheit local state.
 - **B2:** a "hello quest": talk to an existing NPC, get a dialogue box and an item, quest state survives save/load.
 - **B3:** cutscene director with camera, actor and dialogue tracks; in-game editor.
 - **B4:** NPC spawner, voice playback, quest log UI.
