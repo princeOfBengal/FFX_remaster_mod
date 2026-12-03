@@ -35,6 +35,8 @@ public static unsafe class NativeSettings {
         public Func<List<(int value, string shown)>> choices = () => [];
         public Func<int> get = () => 0;
         public Action<int> set = _ => { };
+        public Func<string>? help_now;              // help text that changes (quest log rows), read on each refresh
+        public bool filler;                         // no values and never selected (quest log: empty-list row, padding)
         public List<(int value, string shown)> current_choices = [];
         public int index;
         public bool dynamic;
@@ -48,7 +50,8 @@ public static unsafe class NativeSettings {
     private static readonly Dictionary<nint, Option> _by_obj = new();
     private static readonly Dictionary<ushort, (nint label, nint help)> _texts = new();
     private const int VISIBLE_ROWS = 8;                         // the native Config screen shows 8 rows
-    private static List<Option> _rows = new();
+    private static List<Option> _rows = new();                  // the page being shown
+    private static List<Option> _settings_rows = new();
     private static nint* _window;                               // the VISIBLE_ROWS options currently shown
     private static int _top;                                    // index in _rows of the first visible row
     private static ushort _next_id = TEXT_BASE;
@@ -172,10 +175,11 @@ public static unsafe class NativeSettings {
         encounters.get = () => GameSettings.encounter_level;   // the live value (the booster hotkey changes it too)
         Option invincible = game_option("Invincible", "Invincible", "Party members take no damage." + RESTART, _ => off_on(), false);
 
-        _rows = [resolution, screen_mode, vsync, brightness, colour, sharpen,
+        _settings_rows = [resolution, screen_mode, vsync, brightness, colour, sharpen,
                  texture, shadows, aniso, msaa, post_aa, hdao,
                  mute, master, music, sfx, voice_vol, voice,
                  text_lang, encounters, invincible];
+        _rows = _settings_rows;
         _window = (nint*)NativeMemory.AllocZeroed((nuint)(VISIBLE_ROWS * sizeof(nint)));
     }
 
@@ -187,7 +191,8 @@ public static unsafe class NativeSettings {
 
     /// <summary>Fills an option record from the current setting (also called by the game when the screen opens).</summary>
     private static void refresh(Option o) {
-        o.current_choices = o.choices();
+        if (o.help_now != null) o.help = o.help_now();
+        o.current_choices = o.filler ? [] : o.choices();
         int cur = o.get();
         o.index = Math.Max(0, o.current_choices.FindIndex(c => c.value == cur));
         o.dynamic = o.current_choices.Count > 2;
@@ -199,6 +204,7 @@ public static unsafe class NativeSettings {
         }
         if (o.dynamic) write(o.dynamic_text, o.current_choices.Count > 0 ? $"<  {o.current_choices[o.index].shown}  >" : "");
         else for (int i = 0; i < slots; i++) write((byte*)_texts[o.slot_ids[i]].label, o.current_choices[i].shown);
+        if (o.help_now != null) foreach (ushort id in o.slot_ids) write((byte*)_texts[id].help, o.help);
 
         byte* p = (byte*)o.obj;
         *(int*)(p + 0x04) = slots;
@@ -248,6 +254,7 @@ public static unsafe class NativeSettings {
     // ---- opening and closing (game thread) --------------------------------------------------------------------------
 
     private static int visible => Math.Min(VISIBLE_ROWS, _rows.Count);
+    private static int selectable => Math.Max(1, _rows.Count(o => !o.filler));   // fillers only ever follow the real rows
 
     private static void show_window(int top) {
         _top = Math.Clamp(top, 0, _rows.Count - visible);
@@ -264,7 +271,7 @@ public static unsafe class NativeSettings {
     private static void h_down() {
         if (!_active) { _n_down ??= new FhCallHandle<d_void>(new FhCallLocation(0x4CBA20, 0)).chain_from(_h_down!).fnptr; _n_down!(); return; }
         byte* cursor = FhUtil.ptr_at<byte>(CURSOR);
-        if (_top + *cursor >= _rows.Count - 1) { show_window(0); *cursor = 0; }              // wrap to the top
+        if (_top + *cursor >= selectable - 1) { show_window(0); *cursor = 0; }               // wrap to the top
         else if (*cursor < visible - 1) (*cursor)++;
         else show_window(_top + 1);
     }
@@ -272,15 +279,24 @@ public static unsafe class NativeSettings {
     private static void h_up() {
         if (!_active) { _n_up ??= new FhCallHandle<d_void>(new FhCallLocation(0x4CBA60, 0)).chain_from(_h_up!).fnptr; _n_up!(); return; }
         byte* cursor = FhUtil.ptr_at<byte>(CURSOR);
-        if (_top + *cursor <= 0) { show_window(_rows.Count); *cursor = (byte)(visible - 1); } // wrap to the bottom
+        if (_top + *cursor <= 0) {                                                            // wrap to the bottom
+            show_window(selectable - 1);
+            *cursor = (byte)(selectable - 1 - _top);
+        }
         else if (*cursor > 0) (*cursor)--;
         else show_window(_top - 1);
     }
 
     private static bool config_registered => FhUtil.ptr_at<nint>(MENU_REGISTRY)[CONFIG_MENU_ID] != 0;
 
-    /// <summary>Points the Config screen at our options. Call before opening menu 0xA (its open callback loads them).</summary>
-    public static bool prepare() {
+    /// <summary>Points the Config screen at the Settings options. Call before opening menu 0xA (its open callback loads them).</summary>
+    public static bool prepare() => prepare(_settings_rows);
+
+    /// <summary>Points the Config screen at the quest log (see <see cref="QuestLog"/>).</summary>
+    public static bool prepare_quest_log() => prepare(QuestLog.rows());
+
+    private static bool prepare(List<Option> rows) {
+        _rows = rows;
         if (!config_registered) return false;
         if (!_active) {
             _saved_list = *FhUtil.ptr_at<nint>(LIST);
@@ -308,6 +324,53 @@ public static unsafe class NativeSettings {
         *FhUtil.ptr_at<int>(COUNT) = _saved_count;
         *FhUtil.ptr_at<int>(SPECIAL_ROW) = _saved_special;
         _active = false;
+    }
+
+    // ---- quest log page ---------------------------------------------------------------------------------------------
+
+    /// <summary>
+    ///     The quest log, on the same Config screen: a "Show" row switches between active and completed quests. Each
+    ///     quest row shows its title and state; the HELP bar shows the current objective (active) or the summary
+    ///     (completed) while the row is selected.
+    /// </summary>
+    private static class QuestLog {
+        private static int _view;                     // 0 active, 1 completed
+        private static Option? _view_row, _none_active, _none_completed;
+        private static readonly Dictionary<string, Option> _quest_rows = new();
+
+        public static List<Option> rows() {
+            _view_row ??= define(new Option {
+                label = "Show", help = "Switch between active and completed quests.",
+                choices = () => list((0, "Active"), (1, "Completed")),
+                get = () => _view,
+                set = v => { _view = v; _rows = rows(); show_window(0); },
+            }, dynamic: false);
+            _none_active ??= define(new Option { label = "No active quests", help = "", filler = true }, dynamic: false);
+            _none_completed ??= define(new Option { label = "No completed quests", help = "", filler = true }, dynamic: false);
+
+            var page = new List<Option> { _view_row };
+            foreach (var q in Quests.all.Where(q => _view == 0 ? q.active : q.complete)) page.Add(row(q));
+            if (page.Count == 1) page.Add(_view == 0 ? _none_active : _none_completed);
+            // the screen spreads its rows over the page height: pad short lists so rows keep the native spacing
+            while (page.Count < VISIBLE_ROWS) page.Add(padding(page.Count));
+            return page;
+        }
+
+        private static readonly List<Option> _padding = new();
+
+        private static Option padding(int i) {
+            while (_padding.Count <= i) _padding.Add(define(new Option { label = "", help = "", filler = true }, dynamic: false));
+            return _padding[i];
+        }
+
+        private static Option row(Quest q) {
+            if (_quest_rows.TryGetValue(q.id, out var o)) return o;
+            return _quest_rows[q.id] = define(new Option {
+                label = q.title, help = "",
+                help_now = () => q.complete ? q.summary : q.objective,
+                choices = () => list((0, q.complete ? "Complete" : "In Progress")),
+            }, dynamic: false);
+        }
     }
 
     private static bool _backed_up;

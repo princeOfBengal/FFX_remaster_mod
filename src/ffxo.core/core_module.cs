@@ -37,6 +37,10 @@ public sealed unsafe class CoreModule : FhModule {
         Triggers.fired += ModSave.count;
         Triggers.fired += t => { if (t.kind == TriggerKind.MapEntered) _logger.Info($"Encounters: {GameSettings.encounter_diag()}"); };
         bool trigger_hooks = Triggers.install(this);
+        Quests.log = msg => _logger.Info(msg);
+        Quests.add(HelloQuest.create("nagi0000", 22));   // Calm Lands NPC (worker 22); the inspector (F9) can rebind
+        bool quest_hooks = Quests.install(this);
+        _logger.Info($"Quest hooks {(quest_hooks ? "installed" : "FAILED")}");
         _logger.Info($"Trigger hooks {(trigger_hooks ? "installed" : "FAILED")}");
         FhApi.Events.Common.GameLoop.PostUpdate  .subscribe(on_post_update);
         // debug: while the game is paused (no updates), the trigger file is handled on this timer thread instead
@@ -71,6 +75,7 @@ public sealed unsafe class CoreModule : FhModule {
         GameCamera.sample();
         MainMenuExt.update();
         Triggers.update();
+        Quests.update();
         _frame_count++;
         if (_frame_count == 300) {
             foreach (var line in PresentDiag.report()) _logger.Info($"PresentDiag: {line}");
@@ -174,6 +179,7 @@ public sealed unsafe class CoreModule : FhModule {
             }
 
             draw_triggers();
+            draw_quests();
             draw_mod_save();
             draw_actor_table();
         }
@@ -416,6 +422,19 @@ public sealed unsafe class CoreModule : FhModule {
         foreach (var t in Triggers.recent) {
             if (shown++ >= 16) break;
             ImGui.TextWrapped($"{t.frame,7}  {t}");
+        }
+    }
+
+    private static void draw_quests() {
+        if (!ImGui.CollapsingHeader("Quests###quests", ImGuiTreeNodeFlags.DefaultOpen)) return;
+        Trigger? last_talk = Triggers.recent.Where(t => t.kind == TriggerKind.Interact && t.b is 0 or 1).Select(t => (Trigger?)t).FirstOrDefault();
+        foreach (var q in Quests.all) {
+            ImGui.Text($"{q.title}: {Quests.describe(q)}");
+            ImGui.TextDisabled($"  NPC: {q.evt} worker {(q.worker < 0 ? "(not bound)" : q.worker.ToString())}");
+            if (last_talk is Trigger lt && ImGui.Button($"Bind to last NPC talked to ({lt.evt} worker {lt.a})###bind_{q.id}")) {
+                q.evt = lt.evt; q.worker = lt.a;
+            }
+            if (ImGui.Button($"Reset quest###reset_{q.id}")) ModSave.set_stage(q.key, 0);
         }
     }
 

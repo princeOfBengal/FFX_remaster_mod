@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace FFXO.Core;
 
 /// <summary>
-///     Adds a "Settings" entry to the game's native main menu (prototype for plan milestone D2).
+///     Adds "Quests" (quest log), "Settings" and "Quit Game" entries to the game's native main menu (prototype for plan milestone D2).
 ///     Main menu internals (docs/re/ffx-exe.md, "Main menu"):
 ///     <list type="bullet">
 ///       <item>FUN_008e1c60(window_flag, mode) builds the entry list: 8-byte entries {int type; short enabled;
@@ -15,7 +15,8 @@ namespace FFXO.Core;
 ///     Our entry uses type 0x1E, which the game never puts in its availability mask.
 /// </summary>
 public static unsafe class MainMenuExt {
-    public const int ENTRY_TYPE = 0x1E, QUIT_TYPE = 0x1F;   // types the game never puts in its availability mask
+    // types the game never puts in its availability mask (its position table, VA 0xC5B2D4, is 0 for 0x15-0x1F)
+    public const int QUEST_TYPE = 0x1D, ENTRY_TYPE = 0x1E, QUIT_TYPE = 0x1F;
 
     private const nint ENTRIES = 0x1471568, COUNT = 0x1471688, LABEL_WIDTH = 0x1471550, SUBMENU_DONE = 0x1471554;
     private const int MAX_ENTRIES = 36;
@@ -56,10 +57,12 @@ public static unsafe class MainMenuExt {
     private static d_text? _h_label, _n_label, _h_help, _n_help;
     private static d_open? _h_open, _n_open;
 
-    private static byte* _label, _help, _quit_label, _quit_help;
+    private static byte* _label, _help, _quit_label, _quit_help, _quest_label, _quest_help;
     public static int appended;
 
     public static bool install(FhModule owner) {
+        _quest_label = encode("Quests");
+        _quest_help  = encode("View active and completed quests.");
         _label = encode("Settings");
         _help  = encode("Change FFX Overhaul and game settings.");
         _quit_label = encode("Quit Game");
@@ -114,6 +117,7 @@ public static unsafe class MainMenuExt {
         if (mode is >= 0xC and <= 0x10 or 0x18) return;
         int* count = FhUtil.ptr_at<int>(COUNT);
         if (*count <= 0) return;
+        append(count, QUEST_TYPE, _quest_label);
         append(count, ENTRY_TYPE, _label);
         append(count, QUIT_TYPE, _quit_label);
     }
@@ -132,6 +136,7 @@ public static unsafe class MainMenuExt {
     }
 
     private static nint h_label(uint type) {
+        if (type == QUEST_TYPE) return (nint)_quest_label;
         if (type == ENTRY_TYPE) return (nint)_label;
         if (type == QUIT_TYPE) return (nint)_quit_label;
         _n_label ??= new FhCallHandle<d_text>(new FhCallLocation(0x4DDF80, 0)).chain_from(_h_label!).fnptr;
@@ -139,6 +144,7 @@ public static unsafe class MainMenuExt {
     }
 
     private static nint h_help(uint type) {
+        if (type == QUEST_TYPE) return (nint)_quest_help;
         if (type == ENTRY_TYPE) return (nint)_help;
         if (type == QUIT_TYPE) return (nint)_quit_help;
         _n_help ??= new FhCallHandle<d_text>(new FhCallLocation(0x4DDF60, 0)).chain_from(_h_help!).fnptr;
@@ -147,6 +153,14 @@ public static unsafe class MainMenuExt {
 
     private static uint h_open(uint index) {
         int* entries = FhUtil.ptr_at<int>(ENTRIES);
+        if (index < MAX_ENTRIES && entries[index * 2] == QUEST_TYPE) {
+            // the quest log uses the same Config screen as Settings, with a different option list
+            if (NativeSettings.prepare_quest_log()) {
+                new FhCallHandle<d_menu_open>(new FhCallLocation(0x4AA100, 0)).fnptr!(NativeSettings.CONFIG_MENU_ID, 0);
+                new FhCallHandle<d_menu_deactivate>(new FhCallLocation(0x4AAD70, 0)).fnptr!(MAIN_MENU_ID);
+            }
+            return QUEST_TYPE;
+        }
         if (index < MAX_ENTRIES && entries[index * 2] == ENTRY_TYPE) {
             // open the game's Config screen with our options, the way the main menu opens any submenu: open it, then
             // deactivate the main menu. Config's own close path re-opens the main menu (FUN_008aad70(10), FUN_008aa100(1, 0)).

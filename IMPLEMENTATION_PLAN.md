@@ -309,8 +309,13 @@ Map and NPC IDs here are placeholders until Phase 1 produces the real map ID tab
   - Triggers: map entered/left, NPC interaction (talk and touch kinds), treasure, item gained/lost, gil, battle start/end, story progress.
   - The save block holds named values and quest stages, stored per save slot through Fahrenheit local state.
 - **B2:** a "hello quest": talk to an existing NPC, get a dialogue box and an item, quest state survives save/load.
+  - *Status:* built (`quests.cs`) and tested in game. The NPC is the man in green at the Calm Lands travel agency (`nagi0000` worker 22).
+    - Seen working: the quest's lines replace the NPC's in the game's own dialogue box (two pages), an Elixir is given, and the stage goes 0 → 1 → 2. Stages are saved with each save; slot 86 loaded back at stage 1.
+    - The NPC's own script still runs; only the text of its lines is swapped. Quest lines get a leading `{LF}` (see docs/re/ffx-exe.md, "Message windows and event text").
+    - Not yet handled: an NPC whose talk shows more windows than the quest has lines (the rest stay original), and characters missing from an event's glyph atlas.
 - **B3:** cutscene director with camera, actor and dialogue tracks; in-game editor.
 - **B4:** NPC spawner, voice playback, quest log UI.
+  - Quest log done early: a native "Quests" main menu entry (Config-style page, "Show: Active / Completed", the objective or summary in the HELP bar). Quests define an `objective` per step and a `summary` for when they are complete.
 - **B5:** first full side story (from your story outline) as a content pack, including localized text and voice.
 
 ---

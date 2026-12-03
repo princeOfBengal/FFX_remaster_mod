@@ -118,6 +118,7 @@ Ruled out along the way:
 ## Fahrenheit ImGui does not draw on this PC: RTSS
 - `render_imgui` ran **once**, at startup, and never again (logged rate: 0 calls per 600 updates, focused or not). So the inspector, Fahrenheit's mod list and the bone overlay never draw.
 - Cause: RivaTuner Statistics Server (`RTSS.exe`, `RTSSHooksLoader64.exe`) injects `RTSSHooks.dll`. Its inline hooks sit on `IDXGISwapChain::Present` (`dxgi.dll+B6D20`), `ResizeBuffers` and `Present1`, and they bypass Fahrenheit's `Present` hook. Fahrenheit's swapchain vtable entries all begin with `E9 …` jumps into `RTSSHooks.dll`. The Steam overlay (`gameoverlayrenderer.dll`) and NVIDIA's `nvspcap.dll` are loaded too but are not the ones hooking.
+- Seen again on 2026-12-03: with RTSS hooked, the screen went black after the title screen while the game logic kept running (`render_imgui` 1 call, then 0). Closing RTSS fixed it with no mod change. RTSS runs elevated, so it can't be closed from a normal shell.
 - Fix (user side): exclude `FFX.exe` in RTSS (application profile, detection level None) or close RTSS while modding. **Confirmed:** with RTSS closed, `render_imgui` runs every frame (900 calls per 600 updates) and the inspector and overlay draw.
 - With ImGui active its keyboard navigation can capture keys meant for the game. The inspector window therefore uses `NoFocusOnAppearing | NoNav | NoBringToFrontOnFocus`. Diagnostic: [present_diag.cs](../../src/ffxo.core/present_diag.cs) logs this at frame 300.
 
@@ -224,6 +225,10 @@ Setting that flag directly, without deactivating and re-opening, leaves the menu
   - options with more than 2 values use 3 slots with one visible ("<  value  >"): the game sets `+8` to 1 (right) or 2 (left), and the callback steps and resets it;
   - the list scrolls: 8 rows are shown, and hooks on cursor down/up (`FUN_008cba20`/`FUN_008cba60`, cdecl void) move a window over the full list. The game would otherwise just wrap within the rows.
 
+**Quests entry (quest log):** entry type 0x1D, appended before Settings. The position table at VA `0xC5B2D4` is 0 for types 0x15–0x1F, so the game never shows those types; we use 0x1D, 0x1E and 0x1F.
+- It opens the same Config screen with a different option list ([native_settings.cs](../../src/ffxo.core/native_settings.cs), `QuestLog`). The first row, "Show", switches between active and completed quests and rebuilds the list in place. Each quest row shows its title and "In Progress" or "Complete"; the HELP bar shows the selected row's help text, set to the current objective or the completion summary.
+- The screen spreads its rows over 740 px whatever their number, so short lists are padded to 8 rows. Padding rows and the "No … quests" row have no values (`+4` = 0, nothing drawn), and the cursor hooks keep the cursor on the real rows.
+
 **Quit Game entry:** this is entry type 0x1F, appended after Settings. It opens the game's Yes/No dialog:
 - `FUN_008e33a0(text, choice0, choice1)` → `FUN_008e33d0`, which builds a window in `DAT_023cc120` (`+0x1FCC120`, also returned by `FUN_008e3390`). The cursor starts on choice 1 (`+0x48 = 1`).
 - The answer: `+0x45` is 0 while open, > 0 when answered, < 0 when cancelled; `+0x48` is the chosen index. Close the dialog with `FUN_008e2de0`. Example user: `FUN_008d7690`.
@@ -274,6 +279,20 @@ Setting that flag directly, without deactivating and re-opening, leaves the menu
 - `GameSettings.sync_encounter_level` applies the saved setting when a game starts or loads. After that it copies hotkey changes back into the setting. The Settings menu's Encounters row reads and writes the live value.
 - Implemented in [triggers.cs](../../src/ffxo.core/triggers.cs). Map, story progress, inventory (ids +0x3ECC, counts +0x40CC, 256 slots) and gil are polled once per update.
 
+## Message windows and event text (B2 quests) [disasm] [runtime]
+- **Windows:** `AtelGetMesWinWork(idx)` (VA 0x86BE90) returns window `group * 8 + idx` of an array at VA 0x1326D70 (stride 0x2C); the group byte is at VA 0x1326B82. Fields:
+  - +0 x, +2 y (s16); +4/+6 default 512/416 and never changed by the script calls seen; the drawn box size is worked out later by the renderer;
+  - +8 and +0xC the text pointer; +0x14 status (1 opening, 2 shown, 3 closing, 0 idle); +0x16 option word; +0x1C align; +0x1D flags (0x20 set by Std_07D, 0x10 by Std_07C).
+- **Std_064** (VA 0x857870, "set window text"): pops the text id, then the window index. It stores the id at VA 0x1325AC0, looks the text up with `FUN_0086bf30(text_id)` (cdecl, returns the pointer; also stores the id at VA 0x1325B70) and writes it to +8/+0xC. It sets +0x16 from `FUN_0086bf10(text_id)`, the entry's option word. Std_065 (VA 0x8580C0) sets x, y and align, with a few hardcoded position fixes per event. Std_066 writes +0x20. Two other script functions (around VA 0x860890 and 0x860C00) do the same text set inline.
+- **Event text table** (`new_<lang>pc/event/obj_ps3/<area>/<event>/<event>.bin`; the loaded copy is at `[0x1326B28] + 0x34`): 8-byte entries `u16 offset, u16 options, u16 offset2, u16 options2` (offset2 and options2 were equal to the first pair in every nagi0000 line). Offsets are from the table start; the first entry's offset gives the entry count. The option word is 0x0080 when the text has page breaks and 0x0N00 for N choices.
+- **Text conventions** (from decoding all 722 nagi0000 lines with `FhEncoding.decode`):
+  - NPC dialogue always starts with `{LF}` (0x03), and each page after `{BREAK}` (0x01) starts with `{LF}` too. Menu and choice boxes start with `{TIME:00}` instead.
+  - Text before the first `{LF}` is drawn as a speaker label ("Name: …") in a boxless subtitle style. A quest line without the leading `{LF}` showed its first sentence that way, with no box.
+  - `FhEncoding.encode` turns `{LF}` into 0x03 and `{BREAK}` into 0x01. A literal newline character is dropped.
+  - The remaster ships a glyph atlas per event (`ps3data/event/new_obj/<area>/<event>/font/`). Ordinary English letters drew fine, but characters an event never uses may be missing from its atlas (untested).
+- **Items:** `MsSaveItemUse(item, amount)` (VA 0x790550, cdecl) adds the item when amount > 0. Inventory ids are at VA 0x113095C, counts at VA 0x1130B5C, 0x70 slots, capped at 99. Elixir is 0x2008, Potion 0x2000.
+- Implemented in [quests.cs](../../src/ffxo.core/quests.cs). It hooks Std_064 and the lookup: while the quest NPC's worker sets a window's text, the lookup returns the quest line. The original lookup still runs, so its side effects are kept.
+
 ## Debug probes in `ffxo.core`
 - **F8**, or creating `<game>\fahrenheit\ffxo_probe.trigger` (checked every 30 frames), runs these on the game thread and logs the results:
   - the actor list;
@@ -286,7 +305,8 @@ Setting that flag directly, without deactivating and re-opening, leaves the menu
   - On the timer thread the big scans read memory through `ReadProcessMemory` copies, because the render thread frees memory mid-scan; a direct read crashed the game once. The pointer-chasing `PMesh` search is skipped there.
   - Each run writes `fahrenheit\ffxo_proj.json` (top camera candidates' projected skeletons) and `fahrenheit\ffxo_raw.json` (candidate matrices, joints) for offline fitting.
 - `scripts/probe-paused.sh [delay_ms] [out]`: lets the opening play, pauses with Esc, runs the probe, screenshots and plots the candidates ([tools/debug/plot_proj.py](../../tools/debug/plot_proj.py)).
-- The lab boots **straight into a new game** (no title menu), and the pause menu's Quit exits the game. So saves can't be loaded from the game's own menus here; that would take Fahrenheit's save UI (ImGui, see RTSS above).
+- The title menu's Load opens the save list (autosave first, then slots, newest first). Enter on the intro movie and credits skips to the title.
+- `<game>ahrenheitfxo_quest.cmd` (read every 30 updates, then deleted) runs quest test commands, one per line: `reset` (all quests back to not started), `enc 0|1|2` (live encounter level), `line <stage> <text>` (replace a quest step's first line). Writing the player's position directly moved Tidus but left the camera behind, so test by loading a save near the NPC instead.
 - WinDrive clicks use logical pixels: the display runs at 150% scaling, so multiply capture coordinates by 2/3.
 - `scripts/probe-campfire.sh`, with the lab game launched: starts a new game from the title, waits for the campfire scene, drops the trigger file and prints the probe log. Your real saves (`Documents\SQUARE ENIX\…\FINAL FANTASY X`) were copied to `fahrenheit\saves\0\default\FINAL FANTASY X` in the lab for later use.
 - Game settings (resolution, borderless/fullscreen, quality, MSAA, voice and text language, key bindings) are in `Documents\SQUARE ENIX\FINAL FANTASY X&X-2 HD Remaster\GameSetting.ini`. That answers part of the plan's "Settings and audio" question.
