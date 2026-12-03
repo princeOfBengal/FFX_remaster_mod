@@ -1,0 +1,26 @@
+// Director test at the Calm Lands travel agency (nagi0000). Positions are game space (Y down);
+// Tidus stands near (-639, 36, -73) in save slots 86/87.
+{
+  "id": "test_agency",
+  "map": "nagi0000",
+  "lock_control": true,
+  "tracks": {
+    "screen": [
+      { "t": 0,  "fade": "out", "frames": 15 },
+      { "t": 20, "fade": "in",  "frames": 15 }
+    ],
+    "actors": [
+      { "t": 16, "worker": 22, "pos": [-660.0, 36.3, -73.3] },
+      { "t": 17, "worker": 22, "face": 1.57 },
+      { "t": 151, "worker": 22, "walk_to": [-600.0, 34.4, -87.6] }
+    ],
+    "camera": [
+      { "t": 16,  "eye": [-600.0, -20.0, -20.0], "target": [-648.0, 15.0, -73.0], "frames": 1 },
+      { "t": 40,  "eye": [-690.0, -10.0, -10.0], "target": [-648.0, 15.0, -73.0], "frames": 90 },
+      { "t": 150, "reset": true }
+    ],
+    "dialogue": [
+      { "t": 135, "win": 0, "text": "So this is the new cutscene director.{LF}Not bad, right?" }
+    ]
+  }
+}

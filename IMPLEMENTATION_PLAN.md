@@ -314,6 +314,21 @@ Map and NPC IDs here are placeholders until Phase 1 produces the real map ID tab
     - The NPC's own script still runs; only the text of its lines is swapped. Quest lines get a leading `{LF}` (see docs/re/ffx-exe.md, "Message windows and event text").
     - Not yet handled: an NPC whose talk shows more windows than the quest has lines (the rest stay original), and characters missing from an event's glyph atlas.
 - **B3:** cutscene director with camera, actor and dialogue tracks; in-game editor.
+  - *Status:* director built (`cutscene.cs`, `atel.cs`); the editor is not started yet.
+    - Cutscenes are JSON timelines in `content/cutscenes/`, shipped to the mod's `resources/cutscenes/` and reloaded before each play.
+    - Tracks: screen (fades), camera (eye/target moves, reset), actors (place, turn, walk, motion), dialogue (native message window, waits for confirm), flow (end).
+    - Playback calls the game's own event-script functions through their call tables. An ATEL call tracer (`AtelTrace`) records how native scenes do things, so they can be copied.
+    - Seen working in `test_agency`: fades, control lock, placing an NPC, camera cut and sweep, native dialogue, the NPC held still during the scene.
+    - Seen working in `hello_farewell`, the hello quest's cutscene after the stage 1 → 2 talk:
+      - it starts when the NPC's script hands control back;
+      - fades;
+      - the camera close-up;
+      - `walk_to`;
+      - the camera returning to the map's own view: the director records the camera worker's whole call sequence (filters included) and replays it.
+    - Fades hold the clock for their own length. 0x400D `waitForFade` never finishes after a fade to black.
+    - Cutscene frames are game frames (30 per second).
+    - Not yet tested: `face` and motions (Ch 0x5047).
+    - Missing: positions relative to an actor. Cutscenes use fixed world positions, so camera framing is set by hand until the editor exists.
 - **B4:** NPC spawner, voice playback, quest log UI.
   - Quest log done early: a native "Quests" main menu entry (Config-style page, "Show: Active / Completed", the objective or summary in the HELP bar). Quests define an `objective` per step and a `summary` for when they are complete.
 - **B5:** first full side story (from your story outline) as a content pack, including localized text and voice.

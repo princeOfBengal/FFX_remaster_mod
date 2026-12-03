@@ -42,6 +42,10 @@ public sealed unsafe class CoreModule : FhModule {
         bool quest_hooks = Quests.install(this);
         _logger.Info($"Quest hooks {(quest_hooks ? "installed" : "FAILED")}");
         _logger.Info($"Trigger hooks {(trigger_hooks ? "installed" : "FAILED")}");
+        AtelTrace.log = msg => _logger.Info(msg);
+        Cutscenes.log = msg => _logger.Info(msg);
+        Cutscenes.init(mod_context.Paths.ResourcesDir.FullName);
+        _logger.Info($"ATEL trace: {AtelTrace.install(this)} of {AtelTrace.IDS.Length} calls hooked (on; 'trace off' / 'trace all')");
         FhApi.Events.Common.GameLoop.PostUpdate  .subscribe(on_post_update);
         // debug: while the game is paused (no updates), the trigger file is handled on this timer thread instead
         _paused_probe_timer = new System.Threading.Timer(_ => paused_probe_tick(), null, 1000, 500);
@@ -76,6 +80,7 @@ public sealed unsafe class CoreModule : FhModule {
         MainMenuExt.update();
         Triggers.update();
         Quests.update();
+        Cutscenes.update();
         _frame_count++;
         if (_frame_count == 300) {
             foreach (var line in PresentDiag.report()) _logger.Info($"PresentDiag: {line}");

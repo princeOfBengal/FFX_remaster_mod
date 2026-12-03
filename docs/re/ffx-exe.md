@@ -293,6 +293,41 @@ Setting that flag directly, without deactivating and re-opening, leaves the menu
 - **Items:** `MsSaveItemUse(item, amount)` (VA 0x790550, cdecl) adds the item when amount > 0. Inventory ids are at VA 0x113095C, counts at VA 0x1130B5C, 0x70 slots, capped at 99. Elixir is 0x2008, Potion 0x2000.
 - Implemented in [quests.cs](../../src/ffxo.core/quests.cs). It hooks Std_064 and the lookup: while the quest NPC's worker sets a window's text, the lookup returns the quest line. The original lookup still runs, so its side effects are kept.
 
+## Event-script (ATEL) calls from C# (B3 cutscene director) [disasm] [runtime]
+- **Call tables:** `FUN_00877880(group, table)` registers each group's table in an array at VA 0x1328558. Groups: 0 Std (VA 0xC50050), 1 Math, 4 Sg (0xC88D88), 5 Ch (0xC891F8), 6 Cam (0xC43998), 7, 8, 9, 0xB, 0xC, 0xD. The tables are static data, so hooks can be installed at init from the module offsets.
+  - Entry = 16 bytes: `init(work, storage, stack)`, `exec(work, storage) -> int` (1 = done; runs every frame while the call waits), `retf -> float`, `reti -> int`. All cdecl.
+  - After `exec` finishes, the VM also calls `reti` (with no arguments left).
+  - `AtelStack` = int count, 20 × 4-byte values, 20 type bytes (1 int, 2 float). Arguments are pushed in call order; the callee pops the last one first.
+  - `FUN_0086a830(i)` returns worker i of the current map's event; the worker index is at +0x2E.
+- **Tested live** (nagi0000, called from PostUpdate):
+
+  | Call | Effect |
+  |---|---|
+  | Sg 0x4005 / 0x4004 (frames) | Fade to black / in. The minimap stays drawn. |
+  | Std 0x005E / 0x005D | Take / give back player control. Taking it also hides the minimap. |
+  | Std 0x0013 (x, y, z) | Places the worker's actor at once. |
+
+- **Turning and walking** (traced from NPC scripts):
+  - Turn: 0x0028 `setRotationTarget1(yaw)`, then 0x0019 `startRotation(0, 0x1003, 0)`.
+  - Walk: 0x0015 `setDestination(x, y, z)`, then 0x0028 with the yaw from 0x001F `destinationToYaw()`, then 0x0019 `(0, 0xD002, 0)`, then 0x0018 `startMotion(0, 0xC001, 0)`.
+  - Wandering NPCs repeat this every few seconds. A cutscene drops these calls for the actors it holds; the callee is expected to pop the arguments.
+- **A dialogue page**, as nagi0000 worker 22 shows one (trace):
+  1. 0x005E, take control
+  2. 0x0065 (win 0, x 256, y 448, align 4)
+  3. 0x0066 (0, 1)
+  4. 0x0064 (0, text id)
+  5. 0x006A (0, 0) opens the window: status +0x14 = 1
+  6. 0x007C (0) waits for confirm (its exec checks the window status and the confirm input)
+  7. 0x006B (0) closes the window
+  8. 0x0084 (0, 1) waits until it is closed
+  9. 0x005D, give control back
+
+  Shown this way, a line uses the same bottom-of-screen subtitle style as the NPC's own lines.
+- **Camera (group 6):**
+  - Calls come in `cam*` (eye) and `ref*` (look-at) pairs. A `SetPos` stores a destination; `camMove` / `refMove` (frames) start the move.
+  - The calls drive the real camera only from the map's camera worker. `FUN_007bb6a0` gives a worker the main camera object when its index equals `[[VA 0x1325BE8] + 0x18]` (nagi0000: worker 70); any other worker gets a private camera that is never shown.
+  - At map load the camera worker sets its own camera, e.g. `refSetAct(0, -1, -13)` and `camSetPos(-637, 1.4, -201)`. `camReset` / `refReset` (0x6088 / 0x6087) do not bring that back, so the director records the camera worker's own calls and replays them.
+
 ## Debug probes in `ffxo.core`
 - **F8**, or creating `<game>\fahrenheit\ffxo_probe.trigger` (checked every 30 frames), runs these on the game thread and logs the results:
   - the actor list;

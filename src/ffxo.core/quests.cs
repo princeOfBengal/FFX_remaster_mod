@@ -11,6 +11,7 @@ public sealed class QuestStep {
                                                 // before it is drawn as a speaker label, "Name: ...", without a box)
     public int next_stage;                      // stage after the last line
     public (int item, int count)[] give = [];   // items given after the last line
+    public string? cutscene;                    // played once the NPC's talk has ended (content/cutscenes/<id>.json)
 }
 
 /// <summary>A quest started and advanced by talking to one existing NPC (plan milestone B2).</summary>
@@ -66,12 +67,13 @@ public static unsafe class Quests {
     }
 
     private static Active? _active;
-    private static nint _inject;
+    internal static nint _inject;   // while set, the text lookup returns this (quest lines, cutscene dialogue)
     private static readonly Dictionary<string, nint> _encoded = new();
 
     public static bool install(FhModule owner) {
         _h_set_text = h_set_text; _h_lookup = h_lookup;
         Triggers.fired += on_trigger;
+        AtelTrace.native_call += on_native_call;
         return new FhCallHandle<d_atel_fn>(new FhCallLocation(SET_TEXT, 0)).hook(owner, _h_set_text)
             && new FhCallHandle<d_text>(new FhCallLocation(TEXT_LOOKUP, 0)).hook(owner, _h_lookup);
     }
@@ -92,6 +94,7 @@ public static unsafe class Quests {
 
     private static int h_set_text(nint work, nint storage, nint stack) {
         _n_set_text ??= new FhCallHandle<d_atel_fn>(new FhCallLocation(SET_TEXT, 0)).chain_from(_h_set_text!).fnptr;
+        if (AtelTrace.enabled) log?.Invoke($"ATEL w{Atel.worker_index(work)} 0064.reti({Atel.format_stack(stack)})");
         var a = _active;
         if (a != null && Environment.TickCount64 - a.started > 20000) {   // the NPC never spoke (shop, cutscene...)
             log?.Invoke($"Quest {a.quest.id}: no dialogue from the NPC, cancelled");
@@ -116,8 +119,17 @@ public static unsafe class Quests {
         return _inject != 0 ? _inject : original;
     }
 
+    // a cutscene waiting for the quest NPC's talk to end: the NPC's script gives control back (Std 0x005D) last
+    private static (string id, int worker)? _cutscene_after_talk;
+    private static bool _cutscene_ready;
+
+    private static void on_native_call(int id, int worker) {
+        if (id == 0x005D && _cutscene_after_talk is { } c && c.worker == worker) _cutscene_ready = true;
+    }
+
     private static void finish(Active a) {
         _active = null;
+        if (a.step.cutscene != null) _cutscene_after_talk = (a.step.cutscene, a.quest.worker);
         _item_add ??= new FhCallHandle<d_item_add>(new FhCallLocation(ITEM_ADD, 0)).fnptr;
         foreach (var (item, count) in a.step.give) {
             _item_add!((uint)item, count);
@@ -131,7 +143,7 @@ public static unsafe class Quests {
     ///     The window's option word (+0x16) is copied from the original line's text table entry: 0x0080 when the
     ///     text has page breaks ({BREAK}), 0x0N00 for N choices. Set it to match the quest line instead.
     /// </summary>
-    private static void set_options(nint text, ushort options) {
+    internal static void set_options(nint text, ushort options) {
         int group = *FhUtil.ptr_at<sbyte>(MES_GROUP);
         for (int i = 0; i < 8; i++) {
             byte* w = FhUtil.ptr_at<byte>(MES_WIN + (group * 8 + i) * 0x2C);
@@ -141,7 +153,7 @@ public static unsafe class Quests {
         }
     }
 
-    private static nint encoded(string text) {
+    internal static nint encoded(string text) {
         if (_encoded.TryGetValue(text, out nint p)) return p;
         string body = text.StartsWith("{LF}") || text.StartsWith("{TIME") ? text : "{LF}" + text;
         byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(body);
@@ -161,6 +173,12 @@ public static unsafe class Quests {
     /// <summary>Call from PostUpdate.</summary>
     public static void update() {
         _frame++;
+        if (_cutscene_ready && _cutscene_after_talk is { } c) {   // the talk has ended: play on the next frame
+            _cutscene_ready = false;
+            _cutscene_after_talk = null;
+            Cutscenes.reload();
+            Cutscenes.play(c.id);
+        }
         if (_frame % 30 == 0 && File.Exists(_cmd_file)) run_commands();
     }
 
@@ -173,6 +191,28 @@ public static unsafe class Quests {
             if (l == "reset") {   // all quests back to "not started"
                 foreach (var q in all) ModSave.set_stage(q.key, 0);
                 log?.Invoke("Quest cmd: all quests reset to stage 0");
+            }
+            else if (l.StartsWith("atel ")) {   // "atel <id hex> <worker> [args]": call a script function (1.5 = float)
+                string[] p = l.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                try {
+                    int id = Convert.ToInt32(p[1], 16), w = int.Parse(p[2]);
+                    var inv = System.Globalization.CultureInfo.InvariantCulture;
+                    var args = p.Skip(3).Select(x => x.Contains('.') ? (Atel.Arg)float.Parse(x, inv) : (Atel.Arg)int.Parse(x)).ToArray();
+                    nint work = Atel.worker(w);
+                    int r = Atel.call(id, work, args);
+                    log?.Invoke($"Quest cmd: {l} -> {r} (worker {w} = {work:X}; {Atel.describe(id)})");
+                }
+                catch (Exception e) { log?.Invoke($"Quest cmd: {l} failed: {e.Message}"); }
+            }
+            else if (l.StartsWith("cs ")) {   // "cs <id>" plays a cutscene (files reloaded first), "cs stop"
+                string id = l[3..].Trim();
+                if (id == "stop") Cutscenes.stop();
+                else { Cutscenes.reload(); Cutscenes.play(id); }
+            }
+            else if (l is "trace on" or "trace off" or "trace all") {   // log the ATEL calls in AtelTrace.IDS
+                AtelTrace.enabled = l != "trace off";
+                AtelTrace.all = l == "trace all";
+                log?.Invoke($"Quest cmd: {l}");
             }
             else if (l.StartsWith("stage ")) {   // "stage <quest id> <n>": set a quest's stage
                 string[] p = l.Split(' ');
@@ -213,6 +253,7 @@ public static class HelloQuest {
             new QuestStep {
                 stage = 1, next_stage = 2,
                 objective = "Thank the man in green at the Calm Lands travel agency.",
+                cutscene = "hello_farewell",
                 lines = ["Back already? I hope the Elixir serves you well.{LF}Safe travels, guardian."],
             },
         ],

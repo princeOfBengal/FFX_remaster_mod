@@ -1,0 +1,28 @@
+// Hello quest, after "Thank the man in green": he says goodbye and heads off into the Calm Lands.
+// nagi0000 (Calm Lands travel agency). Game space, Y down; the map camera looks along +Z.
+{
+  "id": "hello_farewell",
+  "map": "nagi0000",
+  "lock_control": true,
+  "tracks": {
+    "screen": [
+      { "t": 0,  "fade": "out", "frames": 15 },
+      { "t": 20, "fade": "in",  "frames": 20 },
+      { "t": 230, "fade": "out", "frames": 20 },
+      { "t": 255, "fade": "in",  "frames": 20 }
+    ],
+    "actors": [
+      { "t": 16,  "worker": 22, "pos": [-620.0, 36.0, -80.0] },
+      { "t": 120, "worker": 22, "walk_to": [-560.0, 36.0, 10.0] }
+    ],
+    "camera": [
+      { "t": 16,  "eye": [-645.0, 8.0, -150.0],  "target": [-620.0, 24.0, -80.0], "frames": 1 },
+      { "t": 22,  "eye": [-630.0, 12.0, -135.0], "target": [-620.0, 24.0, -80.0], "frames": 90 },
+      { "t": 120, "eye": [-660.0, -5.0, -130.0], "target": [-590.0, 26.0, -35.0], "frames": 110 },
+      { "t": 252, "reset": true }
+    ],
+    "dialogue": [
+      { "t": 60, "win": 0, "text": "Oh, before you go...{LF}Look after that summoner of yours, all right?" }
+    ]
+  }
+}

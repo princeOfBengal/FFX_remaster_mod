@@ -10,4 +10,8 @@
         <Authors>FFX Overhaul team</Authors>
         <FhManifestFlags>NONE</FhManifestFlags>
     </PropertyGroup>
+    <ItemGroup>
+        <!-- cutscene timelines (plan 6.3): content/cutscenes/*.json -> resources/cutscenes/ in the mod folder -->
+        <None Include="..\..\content\cutscenes\*.json" Link="resources\cutscenes\%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
+    </ItemGroup>
 </Project>
