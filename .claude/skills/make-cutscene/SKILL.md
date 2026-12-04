@@ -40,7 +40,8 @@ From the user's message (ask only for what is missing and cannot be defaulted):
      beats), `move_to` with `frames` for small adjustments, `face` toward whoever they address, `look_at` for glances.
      Release looks (`"look_at": "none"`) when the moment passes. Everyone in the scene starts it standing in their
      idle motion; if the direction has someone stay as the map has them (seated, working), add them to the beat
-     script's top-level `keep_motion` list, or play a named sitting motion on them.
+     script's top-level `keep_motion` list, or play a named sitting motion on them. Anyone in the stage cast who walks
+     a route near the scene but has no part in it goes in the top-level `hold` list, so they stay out of the shots.
    - **Feeling.** Map the description's emotional words to the stage's emotions (`happy`, `sad`, `angry`, `surprised`,
      `worried`, `thoughtful`, `embarrassed`, `determined`, `laughing`, `tired`, `neutral`, plus any per-character
      ones). Put the emotion on the line where it changes, not on every line; return to `neutral` at the end of a mood.

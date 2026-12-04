@@ -146,6 +146,7 @@ public sealed class Cutscene {
     public bool lock_control = true;   // take player control for the duration
     public Dictionary<string, int>? cast;   // extra names -> worker (-1 = the party leader); the stage's cast applies too
     public List<string>? keep_motion;  // cast names whose own scripts keep animating them (e.g. someone who stays seated)
+    public List<string>? hold;         // cast names kept still for the scene without being directed (wanderers nearby)
     public Dictionary<string, List<CutsceneKey>> tracks = new();
 
     [JsonIgnore] public string path = "";

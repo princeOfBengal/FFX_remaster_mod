@@ -2,6 +2,9 @@
   "id": "lost_pendant_offer",
   "note": "The man in green, shaken, asks Tidus for help. Choice: accept or decline.",
   "map": "nagi0000",
+  "hold": [
+    "man"
+  ],
   "tracks": {
     "script": [
       {

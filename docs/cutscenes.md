@@ -54,7 +54,7 @@ Never put files ripped from the game (or from other games) in `content/`. Audio 
 ```
 
 `cast` adds names for workers (`-1` is the party leader); the stage's cast applies too, and `player` always means the
-party leader. `keep_motion` (optional) lists cast names whose own scripts keep animating them (see "Actors" below). Track names only group keys for people; keys at the same frame run in the order they are listed within a
+party leader. `keep_motion` (optional) lists cast names whose own scripts keep animating them, and `hold` (optional) cast names held still for the scene without being directed (see "Actors" below). Track names only group keys for people; keys at the same frame run in the order they are listed within a
 track. One key may do several things; a waiting action holds the keys after it.
 
 ### Key fields
@@ -70,7 +70,7 @@ fade), `wait` (hold the clock until the key's action finishes), `note`.
 |---|---|
 | `eye`, `target` | Camera position and the point it looks at |
 | `camera` | A stage camera preset by name |
-| `shot` | Framed on actors as they stand when the key runs: `extreme_close`, `close`, `medium`, `full`, `wide` (on `on`), `over_shoulder` (behind `with`, looking at `on`), `two_shot` (`on` and `with` side by side) |
+| `shot` | Framed on actors as they stand when the key runs: `extreme_close` (the face), `close` (head and shoulders), `medium` (waist up), `full` (the whole body), `wide` (small in the surroundings) (on `on`; the distance follows the map's lens), `over_shoulder` (behind `with`, looking at `on`), `two_shot` (`on` and `with` side by side) |
 | `on`, `with` | Cast names for the shot |
 | `angle` | Degrees around the subject from the way it faces: 0 in front, 180 behind, ±90 its sides. For the two-actor shots, the sign picks the side |
 | `height` | Camera height above the framed point, in subject heights (default 0.05) |
@@ -104,7 +104,10 @@ fade), `wait` (hold the clock until the key's action finishes), `note`.
 Actors named in a cutscene are held while it plays: their own scripts cannot walk, turn or animate them. When the
 cutscene starts, each one (other than the party leader) stops where it is and stands in its idle motion, so a wandering
 NPC does not walk in place or sit down mid-scene. To have someone stay as their map script has them (seated at a table,
-working), list them in the cutscene's `keep_motion`; or play the motion you want with `motion`/`anim`.
+working), list them in the cutscene's `keep_motion`; or play the motion you want with `motion`/`anim`. People the
+cutscene does not direct go on with their own scripts; a bystander who walks a route nearby can wander into a shot
+partway through a line, so list them in `hold` to stop them where they are for the scene (quest cutscenes hold the
+quest's characters in that map automatically).
 
 Motion ids for an actor: `motions <worker>` in the command file logs what it can play. Most townspeople share one
 bundle; for the nagi0000 man in green (bundle `0x6004`) `0x60041001` is standing, `0x6004101C` a gesture, `0x6004106B`
@@ -159,7 +162,7 @@ unless the beat says `"overlap": true`. `hold` adds a pause in frames.
 ```
 
 Top-level fields: `id`, `map`, `note`, `names` (display names for speakers), and the timeline's own `lock_control`,
-`cast` and `keep_motion`, which are copied into the timeline. A beat is one of:
+`cast`, `keep_motion` and `hold`, which are copied into the timeline. A beat is one of:
 
 - `{ "do": [keys...] }`: keys that start together, in order (waiting keys hold the ones after them).
 - `{ "say": "<cast name>", "line": "..." }`: a dialogue line. The speaker's display name comes from `names` (or

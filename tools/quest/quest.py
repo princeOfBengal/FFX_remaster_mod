@@ -164,6 +164,13 @@ def build_cutscenes(ctx):
                 cast.setdefault(n, w)
         if cast:
             doc["cast"] = cast
+        # the quest's people in this map stand still for the scene, so nobody wanders into a shot
+        hold = list(doc.get("hold") or [])
+        for n, c in q.get("characters", {}).items():
+            if (c.get("map") or q.get("map")) == doc.get("map") and n not in hold and char_worker(ctx, n) not in (None, -1):
+                hold.append(n)
+        if hold:
+            doc["hold"] = hold
         where = f"cutscene {local}"
         for i, beat in enumerate(doc.get("beats", [])):
             if isinstance(beat, dict):

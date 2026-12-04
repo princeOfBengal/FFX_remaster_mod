@@ -2,6 +2,9 @@
   "id": "lost_pendant_thanks",
   "note": "Tidus returns the pendant. The man is overjoyed and gives him a reward.",
   "map": "nagi0000",
+  "hold": [
+    "man"
+  ],
   "tracks": {
     "script": [
       {

@@ -35,7 +35,7 @@ KEY_FIELDS = {
     "label", "goto", "if_flag", "equals", "set_flag", "value", "end",
     "play", "channel", "volume", "loop", "stop", "sfx", "bgm_fade",
 }
-CUTSCENE_FIELDS = {"id", "note", "map", "lock_control", "cast", "keep_motion", "tracks"}
+CUTSCENE_FIELDS = {"id", "note", "map", "lock_control", "cast", "keep_motion", "hold", "tracks"}
 SHOTS = {"extreme_close", "close", "medium", "full", "wide", "over_shoulder", "two_shot"}
 AUTO_BONES = {"head", "neck", "chest", "spine"} | {f"{s}_{b}" for s in "lr" for b in ("shoulder", "upper_arm", "forearm", "hand")}
 BEAT_FIELDS = {"do", "say", "line", "hold", "overlap", "note", "label", "goto"}
@@ -120,9 +120,10 @@ def check(cs, quiet=False):
     cast = cast_of(cs, stage)
     marks = (stage or {}).get("marks", {})
     cameras = (stage or {}).get("cameras", {})
-    for n in cs.get("keep_motion") or []:
-        if str(n).lower() not in cast:
-            errors.append(f"keep_motion names '{n}', who is not in the cast")
+    for f in ("keep_motion", "hold"):
+        for n in cs.get(f) or []:
+            if str(n).lower() not in cast:
+                errors.append(f"{f} names '{n}', who is not in the cast")
     labels = {}
     for _, k in keys_of(cs):
         if "label" in k:
@@ -337,7 +338,7 @@ def key_duration(k):
 
 
 def build(beats_doc):
-    cs = {f: beats_doc[f] for f in ("id", "note", "map", "lock_control", "cast", "keep_motion") if f in beats_doc}
+    cs = {f: beats_doc[f] for f in ("id", "note", "map", "lock_control", "cast", "keep_motion", "hold") if f in beats_doc}
     names = {n.lower(): v for n, v in (beats_doc.get("names") or {}).items()}
     tracks: dict[str, list] = {}
 

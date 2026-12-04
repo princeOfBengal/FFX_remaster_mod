@@ -71,13 +71,16 @@ public static unsafe partial class Cutscenes {
         var keep = r.keep_motion;
         foreach (string n in cs.keep_motion ?? []) if (worker_named(r, n) is int kw) keep.Add(kw);
         int player = Atel.player_worker();
+        void hold(int wi) {   // the cast stops wandering:
+            if (!Atel.held.Add(wi)) return;
+            Atel.call(0x0077, w0, wi);   // stopWorkerMotion: a walk already under way would otherwise carry on
+            Atel.call(0x0078, w0, wi);   // stopWorkerRotation
+            // and stands in its idle: its own script would otherwise go on sitting it down, waving, etc. mid-scene
+            if (wi != player && !keep.Contains(wi)) { Atel.call(0x504B, w0, wi); Atel.motion_held.Add(wi); }
+        }
         foreach (var (_, k) in keys)
-            if (k.is_actor && worker_of(r, k, quiet: true) is int wi && Atel.held.Add(wi)) {   // the cast stops wandering:
-                Atel.call(0x0077, w0, wi);   // stopWorkerMotion: a walk already under way would otherwise carry on
-                Atel.call(0x0078, w0, wi);   // stopWorkerRotation
-                // and stands in its idle: its own script would otherwise go on sitting it down, waving, etc. mid-scene
-                if (wi != player && !keep.Contains(wi)) { Atel.call(0x504B, w0, wi); Atel.motion_held.Add(wi); }
-            }
+            if (k.is_actor && worker_of(r, k, quiet: true) is int wi) hold(wi);
+        foreach (string n in cs.hold ?? []) if (worker_named(r, n) is int hw) hold(hw);   // bystanders who would walk into shots
         CutsceneAudio.preload(keys.Select(k => k.key.play ?? k.key.voice).OfType<string>().Distinct());
         foreach (string problem in check(cs)) log?.Invoke($"Cutscene {cs.id}: {problem}");
         if (cs.lock_control) Atel.call(0x005E, w0);
@@ -170,6 +173,7 @@ public static unsafe partial class Cutscenes {
     private static readonly Vector3 UP = new(0, -1, 0);   // game space: Y points down
 
     private static readonly Dictionary<(nint, int), float> _heights = new();   // (actor slot, chr id): slots are reused per map
+    private static readonly HashSet<(nint, int)> _live_logged = new();         // measured from the live pose only (logged once)
 
     /// <summary>The actor's height in game units: feet to the highest joint (17 when the skeleton is unreadable).</summary>
     public static float height_of(Actor* a) {
@@ -206,8 +210,10 @@ public static unsafe partial class Cutscenes {
             }
             if (origin.Y - top is > 4 and < 60) h = origin.Y - top;
         }
-        log?.Invoke($"Cutscenes: chr {a->chr_id} is {h:0.0} units tall");
-        return _heights[((nint)a, a->chr_id)] = h;
+        // Not cached: a posed body measures short (Tidus 14.3 against 15.7 at rest), so the rest pose is tried again
+        // next time, once the mesh can be read.
+        if (_live_logged.Add(((nint)a, a->chr_id))) log?.Invoke($"Cutscenes: chr {a->chr_id} is about {h:0.0} units tall (no rest pose yet)");
+        return h;
     }
 
     /// <summary>
@@ -482,18 +488,23 @@ public static unsafe partial class Cutscenes {
             }
             return true;
         }
-        (float dist, float focus) = shot switch {
-            "extreme_close" => (0.45f, 0.93f),
-            "close" => (0.8f, 0.88f),
-            "medium" => (1.6f, 0.72f),
-            "full" => (3.2f, 0.55f),
-            "wide" => (6.5f, 0.5f),
-            _ => (1.6f, 0.72f),
+        // What each shot shows, as heights over the feet in units of h (lowest to highest joint at rest; that joint is
+        // at the jaw: measured in game, the chin is at about 0.97 h and the top of the hair at 1.13 h): the frame's
+        // centre and half its height. The distance then follows from the game's lens, so the framing holds on maps
+        // with a different field of view.
+        (float focus, float half) = shot switch {
+            "extreme_close" => (1.04f, 0.12f),   // the face: 0.92 - 1.16 h
+            "close" => (0.96f, 0.24f),           // head and shoulders, room above the hair: 0.72 - 1.20 h
+            "medium" => (0.84f, 0.39f),          // waist up: 0.45 - 1.23 h
+            "full" => (0.6f, 0.68f),             // the whole body: -0.08 - 1.28 h
+            "wide" => (0.55f, 1.5f),             // the body small in its surroundings
+            _ => (0.84f, 0.39f),
         };
+        if (!GameCamera.try_get_fov(out _, out float tan_y)) tan_y = 0.23f;   // nagi0000's lens: 26 degrees high
         float a = yaw + (angle ?? 0) * MathF.PI / 180;
         var dir = new Vector3(MathF.Cos(a), 0, MathF.Sin(a));
         target = s + UP * focus * h;
-        eye = target + dir * (distance ?? dist * h) + UP * lift;
+        eye = target + dir * (distance ?? half * h / tan_y) + UP * lift;
         return true;
     }
 

@@ -168,6 +168,8 @@ build writes each as `content/cutscenes/<quest id>_<name>.json`. It also:
 - sets `map` to the quest's map unless the beat script gives one;
 - adds the characters' `display` names to `names`;
 - adds characters played by stand-ins to the cutscene's cast;
+- holds the quest's characters in that map still for the scene (`hold`), so someone walking a route does not wander
+  into a shot;
 - finds voice and sound files in `content/audio/<voice_dir>/` when the name has no folder (`"voice": "man_01.wav"`
   becomes `lost_pendant/man_01.wav`).
 

@@ -2,6 +2,9 @@
   "id": "lost_pendant_ask_again",
   "note": "Tidus comes back after declining.",
   "map": "nagi0000",
+  "hold": [
+    "man"
+  ],
   "tracks": {
     "script": [
       {

@@ -2,6 +2,9 @@
   "id": "lost_pendant_ambush",
   "note": "East of the agency, Tidus spots the fiend (not visible: the fight shows it).",
   "map": "nagi0000",
+  "hold": [
+    "man"
+  ],
   "tracks": {
     "script": [
       {
