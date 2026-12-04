@@ -1,0 +1,12 @@
+{
+  "id": "plains_shade",
+  "name": "Plains Shade",
+  "note": "Example boss for the lost_pendant quest. A shadowy fiend that stole the pendant. Stand-in encounter: a Calm Lands formation, nagi00:0, a regular Calm Lands formation (the battles command lists nagi00 formations 0-6).",
+  "encounter": "nagi00:0",
+  "model": "plains_shade",
+  "monsters": [
+    { "slot": 0, "name": "Plains Shade", "hp": 6000, "mp": 300, "overkill": 1500,
+      "strength": 30, "defense": 20, "magic": 25, "magic_defense": 30, "agility": 18,
+      "weak": ["holy"], "absorb": ["ice"] }
+  ]
+}

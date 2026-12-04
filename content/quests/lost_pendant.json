@@ -1,0 +1,122 @@
+{
+  "id": "lost_pendant",
+  "title": "The Lost Pendant",
+  "summary": "You took back the pendant a fiend stole from the man in green at the Calm Lands travel agency. He rewarded you with a Megalixir and 1,500 gil.",
+  "note": "Example side quest (docs/quests.md). After 'A Small Kindness', the man in green asks Tidus to recover his late wife's pendant from a fiend that fled east. Shows: a quest that needs another quest, conversation cutscenes with a choice and voice lines, a declined offer that can be taken up later, a place trigger, a boss fight with a new (not yet drawn) model, and rewards.",
+  "order": 10,
+  "requires": {
+    "quest_done": "hello"
+  },
+  "characters": {
+    "man": {
+      "cast": "man",
+      "display": "Man in Green",
+      "map": "nagi0000"
+    }
+  },
+  "stages": [
+    {
+      "id": "offer",
+      "on": [
+        {
+          "talk": "man",
+          "if": {
+            "flag": "lost_pendant.declined"
+          },
+          "do": [
+            {
+              "cutscene": "lost_pendant_ask_again"
+            },
+            {
+              "goto": "hunt",
+              "if": {
+                "flag": "lost_pendant.accepted"
+              }
+            }
+          ]
+        },
+        {
+          "talk": "man",
+          "do": [
+            {
+              "cutscene": "lost_pendant_offer"
+            },
+            {
+              "goto": "hunt",
+              "if": {
+                "flag": "lost_pendant.accepted"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hunt",
+      "objective": "Find the fiend that stole the man in green's pendant. It fled east of the Calm Lands travel agency.",
+      "on": [
+        {
+          "talk": "man",
+          "do": [
+            {
+              "message": "Please hurry! It went east, past the agency.",
+              "speaker": "Man in Green",
+              "voice": "lost_pendant/man_hunt_01.wav"
+            }
+          ]
+        },
+        {
+          "near": "east_path",
+          "radius": 15,
+          "do": [
+            {
+              "cutscene": "lost_pendant_ambush"
+            },
+            {
+              "fight": "plains_shade"
+            },
+            {
+              "message": "Recovered the pendant!"
+            },
+            {
+              "goto": "return"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "return",
+      "objective": "Bring the pendant back to the man in green at the Calm Lands travel agency.",
+      "on": [
+        {
+          "talk": "man",
+          "do": [
+            {
+              "cutscene": "lost_pendant_thanks"
+            },
+            {
+              "goto": "done"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "done",
+      "complete": true,
+      "on": []
+    }
+  ],
+  "rewards": [
+    {
+      "give": 8201
+    },
+    {
+      "gil": 1500
+    },
+    {
+      "message": "Received a Megalixir and 1,500 gil!"
+    }
+  ]
+}

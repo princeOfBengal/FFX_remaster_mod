@@ -48,6 +48,15 @@ public static unsafe class Triggers {
     public static event Action<Trigger>? fired;
     public static Action<string>? log;
 
+    /// <summary>
+    ///     Asked before the field starts an NPC's interaction script (worker, kind). Returning true skips the NPC's
+    ///     own script (Quests: a quest conversation replaces it); the Interact trigger still fires. The talk caller
+    ///     (FUN_008680a0) ignores the result, and a skipped call returns 0 as for an NPC without that script entry.
+    /// </summary>
+    public static Func<int, int, bool>? intercept;
+
+    public static bool in_battle => _in_battle;
+
     public const int HISTORY = 64;
     public static readonly LinkedList<Trigger> recent = new();
 
@@ -93,6 +102,10 @@ public static unsafe class Triggers {
         _battle_check ??= new FhCallHandle<d_battle_check>(new FhCallLocation(BATTLE_CHECK, 0)).fnptr;
     }
 
+    /// <summary>Starts an interaction as the field does when the player presses confirm at an NPC (tests).</summary>
+    public static int interact(int worker, int kind = 0) =>
+        new FhCallHandle<d_interact>(new FhCallLocation(INTERACT, 0)).fnptr(0xFFFF, worker, kind);
+
     public static string kind_name(int kind) => kind switch {
         0 => "talk", 1 => "scout", 2 => "cross", 3 => "touch", 4 => "e06", 5 => "e07", 6 => "e08", _ => $"kind {kind}",
     };
@@ -121,7 +134,13 @@ public static unsafe class Triggers {
 
     private static int h_interact(int source, int worker, int kind) {
         _n_interact ??= new FhCallHandle<d_interact>(new FhCallLocation(INTERACT, 0)).chain_from(_h_interact!).fnptr;
-        int result = _n_interact!(source, worker, kind);
+        bool skip = false;
+        if (source == 0xFFFF && (kind is 0 or 1) && intercept != null) {
+            try { skip = intercept(worker, kind); }
+            catch (Exception e) { log?.Invoke($"Trigger intercept threw: {e}"); }
+        }
+        int result = skip ? 0 : _n_interact!(source, worker, kind);
+        if (skip) log?.Invoke($"Trigger: worker {worker}'s own {kind_name(kind)} script skipped (taken over)");
         // From the field code only (scripts asking other workers pass their own index). Contact checks call this
         // every frame while two things touch (party members following the player, zones), so only the start of
         // contact counts: a (worker, kind) pair fires again only after 250 ms without a call.

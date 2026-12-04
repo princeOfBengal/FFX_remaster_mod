@@ -186,7 +186,7 @@ audio files, lines too long for the window, dialogue over a black screen and a s
 
 ## Playing and testing
 
-- Command file (`fahrenheit/ffxo_quest.cmd`): `cs <id>` plays, `cs stop` stops, `cs try {key}` plays one key as a
+- Command file (`fahrenheit/ffxo_quest.cmd`): `cs <id>` plays, `cs stop` stops (closing a page or choice left open), `cs try {key}` plays one key as a
   one-frame cutscene (for camera cuts and placement; motions, poses and looks are undone when it ends),
   `motions <worker>` logs the actor's chr, playing motion and every motion id it can play.
 - `content/cutscenes/src/test_v2.beats.json` exercises one feature per dialogue line (motions, joint poses, look-at,
@@ -195,7 +195,7 @@ audio files, lines too long for the window, dialogue over a black screen and a s
   the side; `test_emotions` plays every default emotion on each of them; `test_fixes` checks a `two_shot` and
   `full` shots that have to move past the agency stall and the other actor, then turns each arm bone on both.
 - Editor (F10), Timeline tab: choose, Play, or Play from frame; Check lists the same problems as the tool.
-- A quest step can play a cutscene after its dialogue (`QuestStep.cutscene`).
+- Quests play cutscenes as actions, and can contain their own beat scripts (docs/quests.md).
 
 ## Building the stage and character data
 
@@ -241,7 +241,8 @@ lack face animation) and the neck look-at (tested only where the actor already f
 Shots keep clear of scenery and people. Before a shot is used, the line of sight to everyone in it is checked against
 the map's walkable floor (a stretch with no floor under it is taken to be a prop or wall) and against the other actors
 standing nearby. If anything is in the way, the shot moves to the other side (`two_shot`, `over_shoulder`) or swings
-around its target, by up to 120° (15° for `over_shoulder`). The least-changed clear view wins, and the log says what
+around its target, by up to 120° (15° for `over_shoulder`; `extreme_close`, `close` and `medium` stay within 75° of
+the subject's front, so they never show the back of a head). The least-changed clear view wins, and the log says what
 moved (`moved to see past scenery or people`). A shot that follows its subject keeps the side it started on. The floor is
 only a stand-in for scenery: a thin prop over walkable ground (a rope, a banner, a post) is not seen, so check the shot
 in game and set `angle`, or use a stage camera, where it still shows a prop. `two_shot` sets its distance from the

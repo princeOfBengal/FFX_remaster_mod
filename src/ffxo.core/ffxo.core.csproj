@@ -14,8 +14,12 @@
         <!-- cutscene timelines (plan 6.3): content/cutscenes/*.json -> resources/cutscenes/ in the mod folder -->
         <None Include="..\..\content\cutscenes\*.json" Link="resources\cutscenes\%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
         <!-- what cutscenes are written against: audio supplied ahead of time, stages (cast, marks, cameras), character libraries -->
-        <None Include="..\..\content\audio\*.wav;..\..\content\audio\*.mp3;..\..\content\audio\*.wma" Link="resources\audio\%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
+        <!-- audio, including per-quest subfolders (content/audio/<quest>/line_01.wav) -->
+        <None Include="..\..\content\audio\**\*.wav;..\..\content\audio\**\*.mp3;..\..\content\audio\**\*.wma" Link="resources\audio\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
         <None Include="..\..\content\stages\*.json" Link="resources\stages\%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
         <None Include="..\..\content\characters\*.json" Link="resources\characters\%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
+        <!-- side quests (docs/quests.md): built quest files (not their src) and boss fights -->
+        <None Include="..\..\content\quests\*.json" Link="resources\quests\%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
+        <None Include="..\..\content\bosses\*.json" Link="resources\bosses\%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
     </ItemGroup>
 </Project>

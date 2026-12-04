@@ -35,12 +35,15 @@ public static unsafe partial class Cutscenes {
         public bool camera_used;
         public readonly HashSet<int> looking = new();               // workers whose neck we turned
         public readonly HashSet<int> keep_motion = new();           // workers whose own scripts keep animating them
+        public readonly HashSet<int> windows = new();               // message windows the cutscene has opened
         public readonly System.Diagnostics.Stopwatch time = System.Diagnostics.Stopwatch.StartNew();
         public int ticks;                                           // updates while playing (clock + held frames)
     }
 
     private static Running? _run;
     public static bool playing => _run != null;
+    /// <summary>A cutscene has stopped: (id, why). "ended" when it ran to its end. Quests listen for cutscene_end.</summary>
+    public static event Action<string, string>? ended;
     public static int clock => _run?.clock ?? 0;
     public static string? current => _run?.cs.id;
 
@@ -94,8 +97,11 @@ public static unsafe partial class Cutscenes {
         Poses.clear_all();
         CutsceneAudio.close_all();
         if (r.camera_used) Atel.restore_map_camera();
+        if (why != "ended") foreach (int win in r.windows) Atel.call(0x006B, w0, win);   // a page or choice left open
         if (r.cs.lock_control) Atel.call(0x005D, w0);
         log?.Invoke($"Cutscene {r.cs.id}: {why} at frame {r.clock} ({r.ticks} updates in {r.time.Elapsed.TotalSeconds:0.00} s)");
+        try { ended?.Invoke(r.cs.id, why); }
+        catch (Exception e) { log?.Invoke($"Cutscene ended handler threw: {e}"); }
     }
 
     private static ulong _frame;
@@ -366,7 +372,8 @@ public static unsafe partial class Cutscenes {
     /// <summary>
     ///     Frames a shot. When the camera would look through scenery (judged from the map's walkable floor, see
     ///     <see cref="Walkmesh.blocked"/>) or another actor stands in the way, tries the other side (two_shot, over_shoulder) and swings around the target
-    ///     of up to 120° (15° for over_shoulder), and keeps the clearest, the least changed among equals.
+    ///     of up to 120° (15° for over_shoulder; close and medium shots stay within 75° of the subject's front), and keeps
+    ///     the clearest, the least changed among equals.
     ///     <paramref name="fix"/>: null to search (it is set to what was chosen), or a fix to reuse, so a shot that
     ///     follows its subject keeps the side it started on.
     /// </summary>
@@ -394,6 +401,8 @@ public static unsafe partial class Cutscenes {
         foreach (float s in swings)
             foreach (bool m in two ? new[] { false, true } : new[] { false }) { tries.Add(new(m, s)); tries.Add(new(m, -s)); }
         Vector3 best_eye = eye, best_target = target;
+        // shots of one face stay in front of it: a swing past about 75 degrees from the front shows the back of the head
+        if (shot is "extreme_close" or "close" or "medium") tries.RemoveAll(t => MathF.Abs((angle ?? 0) + t.swing) > 75);
         foreach (var t in tries) {
             if (!shot_geometry(shot, subject, other, angle, height, distance, t.mirror, out var e, out var tg)) continue;
             e = swung(e, tg, t.swing);
@@ -552,6 +561,7 @@ public static unsafe partial class Cutscenes {
         if (k.text != null) {
             string? voice = k.voice;
             if (voice != null) CutsceneAudio.play("voice", voice, k.volume ?? 1);
+            r.windows.Add(k.win);
             var page = Dialogue.show(k.win, Dialogue.with_speaker(k.speaker, k.text), k.at, k.auto,
                                      voice != null ? () => CutsceneAudio.stop("voice", 4) : null);
             if (k.waits(true)) r.blocking.Add(page); else r.tasks.Add(page);
@@ -559,6 +569,7 @@ public static unsafe partial class Cutscenes {
 
         // choice
         if (k.choice is { Length: > 0 } options) {
+            r.windows.Add(k.win);
             var choice = Choice.show(k.win, k.prompt, options, k.at);
             r.blocking.Add(() => {
                 if (!choice.done()) return false;

@@ -340,6 +340,13 @@ Map and NPC IDs here are placeholders until Phase 1 produces the real map ID tab
     - Open: face texture and neck look-at not yet seen to change anything.
 - **B4:** NPC spawner, voice playback, quest log UI.
   - Quest log done early: a native "Quests" main menu entry (Config-style page, "Show: Active / Completed", the objective or summary in the HELP bar). Quests define an `objective` per step and a `summary` for when they are complete.
+  - Side quest framework (built 2026-12-04, docs/quests.md): quests are data (`content/quests/`), run by `quests.cs` with no per-quest C#.
+    - A quest has characters (cast names, stand-ins for new models), its own cutscenes (beat scripts built by the cutscene tool), stages with objectives, handlers (talk, touch, enter/leave a map, near a stage mark, item, treasure, cutscene end, a condition) and actions (cutscene, message, stage change, items, gil, save values, boss fight, wait), conditions, and rewards.
+    - Talk can take over an NPC's interaction (the NPC's own script is skipped) or keep it and swap its lines (the B2 way; `hello` is now a data quest).
+    - Boss fights (`bosses.cs`, `content/bosses/`): a stand-in battle formation started with `MsBattleLabelExe`, with the boss's stats, elements and name written over its monsters.
+    - Natural language: the `/make-quest` skill writes the quest file from a description; `tools/quest/quest.py` builds and checks it. Example: `lost_pendant`.
+    - Seen working in game (2026-12-04): `lost_pendant` start to finish (talk takeover, choice and decline, place trigger, boss fight with stat and name overrides, rewards) and `hello` in swap mode; details in docs/quests.md.
+    - Voice playback works through cutscene audio files (`content/audio/<quest>/`). Still open: the NPC spawner (new NPCs), drawing new models (workstream A).
 - **B5:** first full side story (from your story outline) as a content pack, including localized text and voice.
 
 ---

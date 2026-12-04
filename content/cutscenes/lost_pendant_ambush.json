@@ -1,0 +1,48 @@
+{
+  "id": "lost_pendant_ambush",
+  "note": "East of the agency, Tidus spots the fiend (not visible: the fight shows it).",
+  "map": "nagi0000",
+  "tracks": {
+    "script": [
+      {
+        "actor": "tidus",
+        "face": "plains_north",
+        "emotion": "surprised"
+      },
+      {
+        "shot": "full",
+        "on": "tidus",
+        "angle": 35,
+        "frames": 1
+      },
+      {
+        "t": 16,
+        "shot": "close",
+        "on": "tidus",
+        "frames": 1,
+        "angle": -20
+      },
+      {
+        "t": 16,
+        "actor": "tidus",
+        "emotion": "angry",
+        "frames": 8
+      },
+      {
+        "t": 16,
+        "text": "There you are! Give that back!",
+        "speaker": "Tidus",
+        "voice": "lost_pendant/tidus_ambush_01.wav"
+      },
+      {
+        "t": 25,
+        "actor": "tidus",
+        "emotion": "neutral"
+      },
+      {
+        "t": 25,
+        "reset": true
+      }
+    ]
+  }
+}

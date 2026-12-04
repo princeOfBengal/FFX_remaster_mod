@@ -1,0 +1,111 @@
+{
+  "id": "lost_pendant_thanks",
+  "note": "Tidus returns the pendant. The man is overjoyed and gives him a reward.",
+  "map": "nagi0000",
+  "tracks": {
+    "script": [
+      {
+        "fade": "out",
+        "frames": 12
+      },
+      {
+        "actor": "man",
+        "face": "tidus"
+      },
+      {
+        "actor": "tidus",
+        "face": "man"
+      },
+      {
+        "shot": "two_shot",
+        "on": "tidus",
+        "with": "man",
+        "frames": 1
+      },
+      {
+        "fade": "in",
+        "frames": 15
+      },
+      {
+        "t": 1,
+        "actor": "tidus",
+        "look_at": "man"
+      },
+      {
+        "t": 1,
+        "text": "Here. I think this is yours.",
+        "speaker": "Tidus",
+        "voice": "lost_pendant/tidus_thanks_01.wav"
+      },
+      {
+        "t": 2,
+        "shot": "close",
+        "on": "man",
+        "frames": 1,
+        "angle": 15
+      },
+      {
+        "t": 2,
+        "actor": "man",
+        "emotion": "surprised",
+        "look_at": "tidus",
+        "frames": 8
+      },
+      {
+        "t": 2,
+        "text": "My pendant! I never thought{LF}I'd see it again...",
+        "speaker": "Man in Green",
+        "voice": "lost_pendant/man_thanks_01.wav"
+      },
+      {
+        "t": 41,
+        "shot": "medium",
+        "on": "man",
+        "frames": 45,
+        "angle": -25
+      },
+      {
+        "t": 41,
+        "actor": "man",
+        "emotion": "happy",
+        "frames": 8
+      },
+      {
+        "t": 41,
+        "text": "Thank you, truly. Please, take these.{LF}It's the least I can do.",
+        "speaker": "Man in Green",
+        "voice": "lost_pendant/man_thanks_02.wav"
+      },
+      {
+        "t": 87,
+        "camera": "agency_wide",
+        "frames": 60
+      },
+      {
+        "t": 87,
+        "actor": "man",
+        "look_at": "none",
+        "emotion": "neutral"
+      },
+      {
+        "t": 87,
+        "actor": "tidus",
+        "look_at": "none"
+      },
+      {
+        "t": 162,
+        "fade": "out",
+        "frames": 15
+      },
+      {
+        "t": 162,
+        "reset": true
+      },
+      {
+        "t": 162,
+        "fade": "in",
+        "frames": 15
+      }
+    ]
+  }
+}

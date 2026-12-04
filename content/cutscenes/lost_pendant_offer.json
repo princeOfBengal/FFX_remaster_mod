@@ -1,0 +1,233 @@
+{
+  "id": "lost_pendant_offer",
+  "note": "The man in green, shaken, asks Tidus for help. Choice: accept or decline.",
+  "map": "nagi0000",
+  "tracks": {
+    "script": [
+      {
+        "fade": "out",
+        "frames": 12
+      },
+      {
+        "actor": "man",
+        "face": "tidus"
+      },
+      {
+        "actor": "tidus",
+        "face": "man"
+      },
+      {
+        "shot": "two_shot",
+        "on": "man",
+        "with": "tidus",
+        "frames": 1
+      },
+      {
+        "fade": "in",
+        "frames": 15
+      },
+      {
+        "t": 11,
+        "shot": "close",
+        "on": "man",
+        "frames": 1,
+        "angle": 15
+      },
+      {
+        "t": 11,
+        "actor": "man",
+        "emotion": "worried",
+        "look_at": "tidus",
+        "frames": 8
+      },
+      {
+        "t": 11,
+        "text": "Ah... it's you again. Forgive me,{LF}I'm not myself today.",
+        "speaker": "Man in Green",
+        "voice": "lost_pendant/man_offer_01.wav"
+      },
+      {
+        "t": 20,
+        "shot": "over_shoulder",
+        "on": "tidus",
+        "frames": 1,
+        "with": "man"
+      },
+      {
+        "t": 20,
+        "actor": "tidus",
+        "look_at": "man"
+      },
+      {
+        "t": 20,
+        "text": "What happened?",
+        "speaker": "Tidus",
+        "voice": "lost_pendant/tidus_offer_01.wav"
+      },
+      {
+        "t": 21,
+        "shot": "medium",
+        "on": "man",
+        "frames": 40,
+        "angle": -20
+      },
+      {
+        "t": 21,
+        "actor": "man",
+        "emotion": "sad",
+        "frames": 8
+      },
+      {
+        "t": 21,
+        "text": "A fiend came out of the plains this morning{LF}and snatched my wife's pendant.{BREAK}{LF}It's all I have left of her.",
+        "speaker": "Man in Green",
+        "voice": "lost_pendant/man_offer_02.wav"
+      },
+      {
+        "t": 82,
+        "shot": "close",
+        "on": "man",
+        "frames": 1,
+        "angle": 25
+      },
+      {
+        "t": 82,
+        "actor": "man",
+        "emotion": "worried",
+        "frames": 8
+      },
+      {
+        "t": 82,
+        "text": "It ran off east, past the agency.{LF}I'm no fighter... Would you get it back?",
+        "speaker": "Man in Green",
+        "voice": "lost_pendant/man_offer_03.wav"
+      },
+      {
+        "t": 91,
+        "choice": [
+          "I'll get it back.",
+          "Sorry, not now."
+        ],
+        "prompt": "Help him?",
+        "branches": [
+          "yes",
+          "no"
+        ]
+      },
+      {
+        "t": 92,
+        "label": "yes"
+      },
+      {
+        "t": 93,
+        "shot": "close",
+        "on": "tidus",
+        "frames": 1,
+        "angle": -15
+      },
+      {
+        "t": 93,
+        "actor": "tidus",
+        "emotion": "determined",
+        "frames": 8
+      },
+      {
+        "t": 93,
+        "text": "Leave it to me.",
+        "speaker": "Tidus",
+        "voice": "lost_pendant/tidus_offer_02.wav"
+      },
+      {
+        "t": 102,
+        "set_flag": "lost_pendant.accepted",
+        "value": 1
+      },
+      {
+        "t": 103,
+        "shot": "medium",
+        "on": "man",
+        "frames": 1,
+        "angle": 10
+      },
+      {
+        "t": 103,
+        "actor": "man",
+        "emotion": "happy",
+        "frames": 8
+      },
+      {
+        "t": 103,
+        "text": "Thank you! Please be careful out there.",
+        "speaker": "Man in Green",
+        "voice": "lost_pendant/man_offer_04.wav"
+      },
+      {
+        "t": 112,
+        "goto": "end"
+      },
+      {
+        "t": 113,
+        "label": "no"
+      },
+      {
+        "t": 114,
+        "shot": "close",
+        "on": "man",
+        "frames": 1,
+        "angle": 30
+      },
+      {
+        "t": 114,
+        "actor": "man",
+        "emotion": "sad",
+        "frames": 8
+      },
+      {
+        "t": 114,
+        "text": "I understand. If you change your mind...{LF}I'll be right here.",
+        "speaker": "Man in Green",
+        "voice": "lost_pendant/man_offer_05.wav"
+      },
+      {
+        "t": 123,
+        "set_flag": "lost_pendant.declined",
+        "value": 1
+      },
+      {
+        "t": 124,
+        "label": "end"
+      },
+      {
+        "t": 125,
+        "camera": "agency_wide",
+        "frames": 60
+      },
+      {
+        "t": 125,
+        "actor": "man",
+        "look_at": "none",
+        "emotion": "neutral"
+      },
+      {
+        "t": 125,
+        "actor": "tidus",
+        "look_at": "none",
+        "emotion": "neutral"
+      },
+      {
+        "t": 205,
+        "fade": "out",
+        "frames": 15
+      },
+      {
+        "t": 205,
+        "reset": true
+      },
+      {
+        "t": 205,
+        "fade": "in",
+        "frames": 15
+      }
+    ]
+  }
+}

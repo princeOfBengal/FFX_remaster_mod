@@ -38,8 +38,8 @@ public sealed unsafe class CoreModule : FhModule {
         Triggers.fired += t => { if (t.kind == TriggerKind.MapEntered) _logger.Info($"Encounters: {GameSettings.encounter_diag()}"); };
         bool trigger_hooks = Triggers.install(this);
         Quests.log = msg => _logger.Info(msg);
-        Quests.add(HelloQuest.create("nagi0000", 22));   // Calm Lands NPC (worker 22); the inspector (F9) can rebind
-        bool quest_hooks = Quests.install(this);
+        bool quest_hooks = Quests.install(this);   // quests load from content/quests on the first update
+        Bosses.install();
         _logger.Info($"Quest hooks {(quest_hooks ? "installed" : "FAILED")}");
         _logger.Info($"Trigger hooks {(trigger_hooks ? "installed" : "FAILED")}");
         AtelTrace.log = msg => _logger.Info(msg);
@@ -54,7 +54,7 @@ public sealed unsafe class CoreModule : FhModule {
         _paused_probe_timer = new System.Threading.Timer(_ => paused_probe_tick(), null, 1000, 500);
         FhApi.Events.Common.GameLoop.PostLoadGame.subscribe(on_post_load_game);
         FhApi.Events.Common.GameLoop.PostNewGame .subscribe(_ => _logger.Info("New game started"));
-        FhApi.Events.Common.GameLoop.PostReturnToTitle.subscribe(_ => { ModSave.reset("returned to title"); Triggers.resync(); });
+        FhApi.Events.Common.GameLoop.PostReturnToTitle.subscribe(_ => { ModSave.reset("returned to title"); Triggers.resync(); Quests.clear("returned to title"); });
         return true;
     }
 
@@ -82,6 +82,7 @@ public sealed unsafe class CoreModule : FhModule {
         GameCamera.sample();
         MainMenuExt.update();
         Triggers.update();
+        while (_game_actions.TryDequeue(out var act)) act();   // inspector buttons that change game state
         Quests.update();
         Cutscenes.update();
         CutsceneEditor.update();
@@ -133,6 +134,7 @@ public sealed unsafe class CoreModule : FhModule {
         _logger.Info($"Loaded save slot {args.save_slot_idx}");
         Triggers.resync(announce_map: true);
         ModSave.after_load(args.save_slot_idx);
+        Quests.clear("loaded a save");
     }
 
     public override void save_local_state(FileStream local_state_file) => ModSave.write(local_state_file);
@@ -436,17 +438,21 @@ public sealed unsafe class CoreModule : FhModule {
     }
 
     private static void draw_quests() {
-        if (!ImGui.CollapsingHeader("Quests###quests", ImGuiTreeNodeFlags.DefaultOpen)) return;
-        Trigger? last_talk = Triggers.recent.Where(t => t.kind == TriggerKind.Interact && t.b is 0 or 1).Select(t => (Trigger?)t).FirstOrDefault();
+        if (!ImGui.CollapsingHeader($"Quests ({Quests.all.Count})###quests", ImGuiTreeNodeFlags.DefaultOpen)) return;
+        ImGui.TextDisabled($"Folder: {Quests.dir}");
+        ImGui.Text(Quests.running is string r ? $"Running: {r}" : "Idle");
         foreach (var q in Quests.all) {
             ImGui.Text($"{q.title}: {Quests.describe(q)}");
-            ImGui.TextDisabled($"  NPC: {q.evt} worker {(q.worker < 0 ? "(not bound)" : q.worker.ToString())}");
-            if (last_talk is Trigger lt && ImGui.Button($"Bind to last NPC talked to ({lt.evt} worker {lt.a})###bind_{q.id}")) {
-                q.evt = lt.evt; q.worker = lt.a;
+            if (q.current is { } s) ImGui.TextDisabled($"  listens: {string.Join(", ", s.on.Select(h => h.describe()))}");
+            if (ImGui.Button($"Reset###reset_{q.id}")) ModSave.set_stage(q.key, 0);
+            if (q.stage + 1 < q.stages.Count) {
+                ImGui.SameLine();
+                if (ImGui.Button($"Next stage ({q.stages[q.stage + 1].id})###next_{q.id}")) { var nq = q; _game_actions.Enqueue(() => Quests.goto_stage(nq, nq.stages[nq.stage + 1].id)); }
             }
-            if (ImGui.Button($"Reset quest###reset_{q.id}")) ModSave.set_stage(q.key, 0);
         }
     }
+
+    private static readonly System.Collections.Concurrent.ConcurrentQueue<Action> _game_actions = new();
 
     private static void draw_mod_save() {
         if (!ImGui.CollapsingHeader("Mod save block###modsave", ImGuiTreeNodeFlags.DefaultOpen)) return;

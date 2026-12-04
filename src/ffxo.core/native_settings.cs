@@ -363,12 +363,13 @@ public static unsafe class NativeSettings {
             return _padding[i];
         }
 
-        private static Option row(Quest q) {
-            if (_quest_rows.TryGetValue(q.id, out var o)) return o;
+        private static Option row(QuestDef q) {
+            if (_quest_rows.TryGetValue(q.id, out var o) && o.label == q.title) return o;
+            string id = q.id;   // quest files reload as new objects: look the quest up each time
             return _quest_rows[q.id] = define(new Option {
                 label = q.title, help = "",
-                help_now = () => q.complete ? q.summary : q.objective,
-                choices = () => list((0, q.complete ? "Complete" : "In Progress")),
+                help_now = () => Quests.find(id) is not { } c ? "" : c.failed ? (c.objective != "" ? c.objective : c.summary) : c.complete ? c.summary : c.objective,
+                choices = () => list((0, Quests.find(id) is not { } c ? "" : c.failed ? "Failed" : c.complete ? "Complete" : "In Progress")),
             }, dynamic: false);
         }
     }

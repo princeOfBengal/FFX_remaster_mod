@@ -1,0 +1,106 @@
+{
+  "id": "lost_pendant_ask_again",
+  "note": "Tidus comes back after declining.",
+  "map": "nagi0000",
+  "tracks": {
+    "script": [
+      {
+        "actor": "man",
+        "face": "tidus"
+      },
+      {
+        "shot": "medium",
+        "on": "man",
+        "angle": 20,
+        "frames": 1
+      },
+      {
+        "t": 1,
+        "actor": "man",
+        "emotion": "worried",
+        "look_at": "tidus",
+        "frames": 8
+      },
+      {
+        "t": 1,
+        "text": "Oh... Have you reconsidered?{LF}The fiend went east, past the agency.",
+        "speaker": "Man in Green",
+        "voice": "lost_pendant/man_again_01.wav"
+      },
+      {
+        "t": 10,
+        "choice": [
+          "I'll get it back.",
+          "Not yet."
+        ],
+        "prompt": "Help him?",
+        "branches": [
+          "yes",
+          "no"
+        ]
+      },
+      {
+        "t": 11,
+        "label": "yes"
+      },
+      {
+        "t": 12,
+        "shot": "close",
+        "on": "man",
+        "frames": 1,
+        "angle": -15
+      },
+      {
+        "t": 12,
+        "actor": "man",
+        "emotion": "happy",
+        "frames": 8
+      },
+      {
+        "t": 12,
+        "text": "Thank you! Please be careful.",
+        "speaker": "Man in Green",
+        "voice": "lost_pendant/man_offer_04.wav"
+      },
+      {
+        "t": 21,
+        "set_flag": "lost_pendant.accepted",
+        "value": 1
+      },
+      {
+        "t": 22,
+        "goto": "end"
+      },
+      {
+        "t": 23,
+        "label": "no"
+      },
+      {
+        "t": 24,
+        "actor": "man",
+        "emotion": "sad",
+        "frames": 8
+      },
+      {
+        "t": 24,
+        "text": "I see...",
+        "speaker": "Man in Green",
+        "voice": "lost_pendant/man_again_02.wav"
+      },
+      {
+        "t": 33,
+        "label": "end"
+      },
+      {
+        "t": 34,
+        "actor": "man",
+        "look_at": "none",
+        "emotion": "neutral"
+      },
+      {
+        "t": 34,
+        "reset": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "id": "hello",
+  "title": "A Small Kindness",
+  "summary": "A traveler at the Calm Lands travel agency gave you an Elixir.",
+  "note": "The B2 hello quest, as data: the man in green keeps his own talk (swap mode), with our lines. Stage numbers match the old built-in quest (0 offer, 1 thanks, 2 done), so saves carry over.",
+  "order": 0,
+  "characters": {
+    "man": {
+      "cast": "man",
+      "display": "Man in Green",
+      "map": "nagi0000"
+    }
+  },
+  "stages": [
+    {
+      "id": "offer",
+      "on": [
+        {
+          "talk": "man",
+          "lines": [
+            "You look like you've come a long way.{LF}Here, take this. It might help.{BREAK}{LF}Received an Elixir!"
+          ],
+          "do": [
+            {
+              "give": 8200
+            },
+            {
+              "goto": "thanks"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "thanks",
+      "objective": "Thank the man in green at the Calm Lands travel agency.",
+      "on": [
+        {
+          "talk": "man",
+          "lines": [
+            "Back already? I hope the Elixir serves you well.{LF}Safe travels, guardian."
+          ],
+          "do": [
+            {
+              "cutscene": "hello_farewell"
+            },
+            {
+              "goto": "done"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "done",
+      "complete": true,
+      "on": []
+    }
+  ],
+  "rewards": []
+}
