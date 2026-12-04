@@ -13,5 +13,9 @@
     <ItemGroup>
         <!-- cutscene timelines (plan 6.3): content/cutscenes/*.json -> resources/cutscenes/ in the mod folder -->
         <None Include="..\..\content\cutscenes\*.json" Link="resources\cutscenes\%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
+        <!-- what cutscenes are written against: audio supplied ahead of time, stages (cast, marks, cameras), character libraries -->
+        <None Include="..\..\content\audio\*.wav;..\..\content\audio\*.mp3;..\..\content\audio\*.wma" Link="resources\audio\%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
+        <None Include="..\..\content\stages\*.json" Link="resources\stages\%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
+        <None Include="..\..\content\characters\*.json" Link="resources\characters\%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
     </ItemGroup>
 </Project>

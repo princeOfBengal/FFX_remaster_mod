@@ -1,0 +1,466 @@
+{
+  "id": "test_v2",
+  "note": "Director v2 feature test: one feature per dialogue line.",
+  "map": "nagi0000",
+  "tracks": {
+    "script": [
+      {
+        "fade": "out",
+        "frames": 10
+      },
+      {
+        "actor": "man",
+        "pos": "man_spot",
+        "face": "tidus"
+      },
+      {
+        "actor": "tidus",
+        "face": "man"
+      },
+      {
+        "shot": "full",
+        "on": "man",
+        "angle": 10
+      },
+      {
+        "fade": "in",
+        "frames": 10
+      },
+      {
+        "t": 1,
+        "text": "T1 full shot, start.",
+        "speaker": "Test"
+      },
+      {
+        "t": 2,
+        "actor": "man",
+        "motion": 1610878977
+      },
+      {
+        "t": 3,
+        "text": "T motion 1001",
+        "speaker": "Test"
+      },
+      {
+        "t": 4,
+        "actor": "man",
+        "motion": 1610878979
+      },
+      {
+        "t": 5,
+        "text": "T motion 1003",
+        "speaker": "Test"
+      },
+      {
+        "t": 6,
+        "actor": "man",
+        "motion": 1610878980
+      },
+      {
+        "t": 7,
+        "text": "T motion 1004",
+        "speaker": "Test"
+      },
+      {
+        "t": 8,
+        "actor": "man",
+        "motion": 1610878981
+      },
+      {
+        "t": 9,
+        "text": "T motion 1005",
+        "speaker": "Test"
+      },
+      {
+        "t": 10,
+        "actor": "man",
+        "motion": 1610878982
+      },
+      {
+        "t": 11,
+        "text": "T motion 1006",
+        "speaker": "Test"
+      },
+      {
+        "t": 12,
+        "actor": "man",
+        "motion": 1610878983
+      },
+      {
+        "t": 13,
+        "text": "T motion 1007",
+        "speaker": "Test"
+      },
+      {
+        "t": 14,
+        "actor": "man",
+        "motion": 1610879004
+      },
+      {
+        "t": 15,
+        "text": "T motion 101C",
+        "speaker": "Test"
+      },
+      {
+        "t": 16,
+        "actor": "man",
+        "motion": 1610879023
+      },
+      {
+        "t": 17,
+        "text": "T motion 102F",
+        "speaker": "Test"
+      },
+      {
+        "t": 18,
+        "actor": "man",
+        "motion": 1610879035
+      },
+      {
+        "t": 19,
+        "text": "T motion 103B",
+        "speaker": "Test"
+      },
+      {
+        "t": 20,
+        "actor": "man",
+        "motion": 1610879070
+      },
+      {
+        "t": 21,
+        "text": "T motion 105E",
+        "speaker": "Test"
+      },
+      {
+        "t": 22,
+        "actor": "man",
+        "motion": 1610879071
+      },
+      {
+        "t": 23,
+        "text": "T motion 105F",
+        "speaker": "Test"
+      },
+      {
+        "t": 24,
+        "actor": "man",
+        "motion": 1610879083
+      },
+      {
+        "t": 25,
+        "text": "T motion 106B",
+        "speaker": "Test"
+      },
+      {
+        "t": 26,
+        "actor": "man",
+        "motion": 1610879101
+      },
+      {
+        "t": 27,
+        "text": "T motion 107D",
+        "speaker": "Test"
+      },
+      {
+        "t": 28,
+        "actor": "man",
+        "motion": 1610879162
+      },
+      {
+        "t": 29,
+        "text": "T motion 10BA",
+        "speaker": "Test"
+      },
+      {
+        "t": 30,
+        "actor": "man",
+        "motion": 1610879196
+      },
+      {
+        "t": 31,
+        "text": "T motion 10DC",
+        "speaker": "Test"
+      },
+      {
+        "t": 32,
+        "actor": "man",
+        "idle": true
+      },
+      {
+        "t": 33,
+        "text": "T idle",
+        "speaker": "Test"
+      },
+      {
+        "t": 34,
+        "shot": "medium",
+        "on": "man",
+        "angle": 0
+      },
+      {
+        "t": 35,
+        "actor": "man",
+        "pose": {
+          "2": [0, 0, 40]
+        },
+        "frames": 10
+      },
+      {
+        "t": 46,
+        "text": "T pose joint 2 z40",
+        "speaker": "Test"
+      },
+      {
+        "t": 47,
+        "actor": "man",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 49,
+        "actor": "man",
+        "pose": {
+          "4": [0, 0, 40]
+        },
+        "frames": 10
+      },
+      {
+        "t": 60,
+        "text": "T pose joint 4 z40",
+        "speaker": "Test"
+      },
+      {
+        "t": 61,
+        "actor": "man",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 63,
+        "actor": "man",
+        "pose": {
+          "6": [0, 0, 40]
+        },
+        "frames": 10
+      },
+      {
+        "t": 74,
+        "text": "T pose joint 6 z40",
+        "speaker": "Test"
+      },
+      {
+        "t": 75,
+        "actor": "man",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 77,
+        "actor": "man",
+        "pose": {
+          "8": [0, 0, 40]
+        },
+        "frames": 10
+      },
+      {
+        "t": 88,
+        "text": "T pose joint 8 z40",
+        "speaker": "Test"
+      },
+      {
+        "t": 89,
+        "actor": "man",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 91,
+        "actor": "man",
+        "pose": {
+          "10": [0, 0, 40]
+        },
+        "frames": 10
+      },
+      {
+        "t": 102,
+        "text": "T pose joint 10 z40",
+        "speaker": "Test"
+      },
+      {
+        "t": 103,
+        "actor": "man",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 105,
+        "actor": "man",
+        "pose": {
+          "12": [0, 0, 40]
+        },
+        "frames": 10
+      },
+      {
+        "t": 116,
+        "text": "T pose joint 12 z40",
+        "speaker": "Test"
+      },
+      {
+        "t": 117,
+        "actor": "man",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 119,
+        "actor": "man",
+        "pose": {
+          "14": [0, 0, 40]
+        },
+        "frames": 10
+      },
+      {
+        "t": 130,
+        "text": "T pose joint 14 z40",
+        "speaker": "Test"
+      },
+      {
+        "t": 131,
+        "actor": "man",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 133,
+        "actor": "man",
+        "look_at": "tidus"
+      },
+      {
+        "t": 134,
+        "text": "T look at tidus",
+        "speaker": "Test"
+      },
+      {
+        "t": 135,
+        "actor": "man",
+        "look_at": "none"
+      },
+      {
+        "t": 136,
+        "actor": "man",
+        "face_tex": [1, 0]
+      },
+      {
+        "t": 137,
+        "text": "T face_tex [1, 0]",
+        "speaker": "Test"
+      },
+      {
+        "t": 138,
+        "actor": "man",
+        "face_tex": [2, 0]
+      },
+      {
+        "t": 139,
+        "text": "T face_tex [2, 0]",
+        "speaker": "Test"
+      },
+      {
+        "t": 140,
+        "actor": "man",
+        "face_tex": [0, 1]
+      },
+      {
+        "t": 141,
+        "text": "T face_tex [0, 1]",
+        "speaker": "Test"
+      },
+      {
+        "t": 142,
+        "actor": "man",
+        "hide": true
+      },
+      {
+        "t": 143,
+        "text": "T hidden",
+        "speaker": "Test"
+      },
+      {
+        "t": 144,
+        "actor": "man",
+        "hide": false
+      },
+      {
+        "t": 145,
+        "shot": "extreme_close",
+        "on": "man",
+        "angle": 0
+      },
+      {
+        "t": 146,
+        "text": "T shot extreme_close",
+        "speaker": "Test"
+      },
+      {
+        "t": 147,
+        "shot": "close",
+        "on": "man",
+        "angle": 30
+      },
+      {
+        "t": 148,
+        "text": "T shot close",
+        "speaker": "Test"
+      },
+      {
+        "t": 149,
+        "shot": "wide",
+        "on": "man",
+        "angle": 0
+      },
+      {
+        "t": 150,
+        "text": "T shot wide",
+        "speaker": "Test"
+      },
+      {
+        "t": 151,
+        "shot": "two_shot",
+        "on": "man",
+        "angle": 20,
+        "with": "tidus"
+      },
+      {
+        "t": 152,
+        "text": "T shot two_shot",
+        "speaker": "Test"
+      },
+      {
+        "t": 153,
+        "shot": "over_shoulder",
+        "on": "man",
+        "angle": -20,
+        "with": "tidus"
+      },
+      {
+        "t": 154,
+        "text": "T shot over_shoulder",
+        "speaker": "Test"
+      },
+      {
+        "t": 155,
+        "fade": "out",
+        "frames": 10
+      },
+      {
+        "t": 155,
+        "reset": true
+      },
+      {
+        "t": 155,
+        "fade": "in",
+        "frames": 10
+      }
+    ]
+  }
+}

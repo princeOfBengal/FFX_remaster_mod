@@ -328,7 +328,16 @@ Map and NPC IDs here are placeholders until Phase 1 produces the real map ID tab
     - Fades hold the clock for their own length. 0x400D `waitForFade` never finishes after a fade to black.
     - Cutscene frames are game frames (30 per second).
     - Not yet tested: `face` and motions (Ch 0x5047).
-    - Missing: positions relative to an actor. Cutscenes use fixed world positions, so camera framing is set by hand until the editor exists.
+  - *Director v2 and editor v2* (built; in-game test 2026-12-03, details in docs/cutscenes.md "What has been seen working"):
+    - Keys can now: frame shots on actors (close, medium, over the shoulder, two-shot, follow), use stage camera presets, place and move actors by mark or cast name, glide, turn toward people, look at them (neck), play motions by id or name, set motion speed, apply emotion presets, set faces, pose bones on top of motions, hide actors, show choices with branches, jump to labels, set and test mod save flags, and play audio files (music, voices, sounds) with fades.
+    - Stages (`content/stages/<map>.json`) name a map's cast, marks and camera presets; character libraries (`content/characters/`) name motions, bones, faces and emotions.
+    - Editor (F10) tabs: Timeline (every key kind, JSON editing, shot preview, play from frame, check), Stage (cast from nearby actors, marks, camera presets), Characters (motion browser and naming, live bone posing with joint markers, faces, look-at, emotion presets).
+    - Natural language: the `/make-cutscene` Claude Code skill writes a beat script from a dialogue script and a description; `tools/cutscene/cutscene.py` builds it into a timeline and checks it against the stage, the libraries and the audio folder.
+    - Demo: `demo_v2` (nagi0000), with two branches and synthesised test audio in `content/audio`.
+    - Seen working: marks, shots (close, medium, full, over the shoulder), stage cameras and camera moves, dialogue with speaker names, the native choice window with branches and flags, music and sound files, motions by id, `idle`, `hide`, a clean end. The editor opens on F10.
+    - Fixed during the test: the choice window took no input (now uses the game's own 0x006A/0x007D pattern); F10 crashed (unchecked actor pointer); NPCs kept walking or sat down mid-scene (now stopped and stood in their idle; `keep_motion` opts out); shot heights were wrong for NPCs whose placement is in the mesh world matrix.
+    - Bone poses are drawn (written into the live pose after the game's update, seen on Tidus 2026-12-03). `head`, `neck`, `chest`, `spine` and the arms (`l_`/`r_` shoulder, upper_arm, forearm, hand) are found automatically on any skeleton, and the default emotions rotate in body axes, so they work on characters without a library. Shots move past scenery (judged from the map's walkmesh) and other actors, and `two_shot` fits both people to the game's lens (2026-12-04).
+    - Open: face texture and neck look-at not yet seen to change anything.
 - **B4:** NPC spawner, voice playback, quest log UI.
   - Quest log done early: a native "Quests" main menu entry (Config-style page, "Show: Active / Completed", the objective or summary in the HELP bar). Quests define an `objective` per step and a `summary` for when they are complete.
 - **B5:** first full side story (from your story outline) as a content pack, including localized text and voice.

@@ -33,5 +33,10 @@ foreach ($mod in Get-ChildItem $outMods -Directory) {
     Write-Host "Deployed $($mod.Name)"
 }
 Set-Content $loadorderPath -Value $loadorder -Encoding utf8
+
+# Debug: cutscenes load from (and the in-game editor saves to) the repo's content folder, not the deployed copy
+$contentPointer = Join-Path $fh 'ffxo_content_dir.txt'
+if ($Configuration -eq 'Debug') { Set-Content $contentPointer -Value (Join-Path $RepoRoot 'content') -Encoding utf8 -NoNewline }
+elseif (Test-Path $contentPointer) { Remove-Item $contentPointer }
 Write-Host "loadorder: $($loadorder -join ', ')"
 $global:LASTEXITCODE = 0  # robocopy returns 1 for "files copied"; don't leak it to callers

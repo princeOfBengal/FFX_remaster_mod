@@ -1,0 +1,264 @@
+{
+  "id": "test_emotions",
+  "note": "Test: default emotions on the man and Tidus (automatic bones, body axes).",
+  "map": "nagi0000",
+  "tracks": {
+    "script": [
+      {
+        "actor": "man",
+        "pos": "man_spot",
+        "face": "tidus"
+      },
+      {
+        "actor": "tidus",
+        "face": "man"
+      },
+      {
+        "t": 1,
+        "shot": "medium",
+        "on": "man",
+        "angle": 70
+      },
+      {
+        "t": 2,
+        "text": "man plain",
+        "speaker": "Test"
+      },
+      {
+        "t": 3,
+        "actor": "man",
+        "emotion": "happy"
+      },
+      {
+        "t": 24,
+        "text": "man happy",
+        "speaker": "Test"
+      },
+      {
+        "t": 25,
+        "actor": "man",
+        "emotion": "sad"
+      },
+      {
+        "t": 46,
+        "text": "man sad",
+        "speaker": "Test"
+      },
+      {
+        "t": 47,
+        "actor": "man",
+        "emotion": "angry"
+      },
+      {
+        "t": 68,
+        "text": "man angry",
+        "speaker": "Test"
+      },
+      {
+        "t": 69,
+        "actor": "man",
+        "emotion": "surprised"
+      },
+      {
+        "t": 90,
+        "text": "man surprised",
+        "speaker": "Test"
+      },
+      {
+        "t": 91,
+        "actor": "man",
+        "emotion": "worried"
+      },
+      {
+        "t": 112,
+        "text": "man worried",
+        "speaker": "Test"
+      },
+      {
+        "t": 113,
+        "actor": "man",
+        "emotion": "thoughtful"
+      },
+      {
+        "t": 134,
+        "text": "man thoughtful",
+        "speaker": "Test"
+      },
+      {
+        "t": 135,
+        "actor": "man",
+        "emotion": "embarrassed"
+      },
+      {
+        "t": 156,
+        "text": "man embarrassed",
+        "speaker": "Test"
+      },
+      {
+        "t": 157,
+        "actor": "man",
+        "emotion": "determined"
+      },
+      {
+        "t": 178,
+        "text": "man determined",
+        "speaker": "Test"
+      },
+      {
+        "t": 179,
+        "actor": "man",
+        "emotion": "tired"
+      },
+      {
+        "t": 200,
+        "text": "man tired",
+        "speaker": "Test"
+      },
+      {
+        "t": 201,
+        "actor": "man",
+        "emotion": "laughing"
+      },
+      {
+        "t": 222,
+        "text": "man laughing",
+        "speaker": "Test"
+      },
+      {
+        "t": 223,
+        "actor": "man",
+        "emotion": "neutral"
+      },
+      {
+        "t": 244,
+        "text": "man neutral",
+        "speaker": "Test"
+      },
+      {
+        "t": 245,
+        "shot": "medium",
+        "on": "tidus",
+        "angle": 40
+      },
+      {
+        "t": 246,
+        "text": "tidus plain",
+        "speaker": "Test"
+      },
+      {
+        "t": 247,
+        "actor": "tidus",
+        "emotion": "happy"
+      },
+      {
+        "t": 268,
+        "text": "tidus happy",
+        "speaker": "Test"
+      },
+      {
+        "t": 269,
+        "actor": "tidus",
+        "emotion": "sad"
+      },
+      {
+        "t": 290,
+        "text": "tidus sad",
+        "speaker": "Test"
+      },
+      {
+        "t": 291,
+        "actor": "tidus",
+        "emotion": "angry"
+      },
+      {
+        "t": 312,
+        "text": "tidus angry",
+        "speaker": "Test"
+      },
+      {
+        "t": 313,
+        "actor": "tidus",
+        "emotion": "surprised"
+      },
+      {
+        "t": 334,
+        "text": "tidus surprised",
+        "speaker": "Test"
+      },
+      {
+        "t": 335,
+        "actor": "tidus",
+        "emotion": "worried"
+      },
+      {
+        "t": 356,
+        "text": "tidus worried",
+        "speaker": "Test"
+      },
+      {
+        "t": 357,
+        "actor": "tidus",
+        "emotion": "thoughtful"
+      },
+      {
+        "t": 378,
+        "text": "tidus thoughtful",
+        "speaker": "Test"
+      },
+      {
+        "t": 379,
+        "actor": "tidus",
+        "emotion": "embarrassed"
+      },
+      {
+        "t": 400,
+        "text": "tidus embarrassed",
+        "speaker": "Test"
+      },
+      {
+        "t": 401,
+        "actor": "tidus",
+        "emotion": "determined"
+      },
+      {
+        "t": 422,
+        "text": "tidus determined",
+        "speaker": "Test"
+      },
+      {
+        "t": 423,
+        "actor": "tidus",
+        "emotion": "tired"
+      },
+      {
+        "t": 444,
+        "text": "tidus tired",
+        "speaker": "Test"
+      },
+      {
+        "t": 445,
+        "actor": "tidus",
+        "emotion": "laughing"
+      },
+      {
+        "t": 466,
+        "text": "tidus laughing",
+        "speaker": "Test"
+      },
+      {
+        "t": 467,
+        "actor": "tidus",
+        "emotion": "neutral"
+      },
+      {
+        "t": 488,
+        "text": "tidus neutral",
+        "speaker": "Test"
+      },
+      {
+        "t": 489,
+        "reset": true
+      }
+    ]
+  }
+}

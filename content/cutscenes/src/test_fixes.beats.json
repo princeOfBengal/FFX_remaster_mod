@@ -1,0 +1,500 @@
+{
+ "id": "test_fixes",
+ "map": "nagi0000",
+ "note": "Test: two_shot clear of scenery; automatic arm bones (l_/r_ shoulder, upper_arm, forearm, hand).",
+ "names": {
+  "man": "Test"
+ },
+ "beats": [
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pos": "man_spot",
+     "face": "tidus"
+    },
+    {
+     "actor": "tidus",
+     "face": "man"
+    }
+   ]
+  },
+  {
+   "do": [
+    {
+     "shot": "two_shot",
+     "on": "man",
+     "with": "tidus"
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "two shot (clear of the stall?)"
+  },
+  {
+   "do": [
+    {
+     "shot": "full",
+     "on": "tidus",
+     "angle": 0
+    }
+   ]
+  },
+  {
+   "say": "tidus",
+   "line": "tidus rest"
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "pose_clear": true,
+     "frames": 4
+    }
+   ]
+  },
+  {
+   "hold": 6
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "pose": {
+      "l_upper_arm": [
+       0,
+       0,
+       60
+      ]
+     },
+     "pose_space": "body",
+     "frames": 8
+    }
+   ]
+  },
+  {
+   "hold": 10
+  },
+  {
+   "say": "tidus",
+   "line": "tidus: left upper arm Z 60"
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "pose_clear": true,
+     "frames": 4
+    }
+   ]
+  },
+  {
+   "hold": 6
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "pose": {
+      "r_upper_arm": [
+       0,
+       0,
+       60
+      ]
+     },
+     "pose_space": "body",
+     "frames": 8
+    }
+   ]
+  },
+  {
+   "hold": 10
+  },
+  {
+   "say": "tidus",
+   "line": "tidus: right upper arm Z 60"
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "pose_clear": true,
+     "frames": 4
+    }
+   ]
+  },
+  {
+   "hold": 6
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "pose": {
+      "l_upper_arm": [
+       -60,
+       0,
+       0
+      ]
+     },
+     "pose_space": "body",
+     "frames": 8
+    }
+   ]
+  },
+  {
+   "hold": 10
+  },
+  {
+   "say": "tidus",
+   "line": "tidus: left upper arm X -60"
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "pose_clear": true,
+     "frames": 4
+    }
+   ]
+  },
+  {
+   "hold": 6
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "pose": {
+      "l_forearm": [
+       -70,
+       0,
+       0
+      ]
+     },
+     "pose_space": "body",
+     "frames": 8
+    }
+   ]
+  },
+  {
+   "hold": 10
+  },
+  {
+   "say": "tidus",
+   "line": "tidus: left forearm X -70"
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "pose_clear": true,
+     "frames": 4
+    }
+   ]
+  },
+  {
+   "hold": 6
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "pose": {
+      "l_hand": [
+       0,
+       0,
+       50
+      ]
+     },
+     "pose_space": "body",
+     "frames": 8
+    }
+   ]
+  },
+  {
+   "hold": 10
+  },
+  {
+   "say": "tidus",
+   "line": "tidus: left hand Z 50"
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "pose_clear": true,
+     "frames": 4
+    }
+   ]
+  },
+  {
+   "hold": 6
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "pose": {
+      "l_shoulder": [
+       0,
+       0,
+       25
+      ]
+     },
+     "pose_space": "body",
+     "frames": 8
+    }
+   ]
+  },
+  {
+   "hold": 10
+  },
+  {
+   "say": "tidus",
+   "line": "tidus: left shoulder Z 25"
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "pose_clear": true,
+     "frames": 6
+    }
+   ]
+  },
+  {
+   "do": [
+    {
+     "shot": "full",
+     "on": "man",
+     "angle": 0
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "man rest"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose_clear": true,
+     "frames": 4
+    }
+   ]
+  },
+  {
+   "hold": 6
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose": {
+      "l_upper_arm": [
+       0,
+       0,
+       60
+      ]
+     },
+     "pose_space": "body",
+     "frames": 8
+    }
+   ]
+  },
+  {
+   "hold": 10
+  },
+  {
+   "say": "man",
+   "line": "man: left upper arm Z 60"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose_clear": true,
+     "frames": 4
+    }
+   ]
+  },
+  {
+   "hold": 6
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose": {
+      "r_upper_arm": [
+       0,
+       0,
+       60
+      ]
+     },
+     "pose_space": "body",
+     "frames": 8
+    }
+   ]
+  },
+  {
+   "hold": 10
+  },
+  {
+   "say": "man",
+   "line": "man: right upper arm Z 60"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose_clear": true,
+     "frames": 4
+    }
+   ]
+  },
+  {
+   "hold": 6
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose": {
+      "l_upper_arm": [
+       -60,
+       0,
+       0
+      ]
+     },
+     "pose_space": "body",
+     "frames": 8
+    }
+   ]
+  },
+  {
+   "hold": 10
+  },
+  {
+   "say": "man",
+   "line": "man: left upper arm X -60"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose_clear": true,
+     "frames": 4
+    }
+   ]
+  },
+  {
+   "hold": 6
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose": {
+      "l_forearm": [
+       -70,
+       0,
+       0
+      ]
+     },
+     "pose_space": "body",
+     "frames": 8
+    }
+   ]
+  },
+  {
+   "hold": 10
+  },
+  {
+   "say": "man",
+   "line": "man: left forearm X -70"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose_clear": true,
+     "frames": 4
+    }
+   ]
+  },
+  {
+   "hold": 6
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose": {
+      "l_hand": [
+       0,
+       0,
+       50
+      ]
+     },
+     "pose_space": "body",
+     "frames": 8
+    }
+   ]
+  },
+  {
+   "hold": 10
+  },
+  {
+   "say": "man",
+   "line": "man: left hand Z 50"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose_clear": true,
+     "frames": 4
+    }
+   ]
+  },
+  {
+   "hold": 6
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose": {
+      "l_shoulder": [
+       0,
+       0,
+       25
+      ]
+     },
+     "pose_space": "body",
+     "frames": 8
+    }
+   ]
+  },
+  {
+   "hold": 10
+  },
+  {
+   "say": "man",
+   "line": "man: left shoulder Z 25"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose_clear": true,
+     "frames": 6
+    }
+   ]
+  }
+ ]
+}

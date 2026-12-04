@@ -1,28 +1,116 @@
-// Hello quest, after "Thank the man in green": he says goodbye and heads off into the Calm Lands.
-// nagi0000 (Calm Lands travel agency). Game space, Y down; the map camera looks along +Z.
 {
   "id": "hello_farewell",
+  "note": "Hello quest, after \u0022Thank the man in green\u0022: he says goodbye and heads off into the Calm Lands. Game space, Y down; the map camera looks along \u002BZ.",
   "map": "nagi0000",
   "lock_control": true,
   "tracks": {
     "screen": [
-      { "t": 0,  "fade": "out", "frames": 15 },
-      { "t": 20, "fade": "in",  "frames": 20 },
-      { "t": 230, "fade": "out", "frames": 20 },
-      { "t": 255, "fade": "in",  "frames": 20 }
+      {
+        "fade": "out",
+        "frames": 15
+      },
+      {
+        "t": 20,
+        "fade": "in",
+        "frames": 20
+      },
+      {
+        "t": 230,
+        "fade": "out",
+        "frames": 20
+      },
+      {
+        "t": 255,
+        "fade": "in",
+        "frames": 20
+      }
     ],
     "actors": [
-      { "t": 16,  "worker": 22, "pos": [-620.0, 36.0, -80.0] },
-      { "t": 120, "worker": 22, "walk_to": [-560.0, 36.0, 10.0] }
+      {
+        "t": 16,
+        "worker": 22,
+        "pos": [
+          -620,
+          36,
+          -80
+        ]
+      },
+      {
+        "t": 120,
+        "worker": 22,
+        "walk_to": [
+          -560,
+          36,
+          10
+        ]
+      }
     ],
     "camera": [
-      { "t": 16,  "eye": [-645.0, 8.0, -150.0],  "target": [-620.0, 24.0, -80.0], "frames": 1 },
-      { "t": 22,  "eye": [-630.0, 12.0, -135.0], "target": [-620.0, 24.0, -80.0], "frames": 90 },
-      { "t": 120, "eye": [-660.0, -5.0, -130.0], "target": [-590.0, 26.0, -35.0], "frames": 110 },
-      { "t": 252, "reset": true }
+      {
+        "frames": 1,
+        "eye": [
+          -629.2747,
+          -4.307183,
+          -233.75635
+        ],
+        "target": [
+          -643.20276,
+          15.893404,
+          -116.83726
+        ]
+      },
+      {
+        "t": 16,
+        "frames": 1,
+        "eye": [
+          -645,
+          8,
+          -150
+        ],
+        "target": [
+          -620,
+          24,
+          -80
+        ]
+      },
+      {
+        "t": 22,
+        "frames": 90,
+        "eye": [
+          -630,
+          12,
+          -135
+        ],
+        "target": [
+          -620,
+          24,
+          -80
+        ]
+      },
+      {
+        "t": 120,
+        "frames": 110,
+        "eye": [
+          -660,
+          -5,
+          -130
+        ],
+        "target": [
+          -590,
+          26,
+          -35
+        ]
+      },
+      {
+        "t": 252,
+        "reset": true
+      }
     ],
     "dialogue": [
-      { "t": 60, "win": 0, "text": "Oh, before you go...{LF}Look after that summoner of yours, all right?" }
+      {
+        "t": 60,
+        "text": "Oh, before you go...{LF}Look after that summoner of yours, all right?"
+      }
     ]
   }
 }

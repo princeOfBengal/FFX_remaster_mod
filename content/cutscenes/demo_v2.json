@@ -1,0 +1,202 @@
+{
+  "id": "demo_v2",
+  "note": "Director v2 demo: shots, look-at, emotions, music, a choice with two branches and a flag. Built from content/cutscenes/src/demo_v2.beats.json by tools/cutscene/cutscene.py.",
+  "map": "nagi0000",
+  "tracks": {
+    "script": [
+      {
+        "fade": "out",
+        "frames": 15
+      },
+      {
+        "actor": "man",
+        "pos": "man_spot",
+        "face": "tidus"
+      },
+      {
+        "actor": "tidus",
+        "face": "man"
+      },
+      {
+        "play": "test_pad.wav",
+        "channel": "music",
+        "volume": 0.5,
+        "loop": true,
+        "frames": 45
+      },
+      {
+        "shot": "two_shot",
+        "on": "man",
+        "with": "tidus",
+        "frames": 1
+      },
+      {
+        "fade": "in",
+        "frames": 20
+      },
+      {
+        "t": 21,
+        "shot": "close",
+        "on": "man",
+        "frames": 1,
+        "angle": 15
+      },
+      {
+        "t": 21,
+        "actor": "man",
+        "emotion": "happy",
+        "look_at": "tidus",
+        "frames": 8
+      },
+      {
+        "t": 21,
+        "text": "You again! I was hoping you'd{LF}come back this way.",
+        "speaker": "Man in Green"
+      },
+      {
+        "t": 30,
+        "shot": "over_shoulder",
+        "on": "tidus",
+        "frames": 1,
+        "with": "man"
+      },
+      {
+        "t": 30,
+        "actor": "tidus",
+        "look_at": "man"
+      },
+      {
+        "t": 30,
+        "text": "Yeah? What's up?",
+        "speaker": "Tidus"
+      },
+      {
+        "t": 31,
+        "shot": "medium",
+        "on": "man",
+        "frames": 30,
+        "angle": -20
+      },
+      {
+        "t": 31,
+        "actor": "man",
+        "emotion": "worried",
+        "frames": 8
+      },
+      {
+        "t": 31,
+        "text": "Could you take a message to the{LF}travel agency for me?",
+        "speaker": "Man in Green"
+      },
+      {
+        "t": 62,
+        "choice": [
+          "Sure, no problem.",
+          "Sorry, I'm in a hurry."
+        ],
+        "prompt": "Take the message?",
+        "branches": [
+          "yes",
+          "no"
+        ],
+        "store": "demo_v2.choice"
+      },
+      {
+        "t": 63,
+        "label": "yes"
+      },
+      {
+        "t": 64,
+        "actor": "man",
+        "emotion": "laughing"
+      },
+      {
+        "t": 64,
+        "play": "test_chime.wav",
+        "channel": "sfx"
+      },
+      {
+        "t": 65,
+        "shot": "close",
+        "on": "man",
+        "frames": 1
+      },
+      {
+        "t": 65,
+        "text": "Thank you! I knew I could count on you.",
+        "speaker": "Man in Green"
+      },
+      {
+        "t": 66,
+        "set_flag": "demo_v2.helped",
+        "value": 1
+      },
+      {
+        "t": 67,
+        "goto": "after"
+      },
+      {
+        "t": 68,
+        "label": "no"
+      },
+      {
+        "t": 69,
+        "shot": "close",
+        "on": "man",
+        "frames": 1,
+        "angle": 30
+      },
+      {
+        "t": 69,
+        "actor": "man",
+        "emotion": "sad",
+        "frames": 8
+      },
+      {
+        "t": 69,
+        "text": "Oh... I see. Another time, then.",
+        "speaker": "Man in Green"
+      },
+      {
+        "t": 78,
+        "label": "after"
+      },
+      {
+        "t": 79,
+        "camera": "agency_wide",
+        "frames": 90
+      },
+      {
+        "t": 79,
+        "actor": "man",
+        "look_at": "none",
+        "emotion": "neutral"
+      },
+      {
+        "t": 79,
+        "actor": "man",
+        "walk_to": "east_path",
+        "wait": false
+      },
+      {
+        "t": 199,
+        "stop": "music",
+        "frames": 45
+      },
+      {
+        "t": 199,
+        "fade": "out",
+        "frames": 20
+      },
+      {
+        "t": 199,
+        "reset": true
+      },
+      {
+        "t": 199,
+        "fade": "in",
+        "frames": 15
+      }
+    ]
+  }
+}

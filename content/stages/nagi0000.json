@@ -1,0 +1,20 @@
+{
+  "map": "nagi0000",
+  "note": "Calm Lands, travel agency. Game space, Y down (smaller Y is higher); the map camera looks along +Z. Ground is around Y 34-36. Tidus stands near agency_front in test saves 86/87.",
+  "cast": {
+    "tidus": { "worker": -1, "chr": 1, "note": "the party leader" },
+    "man": { "worker": 22, "note": "the man in green near the agency (Hello quest NPC)" }
+  },
+  "marks": {
+    "agency_front": { "pos": [-639, 36, -73], "face": 1.57, "note": "in front of the travel agency, where the test saves stand" },
+    "man_spot": { "pos": [-620, 36, -80], "note": "a few steps east of agency_front, facing it" },
+    "west_of_agency": { "pos": [-660, 36.3, -73.3], "face": 0, "note": "west of agency_front" },
+    "east_path": { "pos": [-600, 34.4, -87.6], "note": "towards the open plains, east" },
+    "plains_north": { "pos": [-560, 36, 10], "note": "far out on the plains, north-east" }
+  },
+  "cameras": {
+    "agency_wide": { "eye": [-660, -5, -130], "target": [-590, 26, -35], "note": "wide view over the agency towards the plains" },
+    "man_close": { "eye": [-645, 8, -150], "target": [-620, 24, -80], "note": "low view of man_spot from the south" },
+    "agency_high": { "eye": [-600, -20, -20], "target": [-648, 15, -73], "note": "high view of agency_front from the north-east" }
+  }
+}

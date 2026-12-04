@@ -204,6 +204,26 @@ public static unsafe class Quests {
                 }
                 catch (Exception e) { log?.Invoke($"Quest cmd: {l} failed: {e.Message}"); }
             }
+            else if (l == "walkmesh") Walkmesh.reload();   // read the map's floor again and log it
+            else if (l.StartsWith("cs try ")) {   // "cs try {key json}": play one key now (actor names from the map's stage)
+                try {
+                    var key = System.Text.Json.JsonSerializer.Deserialize<CutsceneKey>(l[7..], Cutscene.JSON)!;
+                    key.t = 0;
+                    Cutscenes.play(new Cutscene { id = "_try", map = Triggers.event_name, lock_control = false,
+                        tracks = new() { ["try"] = [key, new CutsceneKey { t = 1 }] } });
+                }
+                catch (Exception e) { log?.Invoke($"Quest cmd: cs try: {e.Message}"); }
+            }
+            else if (l.StartsWith("motions ")) {   // "motions <worker>": the actor's chr, playing motion and loadable motions
+                if (int.TryParse(l[8..].Trim(), out int wi)) {
+                    Actor* a = Atel.actor_of(Atel.worker(wi));
+                    if (a == null) log?.Invoke($"Quest cmd: worker {wi} has no actor");
+                    else {
+                        var ids = Motions.available(a);
+                        log?.Invoke($"Quest cmd: worker {wi} chr {a->chr_id} plays {Motions.hex(Motions.current(a))}; owners {string.Join(",", Motions.owners(a))}; {ids.Count} motions: {string.Join(" ", ids.Select(Motions.hex))}");
+                    }
+                }
+            }
             else if (l.StartsWith("cs ")) {   // "cs <id>" plays a cutscene (files reloaded first), "cs stop"
                 string id = l[3..].Trim();
                 if (id == "stop") Cutscenes.stop();

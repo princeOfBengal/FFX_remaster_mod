@@ -1,7 +1,6 @@
-// Director test at the Calm Lands travel agency (nagi0000). Positions are game space (Y down);
-// Tidus stands near (-639, 36, -73) in save slots 86/87.
 {
   "id": "test_agency",
+  "note": "Director test at the Calm Lands travel agency (nagi0000). Positions are game space (Y down); Tidus stands near (-639, 36, -73) in save slots 86/87.",
   "map": "nagi0000",
   "lock_control": true,
   "tracks": {

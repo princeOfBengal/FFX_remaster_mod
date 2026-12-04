@@ -1,0 +1,386 @@
+{
+ "id": "test_emotions",
+ "map": "nagi0000",
+ "note": "Test: default emotions on the man and Tidus (automatic bones, body axes).",
+ "names": {
+  "man": "Test"
+ },
+ "beats": [
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pos": "man_spot",
+     "face": "tidus"
+    },
+    {
+     "actor": "tidus",
+     "face": "man"
+    }
+   ]
+  },
+  {
+   "do": [
+    {
+     "shot": "medium",
+     "on": "man",
+     "angle": 70
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "man plain"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "emotion": "happy"
+    }
+   ]
+  },
+  {
+   "hold": 20
+  },
+  {
+   "say": "man",
+   "line": "man happy"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "emotion": "sad"
+    }
+   ]
+  },
+  {
+   "hold": 20
+  },
+  {
+   "say": "man",
+   "line": "man sad"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "emotion": "angry"
+    }
+   ]
+  },
+  {
+   "hold": 20
+  },
+  {
+   "say": "man",
+   "line": "man angry"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "emotion": "surprised"
+    }
+   ]
+  },
+  {
+   "hold": 20
+  },
+  {
+   "say": "man",
+   "line": "man surprised"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "emotion": "worried"
+    }
+   ]
+  },
+  {
+   "hold": 20
+  },
+  {
+   "say": "man",
+   "line": "man worried"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "emotion": "thoughtful"
+    }
+   ]
+  },
+  {
+   "hold": 20
+  },
+  {
+   "say": "man",
+   "line": "man thoughtful"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "emotion": "embarrassed"
+    }
+   ]
+  },
+  {
+   "hold": 20
+  },
+  {
+   "say": "man",
+   "line": "man embarrassed"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "emotion": "determined"
+    }
+   ]
+  },
+  {
+   "hold": 20
+  },
+  {
+   "say": "man",
+   "line": "man determined"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "emotion": "tired"
+    }
+   ]
+  },
+  {
+   "hold": 20
+  },
+  {
+   "say": "man",
+   "line": "man tired"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "emotion": "laughing"
+    }
+   ]
+  },
+  {
+   "hold": 20
+  },
+  {
+   "say": "man",
+   "line": "man laughing"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "emotion": "neutral"
+    }
+   ]
+  },
+  {
+   "hold": 20
+  },
+  {
+   "say": "man",
+   "line": "man neutral"
+  },
+  {
+   "do": [
+    {
+     "shot": "medium",
+     "on": "tidus",
+     "angle": 40
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "tidus plain"
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "emotion": "happy"
+    }
+   ]
+  },
+  {
+   "hold": 20
+  },
+  {
+   "say": "man",
+   "line": "tidus happy"
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "emotion": "sad"
+    }
+   ]
+  },
+  {
+   "hold": 20
+  },
+  {
+   "say": "man",
+   "line": "tidus sad"
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "emotion": "angry"
+    }
+   ]
+  },
+  {
+   "hold": 20
+  },
+  {
+   "say": "man",
+   "line": "tidus angry"
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "emotion": "surprised"
+    }
+   ]
+  },
+  {
+   "hold": 20
+  },
+  {
+   "say": "man",
+   "line": "tidus surprised"
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "emotion": "worried"
+    }
+   ]
+  },
+  {
+   "hold": 20
+  },
+  {
+   "say": "man",
+   "line": "tidus worried"
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "emotion": "thoughtful"
+    }
+   ]
+  },
+  {
+   "hold": 20
+  },
+  {
+   "say": "man",
+   "line": "tidus thoughtful"
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "emotion": "embarrassed"
+    }
+   ]
+  },
+  {
+   "hold": 20
+  },
+  {
+   "say": "man",
+   "line": "tidus embarrassed"
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "emotion": "determined"
+    }
+   ]
+  },
+  {
+   "hold": 20
+  },
+  {
+   "say": "man",
+   "line": "tidus determined"
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "emotion": "tired"
+    }
+   ]
+  },
+  {
+   "hold": 20
+  },
+  {
+   "say": "man",
+   "line": "tidus tired"
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "emotion": "laughing"
+    }
+   ]
+  },
+  {
+   "hold": 20
+  },
+  {
+   "say": "man",
+   "line": "tidus laughing"
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "emotion": "neutral"
+    }
+   ]
+  },
+  {
+   "hold": 20
+  },
+  {
+   "say": "man",
+   "line": "tidus neutral"
+  },
+  {
+   "do": [
+    {
+     "reset": true
+    }
+   ]
+  }
+ ]
+}

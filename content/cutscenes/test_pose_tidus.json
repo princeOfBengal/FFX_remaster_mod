@@ -1,0 +1,84 @@
+{
+  "id": "test_pose_tidus",
+  "note": "Test: hold stance, joint poses, look-at, shots, walk arrival.",
+  "map": "nagi0000",
+  "tracks": {
+    "script": [
+      {
+        "fade": "out",
+        "frames": 10
+      },
+      {
+        "actor": "tidus",
+        "face": "man"
+      },
+      {
+        "shot": "full",
+        "on": "tidus",
+        "angle": 0
+      },
+      {
+        "fade": "in",
+        "frames": 10
+      },
+      {
+        "t": 1,
+        "text": "T0 tidus plain",
+        "speaker": "Test"
+      },
+      {
+        "t": 2,
+        "actor": "tidus",
+        "pose": {
+          "1": [0, 0, 45],
+          "2": [0, 0, 45]
+        },
+        "frames": 5
+      },
+      {
+        "t": 8,
+        "text": "T1 tidus joints 1,2 z45",
+        "speaker": "Test"
+      },
+      {
+        "t": 9,
+        "actor": "tidus",
+        "pose": {
+          "3": [45, 0, 0],
+          "4": [45, 0, 0]
+        },
+        "frames": 5
+      },
+      {
+        "t": 15,
+        "text": "T2 plus joints 3,4 x45",
+        "speaker": "Test"
+      },
+      {
+        "t": 16,
+        "actor": "tidus",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 18,
+        "text": "T3 cleared",
+        "speaker": "Test"
+      },
+      {
+        "t": 19,
+        "fade": "out",
+        "frames": 10
+      },
+      {
+        "t": 19,
+        "reset": true
+      },
+      {
+        "t": 19,
+        "fade": "in",
+        "frames": 10
+      }
+    ]
+  }
+}

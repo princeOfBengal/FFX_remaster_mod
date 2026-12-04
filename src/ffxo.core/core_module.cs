@@ -44,6 +44,9 @@ public sealed unsafe class CoreModule : FhModule {
         _logger.Info($"Trigger hooks {(trigger_hooks ? "installed" : "FAILED")}");
         AtelTrace.log = msg => _logger.Info(msg);
         Cutscenes.log = msg => _logger.Info(msg);
+        CutsceneAudio.log = msg => _logger.Info(msg);
+        Poses.log = msg => _logger.Info(msg);
+        Walkmesh.log = msg => _logger.Info(msg);
         Cutscenes.init(mod_context.Paths.ResourcesDir.FullName);
         _logger.Info($"ATEL trace: {AtelTrace.install(this)} of {AtelTrace.IDS.Length} calls hooked (on; 'trace off' / 'trace all')");
         FhApi.Events.Common.GameLoop.PostUpdate  .subscribe(on_post_update);
@@ -81,6 +84,7 @@ public sealed unsafe class CoreModule : FhModule {
         Triggers.update();
         Quests.update();
         Cutscenes.update();
+        CutsceneEditor.update();
         _frame_count++;
         if (_frame_count == 300) {
             foreach (var line in PresentDiag.report()) _logger.Info($"PresentDiag: {line}");
@@ -159,6 +163,7 @@ public sealed unsafe class CoreModule : FhModule {
                          $"overlay {BoneOverlay.enabled} ({BoneOverlay.candidates.Count} candidates)");
         }
         BoneOverlay.draw();
+        CutsceneEditor.draw();   // F10
         bool f9_down = ImGui.IsKeyDown(ImGuiKey.F9);
         if (f9_down && !_f9_was_down) _show_inspector = !_show_inspector;
         _f9_was_down = f9_down;

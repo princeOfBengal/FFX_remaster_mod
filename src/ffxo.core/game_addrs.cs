@@ -60,8 +60,11 @@ public static unsafe class GameAddrs {
 
     /// <summary>
     ///     actor -> runtime model object (+0x830) -> its PMeshInstance. A model object can hold several instances
-    ///     (all found by one scan, then cached per model object); the one whose root joint has moved away from the
-    ///     mesh's default pose is the animated one, otherwise the first is returned. 0 if none.
+    ///     (all found by one scan, then cached per model object), some of them other actors'. The one whose world
+    ///     matrix stands where the actor stands is it. Failing that (the actor was moved this frame and the matrix
+    ///     follows on the next update, or it is placed through the pose root): the last one matched for this model
+    ///     object, else among the instances not standing where another actor stands, the one whose root joint has
+    ///     moved away from the mesh's default pose, otherwise the first. 0 if none.
     /// </summary>
     public static nint actor_mesh_instance(Actor* a) {
         nint model = Mem.ptr_at((nint)a + ACTOR_MODEL);
@@ -70,10 +73,24 @@ public static unsafe class GameAddrs {
             offsets = scan_instances(model);
             _instance_offsets_by_model[model] = offsets;
         }
+        // The arena can also hold other actors' instances. An instance placed by its world matrix (PMeshInstance +4,
+        // translation at floats 8..10 = (-x, -y, z) of the actor's position) is matched to the actor by position.
+        if (placed_at(a->chr_pos_vec.X, a->chr_pos_vec.Y, a->chr_pos_vec.Z, model, offsets) is int found) {
+            _matched[model] = found;
+            return model + found;
+        }
+        if (_matched.TryGetValue(model, out int last) && is_mesh_instance(model + last, out _, out _, out _)) return model + last;
+        var others = new List<Vector3>();
+        Actor* actors = Globals.actors;
+        for (int i = 0, n = actors == null ? 0 : actor_count; i < n; i++) {
+            Actor* o = (Actor*)((byte*)actors + i * ACTOR_SIZE);
+            if (o != a && actor_in_use(o)) others.Add(new Vector3(o->chr_pos_vec.X, o->chr_pos_vec.Y, o->chr_pos_vec.Z));
+        }
         nint first = 0;
         foreach (int off in offsets) {
             nint inst = model + off;
             if (!is_mesh_instance(inst, out nint mesh, out int joints, out nint pose) || joints < 2) continue;
+            if (others.Any(p => placed_at(p.X, p.Y, p.Z, model, [off]) != null)) continue;   // another actor's
             if (first == 0) first = inst;
             float* cur = (float*)(pose + 64);                          // joint 1, translation at 12..14
             float* def = (float*)Mem.ptr_at(mesh + 0x1C) + 16;         // m_defaultPose[1]
@@ -82,6 +99,22 @@ public static unsafe class GameAddrs {
             if (dx * dx + dy * dy + dz * dz > 0.25f) return inst;
         }
         return first;
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<nint, int> _matched = new();   // model object -> offset
+
+    /// <summary>The offset of the instance whose world matrix stands at (x, y, z), if any (not for actors at the origin).</summary>
+    private static int? placed_at(float x, float y, float z, nint model, int[] offsets) {
+        if (x * x + y * y + z * z <= 1) return null;
+        foreach (int off in offsets) {
+            nint inst = model + off;
+            if (!is_mesh_instance(inst, out _, out int joints, out _) || joints < 2) continue;
+            float* w = (float*)Mem.ptr_at(inst + 4);
+            if (!Mem.readable((nint)w, 48)) continue;
+            float dx = -w[8] - x, dy = -w[9] - y, dz = w[10] - z;
+            if (dx * dx + dy * dy + dz * dz < 4) return off;
+        }
+        return null;
     }
 
     private static int[] scan_instances(nint model) {
@@ -99,5 +132,5 @@ public static unsafe class GameAddrs {
     }
 
     /// <summary>Forget cached instance offsets (call on room change: model objects are reallocated).</summary>
-    public static void clear_model_cache() => _instance_offsets_by_model.Clear();
+    public static void clear_model_cache() { _instance_offsets_by_model.Clear(); _matched.Clear(); }
 }

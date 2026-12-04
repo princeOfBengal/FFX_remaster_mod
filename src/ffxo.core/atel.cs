@@ -52,11 +52,47 @@ public static unsafe class Atel {
     ///     dropped unless they come from <see cref="call"/>. See <see cref="AtelTrace"/>, which owns the hooks.
     /// </summary>
     public static readonly HashSet<int> held = new();
+
+    /// <summary>
+    ///     Workers whose motion the director owns (it played one on them): their own script's motion calls
+    ///     (playCharMotion and friends) are dropped, so a looping idle script does not cut our motion off.
+    /// </summary>
+    public static readonly HashSet<int> motion_held = new();
     internal static int _director_depth;
 
     public static nint worker(int index) {
         _get_worker ??= new FhCallHandle<d_worker>(new FhCallLocation(GET_WORKER, 0)).fnptr;
         return _get_worker!(index);
+    }
+
+    /// <summary>
+    ///     Workers in the current event: the word at +0x10 of the event header ([VA 0x1326B28]); FUN_0086a830 checks
+    ///     indices against it (an index past the end returns worker 0).
+    /// </summary>
+    public static int worker_count() {
+        nint evt = *FhUtil.ptr_at<nint>(0xF26B28);
+        return evt == 0 ? 0 : *(ushort*)(evt + 0x10);
+    }
+
+    /// <summary>The worker's actor (CHR) or null: worker +0x9C, as FUN_0086ae80 reads it.</summary>
+    /// <remarks>Only pointers into the actor table count: workers without an actor (the camera worker, ...) can hold
+    /// anything at +0x9C, and reading through such a value crashed the game (F10 editor, 2026-12-03).</remarks>
+    public static Actor* actor_of(nint work) {
+        if (work == 0 || !Mem.readable(work + 0x9C, 4)) return null;
+        nint a = *(nint*)(work + 0x9C), first = (nint)Globals.actors;
+        int n = GameAddrs.actor_count;
+        if (first == 0 || n <= 0 || n > 1024) return null;
+        long off = (long)a - first;
+        return off >= 0 && off < (long)n * GameAddrs.ACTOR_SIZE && off % GameAddrs.ACTOR_SIZE == 0 ? (Actor*)a : null;
+    }
+
+    /// <summary>The worker that drives the party leader (actor slot 0), or -1.</summary>
+    public static int player_worker() {
+        Actor* lead = Globals.actors;
+        if (lead == null) return -1;
+        for (int i = 0, n = worker_count(); i < n; i++)
+            if (actor_of(worker(i)) == lead) return i;
+        return -1;
     }
 
     private static nint* entry(int id) {
@@ -107,16 +143,34 @@ public static unsafe class Atel {
 
     /// <summary>A multi-frame call (init, then exec every frame until it returns non-zero): keep one per call.</summary>
     public sealed class Waiting {
-        private readonly nint _exec, _work;
-        private readonly byte* _storage = (byte*)NativeMemory.AllocZeroed(STORAGE_SIZE);
+        private readonly nint _exec, _reti, _work;
+        private readonly byte* _storage = (byte*)NativeMemory.AllocZeroed(0x40);   // the calls use up to 0x14; room to spare
         public Waiting(int id, nint work, params Arg[] args) {
             nint* e = entry(id);
             _exec = e[1];
+            _reti = e[3];
             _work = work;
-            if (e[0] != 0) ((delegate* unmanaged[Cdecl]<nint, byte*, byte*, void>)e[0])(work, _storage, push(args));
+            _director_depth++;
+            try { if (e[0] != 0) ((delegate* unmanaged[Cdecl]<nint, byte*, byte*, void>)e[0])(work, _storage, push(args)); }
+            finally { _director_depth--; }
         }
         /// <summary>True once the call has finished.</summary>
-        public bool step() => _exec == 0 || ((delegate* unmanaged[Cdecl]<nint, byte*, int>)_exec)(_work, _storage) != 0;
+        public bool step() {
+            if (_exec == 0) return true;
+            _director_depth++;
+            try { return ((delegate* unmanaged[Cdecl]<nint, byte*, int>)_exec)(_work, _storage) != 0; }
+            finally { _director_depth--; }
+        }
+        /// <summary>
+        ///     After <see cref="step"/> returned true: the call's result, from its reti with the same storage, as the
+        ///     VM does (e.g. 0x013B displayFieldChoice returns the chosen line, (short)storage[+4]). 0 if it has none.
+        /// </summary>
+        public int result() {
+            if (_reti == 0) return 0;
+            _director_depth++;
+            try { return ((delegate* unmanaged[Cdecl]<nint, byte*, byte*, int>)_reti)(_work, _storage, push([])); }
+            finally { _director_depth--; }
+        }
     }
 
     public static string describe(int id) {
@@ -176,7 +230,8 @@ public static unsafe class Atel {
 }
 
 /// <summary>
-///     Logs calls to chosen ATEL functions (which worker, which arguments) so native scenes can be copied: e.g. the
+///     Logs calls that map scripts make to chosen ATEL functions (which worker, which arguments; the director's own
+///     calls are not logged) so native scenes can be copied: e.g. the
 ///     message window calls a talk scene makes, or the camera calls of a map's own cutscene. Hooks are installed at
 ///     init from the static group tables (the game registers them later). Walk/turn calls are logged only with
 ///     <see cref="all"/>, since wandering NPCs make them constantly.
@@ -203,7 +258,9 @@ public static unsafe class AtelTrace {
     public static readonly int[] IDS = [
         0x0013, 0x001F, 0x0015, 0x0016, 0x0018, 0x0019, 0x0028, 0x0034, 0x0035, 0x005D, 0x005E, 0x0065, 0x0066, 0x006A,
         0x006B, 0x007C, 0x0084, 0x0095, 0x0097, 0x013B, 0x00D5,
-        0x4004, 0x4005, 0x400D, 0x5008, 0x5047, 0x5049, 0x504B, 0x5079, 0x507A, 0x507B,
+        0x4004, 0x4005, 0x400D, 0x5008, 0x5047, 0x5049, 0x504B, 0x5078, 0x5079, 0x507A, 0x507B, 0x504C,
+        0x5000, 0x5002, 0x5005, 0x501A, 0x501B, 0x5032, 0x503F, 0x5040,   // own motion calls (blocked while held)
+        0x00DF, 0x0104, 0x0180, 0x0188, 0x007D, 0x00FB,                   // sound, music, choices
         .. Enumerable.Range(0x6000, 0x89),   // every camera call (camSetPos ... camReset)
     ];
 
@@ -234,13 +291,29 @@ public static unsafe class AtelTrace {
         log?.Invoke(line);
     }
 
-    /// <summary>A held worker's own walk/turn call: pop its arguments (as the callee would) and skip it.</summary>
+    // a worker's own motion calls and how many arguments each pops (FFXDataParser names): playCharMotion 0x5000,
+    // playCharMotion2 0x5002, resetMotion 0x5005, playCharMotionPortion 0x501A, playCharMotion3 0x501B,
+    // playDefaultCharMotion 0x5032, playCharMotion4 0x503F, playCharMotion5 0x5040
+    private static readonly Dictionary<int, int> MOTION_SELF = new() {
+        [0x5000] = 1, [0x5002] = 1, [0x5005] = 0, [0x501A] = 5, [0x501B] = 1, [0x5032] = 0, [0x503F] = 1, [0x5040] = 1,
+    };
+
+    private static bool quiet(int id) => NOISY.Contains(id) || MOTION_SELF.ContainsKey(id);
+
+    /// <summary>A held worker's own walk/turn (or motion) call: pop its arguments (as the callee would) and skip it.</summary>
     private static bool blocked(int id, nint work, nint stack) {
-        if (Atel.held.Count == 0 || Atel._director_depth > 0 || !NOISY.Contains(id)) return false;
-        if (!Atel.held.Contains(Atel.worker_index(work))) return false;
-        // the script VM expects the callee to have popped its arguments: setDestination / startMotion / startRotation
-        // take 3, setRotationTarget1 1, destinationToYaw none
-        int argc = id switch { 0x0015 or 0x0018 or 0x0019 => 3, 0x0028 => 1, _ => 0 };
+        if (Atel._director_depth > 0) return false;
+        int argc;
+        if (NOISY.Contains(id)) {
+            if (Atel.held.Count == 0 || !Atel.held.Contains(Atel.worker_index(work))) return false;
+            // the script VM expects the callee to have popped its arguments: setDestination / startMotion /
+            // startRotation take 3, setRotationTarget1 1, destinationToYaw none
+            argc = id switch { 0x0015 or 0x0018 or 0x0019 => 3, 0x0028 => 1, _ => 0 };
+        }
+        else if (MOTION_SELF.TryGetValue(id, out argc)) {
+            if (Atel.motion_held.Count == 0 || !Atel.motion_held.Contains(Atel.worker_index(work))) return false;
+        }
+        else return false;
         if (stack != 0) *(int*)stack = Math.Max(0, *(int*)stack - argc);
         return true;
     }
@@ -251,7 +324,7 @@ public static unsafe class AtelTrace {
             d_float? next = null, h = null;
             h = (work, storage, stack) => {
                 if (blocked(id, work, stack)) return 0f;
-                if (enabled && (all || !NOISY.Contains(id))) emit($"ATEL w{Atel.worker_index(work)} {tag}({Atel.format_stack(stack)})");
+                if (enabled && Atel._director_depth == 0 && (all || !quiet(id))) emit($"ATEL w{Atel.worker_index(work)} {tag}({Atel.format_stack(stack)})");
                 next ??= new FhCallHandle<d_float>(new FhCallLocation(offset, 0)).chain_from(h!).fnptr;
                 return next!(work, storage, stack);
             };
@@ -264,10 +337,10 @@ public static unsafe class AtelTrace {
                 if (blocked(id, work, stack)) return 0;
                 Atel.record_camera(id, work, stack);
                 if (Atel._director_depth == 0) native_call?.Invoke(id, Atel.worker_index(work));
-                if (enabled && (all || !NOISY.Contains(id))) emit($"ATEL w{Atel.worker_index(work)} {tag}({Atel.format_stack(stack)})");
+                if (enabled && Atel._director_depth == 0 && (all || !quiet(id))) emit($"ATEL w{Atel.worker_index(work)} {tag}({Atel.format_stack(stack)})");
                 next ??= new FhCallHandle<d_int>(new FhCallLocation(offset, 0)).chain_from(h!).fnptr;
                 int r = next!(work, storage, stack);
-                if (enabled && kind == 3 && id is 0x0097) log?.Invoke($"ATEL   -> {r}");
+                if (enabled && Atel._director_depth == 0 && kind == 3 && id is 0x0097 or 0x013B or 0x007D or 0x00FB) log?.Invoke($"ATEL   -> {r}");
                 return r;
             };
             _keep.Add(h);

@@ -1,0 +1,296 @@
+{
+  "id": "test_body",
+  "note": "Test: auto bone aliases and body-space rotations on the man and Tidus.",
+  "map": "nagi0000",
+  "tracks": {
+    "script": [
+      {
+        "fade": "out",
+        "frames": 10
+      },
+      {
+        "actor": "man",
+        "pos": "man_spot",
+        "face": "tidus"
+      },
+      {
+        "actor": "tidus",
+        "face": "man"
+      },
+      {
+        "shot": "medium",
+        "on": "man",
+        "angle": 90
+      },
+      {
+        "fade": "in",
+        "frames": 10
+      },
+      {
+        "t": 1,
+        "text": "B0 man plain, side view",
+        "speaker": "Test"
+      },
+      {
+        "t": 2,
+        "actor": "man",
+        "pose": {
+          "head": [30, 0, 0]
+        },
+        "pose_space": "body",
+        "frames": 5
+      },
+      {
+        "t": 8,
+        "text": "M1 head body x+30",
+        "speaker": "Test"
+      },
+      {
+        "t": 9,
+        "actor": "man",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 11,
+        "actor": "man",
+        "pose": {
+          "head": [0, 30, 0]
+        },
+        "pose_space": "body",
+        "frames": 5
+      },
+      {
+        "t": 17,
+        "text": "M2 head body y+30",
+        "speaker": "Test"
+      },
+      {
+        "t": 18,
+        "actor": "man",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 20,
+        "actor": "man",
+        "pose": {
+          "head": [0, 0, 30]
+        },
+        "pose_space": "body",
+        "frames": 5
+      },
+      {
+        "t": 26,
+        "text": "M3 head body z+30",
+        "speaker": "Test"
+      },
+      {
+        "t": 27,
+        "actor": "man",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 29,
+        "actor": "man",
+        "pose": {
+          "neck": [30, 0, 0]
+        },
+        "pose_space": "body",
+        "frames": 5
+      },
+      {
+        "t": 35,
+        "text": "M4 neck body x+30",
+        "speaker": "Test"
+      },
+      {
+        "t": 36,
+        "actor": "man",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 38,
+        "actor": "man",
+        "pose": {
+          "chest": [20, 0, 0]
+        },
+        "pose_space": "body",
+        "frames": 5
+      },
+      {
+        "t": 44,
+        "text": "M5 chest body x+20",
+        "speaker": "Test"
+      },
+      {
+        "t": 45,
+        "actor": "man",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 47,
+        "actor": "man",
+        "pose": {
+          "spine": [20, 0, 0]
+        },
+        "pose_space": "body",
+        "frames": 5
+      },
+      {
+        "t": 53,
+        "text": "M6 spine body x+20",
+        "speaker": "Test"
+      },
+      {
+        "t": 54,
+        "actor": "man",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 56,
+        "shot": "medium",
+        "on": "tidus",
+        "angle": 90
+      },
+      {
+        "t": 57,
+        "actor": "tidus",
+        "pose": {
+          "head": [30, 0, 0]
+        },
+        "pose_space": "body",
+        "frames": 5
+      },
+      {
+        "t": 63,
+        "text": "T1 head body x+30",
+        "speaker": "Test"
+      },
+      {
+        "t": 64,
+        "actor": "tidus",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 66,
+        "actor": "tidus",
+        "pose": {
+          "head": [0, 30, 0]
+        },
+        "pose_space": "body",
+        "frames": 5
+      },
+      {
+        "t": 72,
+        "text": "T2 head body y+30",
+        "speaker": "Test"
+      },
+      {
+        "t": 73,
+        "actor": "tidus",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 75,
+        "actor": "tidus",
+        "pose": {
+          "head": [0, 0, 30]
+        },
+        "pose_space": "body",
+        "frames": 5
+      },
+      {
+        "t": 81,
+        "text": "T3 head body z+30",
+        "speaker": "Test"
+      },
+      {
+        "t": 82,
+        "actor": "tidus",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 84,
+        "actor": "tidus",
+        "pose": {
+          "neck": [30, 0, 0]
+        },
+        "pose_space": "body",
+        "frames": 5
+      },
+      {
+        "t": 90,
+        "text": "T4 neck body x+30",
+        "speaker": "Test"
+      },
+      {
+        "t": 91,
+        "actor": "tidus",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 93,
+        "actor": "tidus",
+        "pose": {
+          "chest": [20, 0, 0]
+        },
+        "pose_space": "body",
+        "frames": 5
+      },
+      {
+        "t": 99,
+        "text": "T5 chest body x+20",
+        "speaker": "Test"
+      },
+      {
+        "t": 100,
+        "actor": "tidus",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 102,
+        "actor": "tidus",
+        "pose": {
+          "spine": [20, 0, 0]
+        },
+        "pose_space": "body",
+        "frames": 5
+      },
+      {
+        "t": 108,
+        "text": "T6 spine body x+20",
+        "speaker": "Test"
+      },
+      {
+        "t": 109,
+        "actor": "tidus",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 111,
+        "fade": "out",
+        "frames": 10
+      },
+      {
+        "t": 111,
+        "reset": true
+      },
+      {
+        "t": 111,
+        "fade": "in",
+        "frames": 10
+      }
+    ]
+  }
+}

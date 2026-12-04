@@ -1,0 +1,111 @@
+{
+ "id": "test_pose_tidus",
+ "map": "nagi0000",
+ "note": "Test: hold stance, joint poses, look-at, shots, walk arrival.",
+ "names": {
+  "man": "Test"
+ },
+ "beats": [
+  {
+   "do": [
+    {
+     "fade": "out",
+     "frames": 10
+    },
+    {
+     "actor": "tidus",
+     "face": "man"
+    },
+    {
+     "shot": "full",
+     "on": "tidus",
+     "angle": 0
+    },
+    {
+     "fade": "in",
+     "frames": 10
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T0 tidus plain"
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "pose": {
+      "1": [
+       0,
+       0,
+       45
+      ],
+      "2": [
+       0,
+       0,
+       45
+      ]
+     },
+     "frames": 5
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T1 tidus joints 1,2 z45"
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "pose": {
+      "3": [
+       45,
+       0,
+       0
+      ],
+      "4": [
+       45,
+       0,
+       0
+      ]
+     },
+     "frames": 5
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T2 plus joints 3,4 x45"
+  },
+  {
+   "do": [
+    {
+     "actor": "tidus",
+     "pose_clear": true,
+     "frames": 1
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T3 cleared"
+  },
+  {
+   "do": [
+    {
+     "fade": "out",
+     "frames": 10
+    },
+    {
+     "reset": true
+    },
+    {
+     "fade": "in",
+     "frames": 10
+    }
+   ]
+  }
+ ]
+}

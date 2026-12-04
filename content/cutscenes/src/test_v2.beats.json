@@ -1,0 +1,605 @@
+{
+ "id": "test_v2",
+ "map": "nagi0000",
+ "note": "Director v2 feature test: one feature per dialogue line.",
+ "names": {
+  "man": "Test",
+  "tidus": "Tidus"
+ },
+ "beats": [
+  {
+   "do": [
+    {
+     "fade": "out",
+     "frames": 10
+    },
+    {
+     "actor": "man",
+     "pos": "man_spot",
+     "face": "tidus"
+    },
+    {
+     "actor": "tidus",
+     "face": "man"
+    },
+    {
+     "shot": "full",
+     "on": "man",
+     "angle": 10
+    },
+    {
+     "fade": "in",
+     "frames": 10
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T1 full shot, start."
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "motion": 1610878977
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T motion 1001"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "motion": 1610878979
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T motion 1003"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "motion": 1610878980
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T motion 1004"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "motion": 1610878981
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T motion 1005"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "motion": 1610878982
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T motion 1006"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "motion": 1610878983
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T motion 1007"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "motion": 1610879004
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T motion 101C"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "motion": 1610879023
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T motion 102F"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "motion": 1610879035
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T motion 103B"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "motion": 1610879070
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T motion 105E"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "motion": 1610879071
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T motion 105F"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "motion": 1610879083
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T motion 106B"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "motion": 1610879101
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T motion 107D"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "motion": 1610879162
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T motion 10BA"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "motion": 1610879196
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T motion 10DC"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "idle": true
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T idle"
+  },
+  {
+   "do": [
+    {
+     "shot": "medium",
+     "on": "man",
+     "angle": 0
+    }
+   ]
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose": {
+      "2": [
+       0,
+       0,
+       40
+      ]
+     },
+     "frames": 10
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T pose joint 2 z40"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose_clear": true,
+     "frames": 1
+    }
+   ]
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose": {
+      "4": [
+       0,
+       0,
+       40
+      ]
+     },
+     "frames": 10
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T pose joint 4 z40"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose_clear": true,
+     "frames": 1
+    }
+   ]
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose": {
+      "6": [
+       0,
+       0,
+       40
+      ]
+     },
+     "frames": 10
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T pose joint 6 z40"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose_clear": true,
+     "frames": 1
+    }
+   ]
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose": {
+      "8": [
+       0,
+       0,
+       40
+      ]
+     },
+     "frames": 10
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T pose joint 8 z40"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose_clear": true,
+     "frames": 1
+    }
+   ]
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose": {
+      "10": [
+       0,
+       0,
+       40
+      ]
+     },
+     "frames": 10
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T pose joint 10 z40"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose_clear": true,
+     "frames": 1
+    }
+   ]
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose": {
+      "12": [
+       0,
+       0,
+       40
+      ]
+     },
+     "frames": 10
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T pose joint 12 z40"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose_clear": true,
+     "frames": 1
+    }
+   ]
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose": {
+      "14": [
+       0,
+       0,
+       40
+      ]
+     },
+     "frames": 10
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T pose joint 14 z40"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "pose_clear": true,
+     "frames": 1
+    }
+   ]
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "look_at": "tidus"
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T look at tidus"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "look_at": "none"
+    }
+   ]
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "face_tex": [
+      1,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T face_tex [1, 0]"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "face_tex": [
+      2,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T face_tex [2, 0]"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "face_tex": [
+      0,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T face_tex [0, 1]"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "hide": true
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T hidden"
+  },
+  {
+   "do": [
+    {
+     "actor": "man",
+     "hide": false
+    }
+   ]
+  },
+  {
+   "do": [
+    {
+     "shot": "extreme_close",
+     "on": "man",
+     "angle": 0
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T shot extreme_close"
+  },
+  {
+   "do": [
+    {
+     "shot": "close",
+     "on": "man",
+     "angle": 30
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T shot close"
+  },
+  {
+   "do": [
+    {
+     "shot": "wide",
+     "on": "man",
+     "angle": 0
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T shot wide"
+  },
+  {
+   "do": [
+    {
+     "shot": "two_shot",
+     "on": "man",
+     "angle": 20,
+     "with": "tidus"
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T shot two_shot"
+  },
+  {
+   "do": [
+    {
+     "shot": "over_shoulder",
+     "on": "man",
+     "angle": -20,
+     "with": "tidus"
+    }
+   ]
+  },
+  {
+   "say": "man",
+   "line": "T shot over_shoulder"
+  },
+  {
+   "do": [
+    {
+     "fade": "out",
+     "frames": 10
+    },
+    {
+     "reset": true
+    },
+    {
+     "fade": "in",
+     "frames": 10
+    }
+   ]
+  }
+ ]
+}

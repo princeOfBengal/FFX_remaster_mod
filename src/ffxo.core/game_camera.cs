@@ -67,6 +67,27 @@ public static unsafe class GameCamera {
         }
     }
 
+    /// <summary>The view matrix (row-vector form, render space) and eye, for tools that need the view direction.</summary>
+    public static bool try_get_view(out Matrix4x4 view, out Vector3 eye) {
+        lock (_lock) {
+            view = _view;
+            eye = _eye;
+            return _valid;
+        }
+    }
+
+    /// <summary>
+    ///     Half the field of view as tangents (horizontal, vertical), from the sampled projection's x and y scales.
+    ///     False until a scene camera was sampled.
+    /// </summary>
+    public static bool try_get_fov(out float tan_half_x, out float tan_half_y) {
+        lock (_lock) {
+            tan_half_x = _proj.M11 > 0.1f ? 1 / _proj.M11 : 0;
+            tan_half_y = _proj.M22 > 0.1f ? 1 / _proj.M22 : 0;
+            return _valid && tan_half_x > 0 && tan_half_y > 0;
+        }
+    }
+
     private static bool close(Matrix4x4 a, Matrix4x4 b, float tol) {
         for (int r = 0; r < 4; r++)
             for (int k = 0; k < 4; k++)

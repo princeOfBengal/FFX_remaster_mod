@@ -1,0 +1,46 @@
+{
+  "id": "demo_v2",
+  "map": "nagi0000",
+  "note": "Director v2 demo: shots, look-at, emotions, music, a choice with two branches and a flag. Built from content/cutscenes/src/demo_v2.beats.json by tools/cutscene/cutscene.py.",
+  "names": { "man": "Man in Green", "tidus": "Tidus" },
+  "beats": [
+    { "note": "Black, set the scene, music in",
+      "do": [
+        { "fade": "out", "frames": 15 },
+        { "actor": "man", "pos": "man_spot", "face": "tidus" },
+        { "actor": "tidus", "face": "man" },
+        { "play": "test_pad.wav", "channel": "music", "volume": 0.5, "loop": true, "frames": 45 },
+        { "shot": "two_shot", "on": "man", "with": "tidus", "frames": 1 },
+        { "fade": "in", "frames": 20 }
+      ] },
+    { "hold": 20 },
+    { "say": "man", "line": "You again! I was hoping you'd{LF}come back this way.", "emotion": "happy", "look_at": "tidus",
+      "shot": "close", "angle": 15 },
+    { "say": "tidus", "line": "Yeah? What's up?", "look_at": "man", "shot": "over_shoulder", "on": "tidus", "with": "man" },
+    { "say": "man", "line": "Could you take a message to the{LF}travel agency for me?", "emotion": "worried",
+      "shot": "medium", "angle": -20, "shot_frames": 30 },
+    { "choice": ["Sure, no problem.", "Sorry, I'm in a hurry."], "prompt": "Take the message?", "branches": ["yes", "no"], "store": "demo_v2.choice" },
+
+    { "label": "yes" },
+    { "do": [ { "actor": "man", "emotion": "laughing" }, { "play": "test_chime.wav", "channel": "sfx" } ] },
+    { "say": "man", "line": "Thank you! I knew I could count on you.", "shot": "close" },
+    { "set_flag": "demo_v2.helped", "value": 1 },
+    { "goto": "after" },
+
+    { "label": "no" },
+    { "say": "man", "line": "Oh... I see. Another time, then.", "emotion": "sad", "shot": "close", "angle": 30 },
+
+    { "label": "after" },
+    { "do": [
+        { "camera": "agency_wide", "frames": 90 },
+        { "actor": "man", "look_at": "none", "emotion": "neutral" },
+        { "actor": "man", "walk_to": "east_path", "wait": false }
+      ], "hold": 30 },
+    { "do": [
+        { "stop": "music", "frames": 45 },
+        { "fade": "out", "frames": 20 },
+        { "reset": true },
+        { "fade": "in", "frames": 15 }
+      ] }
+  ]
+}

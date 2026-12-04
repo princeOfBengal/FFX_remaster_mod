@@ -1,0 +1,20 @@
+{
+  "name": "default",
+  "note": "Emotions every character can use. A character's own library (chrNNNN_name.json) overrides any of these by name. Bones: head, neck, chest, spine and the arms (l_/r_ shoulder, upper_arm, forearm, hand; l_ is the character's own left) are found on every skeleton automatically; a character library can map them to other joints (Characters tab, Bones). Rotations are in body axes (pose_space \"body\"), degrees: X bows forward (negative leans back, chin up), Y turns, Z tilts sideways; on an arm negative X swings it forward, +Z lifts the right arm out and -Z the left. Tune them in the editor and override per character by name.",
+  "motions": {},
+  "bones": {},
+  "faces": {},
+  "emotions": {
+    "neutral":     { "pose_clear": true, "frames": 10 },
+    "happy":       { "pose": { "head": [-8, 0, 0], "chest": [-3, 0, 0] }, "pose_space": "body", "frames": 10 },
+    "laughing":    { "pose": { "head": [-16, 0, 0], "chest": [-6, 0, 0] }, "pose_space": "body", "frames": 6 },
+    "sad":         { "pose": { "head": [18, 0, 0], "neck": [8, 0, 0], "chest": [5, 0, 0] }, "pose_space": "body", "frames": 16 },
+    "angry":       { "pose": { "head": [6, 0, 0], "chest": [-5, 0, 0] }, "pose_space": "body", "frames": 6 },
+    "surprised":   { "pose": { "head": [-12, 0, 0], "chest": [-6, 0, 0] }, "pose_space": "body", "frames": 4 },
+    "worried":     { "pose": { "head": [10, 0, 6], "neck": [4, 0, 0] }, "pose_space": "body", "frames": 12 },
+    "thoughtful":  { "pose": { "head": [8, 0, -10] }, "pose_space": "body", "frames": 14 },
+    "embarrassed": { "pose": { "head": [14, -12, 0] }, "pose_space": "body", "frames": 10 },
+    "determined":  { "pose": { "head": [-4, 0, 0], "chest": [-6, 0, 0] }, "pose_space": "body", "frames": 8 },
+    "tired":       { "pose": { "head": [16, 0, 0], "spine": [8, 0, 0] }, "pose_space": "body", "frames": 20 }
+  }
+}

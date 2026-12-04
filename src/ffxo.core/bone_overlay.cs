@@ -110,7 +110,7 @@ public static unsafe class BoneOverlay {
                 Actor* a = &actors[i];
                 if (!GameAddrs.actor_in_use(a)) continue;
                 nint inst = GameAddrs.actor_mesh_instance(a);
-                if (inst == 0 || !Skeleton.world_pose(inst, out var world, out var parents)) continue;
+                if (inst == 0 || !Skeleton.game_pose(a, inst, out var world, out var parents)) continue;
                 for (int j = 2; j < world.Length; j++) {
                     int p = parents[j];
                     if (p < 1) continue;
@@ -131,7 +131,7 @@ public static unsafe class BoneOverlay {
                 Actor* a = &actors[i];
                 if (!GameAddrs.actor_in_use(a)) continue;
                 nint inst = GameAddrs.actor_mesh_instance(a);
-                if (inst == 0 || !Skeleton.world_pose(inst, out var world, out var parents)) { sb?.Append($" s{i}:noinst"); continue; }
+                if (inst == 0 || !Skeleton.game_pose(a, inst, out var world, out var parents)) { sb?.Append($" s{i}:noinst"); continue; }
                 int drawn = 0;
                 for (int j = 2; j < world.Length; j++) {
                     int p = parents[j];

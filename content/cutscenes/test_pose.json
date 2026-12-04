@@ -1,0 +1,302 @@
+{
+  "id": "test_pose",
+  "note": "Test: hold stance, joint poses, look-at, shots, walk arrival.",
+  "map": "nagi0000",
+  "tracks": {
+    "script": [
+      {
+        "fade": "out",
+        "frames": 10
+      },
+      {
+        "actor": "man",
+        "pos": "man_spot",
+        "face": "tidus"
+      },
+      {
+        "actor": "tidus",
+        "face": "man"
+      },
+      {
+        "shot": "medium",
+        "on": "man",
+        "angle": 0
+      },
+      {
+        "fade": "in",
+        "frames": 10
+      },
+      {
+        "t": 1,
+        "text": "P0 held, standing?",
+        "speaker": "Test"
+      },
+      {
+        "t": 62,
+        "text": "P1 still standing after 2 s?",
+        "speaker": "Test"
+      },
+      {
+        "t": 63,
+        "actor": "man",
+        "pose": {
+          "2": [0, 0, 45]
+        },
+        "frames": 5
+      },
+      {
+        "t": 69,
+        "text": "pose joint 2 z45",
+        "speaker": "Test"
+      },
+      {
+        "t": 70,
+        "actor": "man",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 72,
+        "actor": "man",
+        "pose": {
+          "4": [0, 0, 45]
+        },
+        "frames": 5
+      },
+      {
+        "t": 78,
+        "text": "pose joint 4 z45",
+        "speaker": "Test"
+      },
+      {
+        "t": 79,
+        "actor": "man",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 81,
+        "actor": "man",
+        "pose": {
+          "6": [0, 0, 45]
+        },
+        "frames": 5
+      },
+      {
+        "t": 87,
+        "text": "pose joint 6 z45",
+        "speaker": "Test"
+      },
+      {
+        "t": 88,
+        "actor": "man",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 90,
+        "actor": "man",
+        "pose": {
+          "8": [0, 0, 45]
+        },
+        "frames": 5
+      },
+      {
+        "t": 96,
+        "text": "pose joint 8 z45",
+        "speaker": "Test"
+      },
+      {
+        "t": 97,
+        "actor": "man",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 99,
+        "actor": "man",
+        "pose": {
+          "10": [0, 0, 45]
+        },
+        "frames": 5
+      },
+      {
+        "t": 105,
+        "text": "pose joint 10 z45",
+        "speaker": "Test"
+      },
+      {
+        "t": 106,
+        "actor": "man",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 108,
+        "actor": "man",
+        "pose": {
+          "12": [0, 0, 45]
+        },
+        "frames": 5
+      },
+      {
+        "t": 114,
+        "text": "pose joint 12 z45",
+        "speaker": "Test"
+      },
+      {
+        "t": 115,
+        "actor": "man",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 117,
+        "actor": "man",
+        "pose": {
+          "14": [0, 0, 45]
+        },
+        "frames": 5
+      },
+      {
+        "t": 123,
+        "text": "pose joint 14 z45",
+        "speaker": "Test"
+      },
+      {
+        "t": 124,
+        "actor": "man",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 126,
+        "actor": "man",
+        "pose": {
+          "20": [0, 0, 45]
+        },
+        "frames": 5
+      },
+      {
+        "t": 132,
+        "text": "pose joint 20 z45",
+        "speaker": "Test"
+      },
+      {
+        "t": 133,
+        "actor": "man",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 135,
+        "actor": "man",
+        "pose": {
+          "30": [0, 0, 45]
+        },
+        "frames": 5
+      },
+      {
+        "t": 141,
+        "text": "pose joint 30 z45",
+        "speaker": "Test"
+      },
+      {
+        "t": 142,
+        "actor": "man",
+        "pose_clear": true,
+        "frames": 1
+      },
+      {
+        "t": 144,
+        "shot": "close",
+        "on": "man",
+        "angle": 60
+      },
+      {
+        "t": 145,
+        "actor": "man",
+        "look_at": "tidus"
+      },
+      {
+        "t": 146,
+        "text": "look at tidus (side view)",
+        "speaker": "Test"
+      },
+      {
+        "t": 147,
+        "actor": "man",
+        "look_at": "none"
+      },
+      {
+        "t": 148,
+        "text": "look released",
+        "speaker": "Test"
+      },
+      {
+        "t": 149,
+        "shot": "extreme_close",
+        "on": "man"
+      },
+      {
+        "t": 150,
+        "text": "extreme close",
+        "speaker": "Test"
+      },
+      {
+        "t": 151,
+        "shot": "two_shot",
+        "on": "man",
+        "with": "tidus",
+        "angle": -30
+      },
+      {
+        "t": 152,
+        "text": "two shot -30",
+        "speaker": "Test"
+      },
+      {
+        "t": 153,
+        "shot": "wide",
+        "on": "man",
+        "angle": 90
+      },
+      {
+        "t": 154,
+        "text": "wide 90",
+        "speaker": "Test"
+      },
+      {
+        "t": 155,
+        "actor": "man",
+        "walk_to": "east_path",
+        "wait": true
+      },
+      {
+        "t": 155,
+        "shot": "full",
+        "on": "man",
+        "follow": true
+      },
+      {
+        "t": 156,
+        "text": "arrived?",
+        "speaker": "Test"
+      },
+      {
+        "t": 157,
+        "fade": "out",
+        "frames": 10
+      },
+      {
+        "t": 157,
+        "reset": true
+      },
+      {
+        "t": 157,
+        "fade": "in",
+        "frames": 10
+      }
+    ]
+  }
+}
