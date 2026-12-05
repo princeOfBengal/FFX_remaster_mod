@@ -1,0 +1,1209 @@
+# ATEL (FFX event script) call targets: ID, name, return type, parameters. Used by tools/maps/ebp.py.
+# A "-" name means the source has none; names ending in "?" are guesses in the source.
+# Taken from Karifean's FFXDataParser (https://github.com/Karifean/FFXDataParser), master branch, read 2026-12-05:
+# src/main/java/atel/model/ScriptCallTargetLib.java and src/main/resources/calltargets/bonus.csv. Its licence:
+#
+# MIT License
+#
+# Copyright (c) 2026 Karifean
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+0000 wait void frames:int
+0001 loadModel void model:unknown
+0002 attachToCamera void ID:int,int:unknown,unused:int
+0003 attachToSomething? void int:unknown
+0004 attachToMapGroup void groupIndex:int
+0005 unloadActor void
+0006 - unknown p1:unknown,p2:unknown,p3:unknown
+0007 - unknown p1:unknown
+0010 getEntranceIndex int
+0011 transitionToRoom? void room:unknown,spawnpoint:int
+0012 - unknown p1:unknown,p2:unknown
+0013 setPosition void x:float,y:float,z:float
+0015 setDestination void x:float,y:float,z:float
+0016 setMovementSpeed void speed:float
+0017 - unknown p1:unknown
+0018 startMotion void activeBits:int,flags:bitfield,targetWorker:worker
+0019 startRotation void activeBits:int,flags:bitfield,targetWorker:worker
+001A waitForMotion void
+001B waitForRotation void
+001C setMotionTiming void currTime?:float,duration?:int
+001D setRotationTiming void currTime?:float,duration?:int
+001F destinationToYaw float
+0020 destinationToPitch float
+0021 - unknown p1:unknown
+0023 setVelocityYaw unknown angle:float
+0024 setVelocityPitch unknown angle:float
+0025 - unknown p1:unknown
+0028 setRotationTarget1 unknown angle:float
+0029 setRotationTarget2 unknown angle:float
+002A setRotationTarget3 unknown angle:float
+002B setYawTurnStep unknown float:unknown
+002C setPitchTurnStep unknown float:unknown
+002D - unknown p1:unknown
+002E setRotationSpeed1 unknown float:unknown
+002F setRotationSpeed2 unknown float:unknown
+0030 setRotationSpeed3 unknown float:unknown
+0033 getWorkerIndex worker workerOrSelf:unknown
+0034 enableFieldInteraction unknown type:fieldInteraction
+0035 disableFieldInteraction unknown type:fieldInteraction
+0036 stopMotion unknown worker:unknown
+0037 - unknown p1:unknown
+0038 getWorkerX float worker:unknown
+0039 getWorkerY float worker:unknown
+003A getWorkerZ float worker:unknown
+003D saveRotation unknown
+003F SavedRotation1 unknown
+0042 linkWorkerToChr unknown btlChr:unknown
+0043 setWorkerAsPlayer unknown
+0044 PressedButtonsBitfield? unknown
+0046 HeldButtonsBitfield bitfieldFrom_controllerButton
+0047 - unknown
+004C controllerButtonPressed1? bool controllerButton:unknown
+004D controllerButtonPressed2? bool controllerButton:unknown
+0050 - unknown p1:unknown
+0051 controllerButtonPressed3? bool controllerButton:unknown
+0054 setCollisionEdgePosition unknown x1:float,y1:float,z1:float,x2:float,y2:float,z2:float
+0055 setCollisionHeightRange unknown range:float
+0056 setCollisionShapeActive unknown active:bool
+0057 setCollisionZoneCenter unknown x:float,y:float,z:float
+0058 setCollisionZoneSize unknown xRange:float,zRange:float
+0059 setCollisionZoneSize unknown xRange:float,yRange:float,zRange:float
+005A - unknown p1:unknown
+005C setCollisionShapeActive unknown active:bool
+005D enablePlayerControl? unknown
+005E disablePlayerControl? unknown
+005F halt unknown
+0060 - unknown p1:unknown
+0061 setTalkRange unknown range:float
+0062 - unknown p1:unknown
+0063 setTalkAngleTolerance unknown tolerance:float
+0064 displayFieldString unknown msgWindow:int,string:localString
+0065 positionMessage unknown msgWindow:int,x:int,y:int,align:textAlignment
+0066 setMessageBoxTransparent unknown msgWindow:int,transparent:bool
+0069 - unknown msgWindow:int,int:unknown,int:unknown
+006A ?showMessage unknown msgWindow:int,p2:unknown
+006B ?closeMessage unknown msgWindow:int
+006C setMovementSpeed unknown speed:float
+006D setYawTurnStepAllLevels unknown float:unknown
+006E setPitchTurnStepAllLevels unknown float:unknown
+006F setAllRotationRate1 unknown rate:float
+0070 setAllRotationRate2 unknown rate:float
+0071 setAllRotationRate3 unknown rate:float
+0074 setTurningDuration unknown frames:int
+0076 getWorkerType eventWorkerType
+0077 stopWorkerMotion unknown worker:unknown
+0078 stopWorkerRotation unknown worker:unknown
+007A setCollisionEdgeLength unknown leftLength:float,rightLength:float
+007C waitForText unknown msgWindow:int
+007D ?awaitPlayerDialogueChoice int msgWindow:int
+007F - unknown p1:unknown
+0080 getCurrentSpawnpointX float
+0081 getCurrentSpawnpointY float
+0082 getCurrentSpawnpointZ float
+0083 getCurrentSpawnpointYaw float
+0084 waitForText unknown msgWindow:int,p2:unknown
+0085 setTouchRadius unknown radius:float
+0086 CurrentMap map
+0087 CurrentRoom room
+0088 LastMap map
+0089 LastRoom room
+008B - unknown
+008D - unknown p1:unknown
+008E - unknown p1:unknown
+008F ?canTextAdvance bool msgWindow:int
+0090 ?getYaw float
+0091 - unknown
+0092 ?getWorkerYaw float worker:unknown
+0093 - unknown p1:unknown
+0094 setGravity unknown g:int
+0095 setRotationYaw unknown float:unknown
+0096 setRotationPitch unknown float:unknown
+0097 getMessageWindowState messageWindowState msgWindow:int
+0098 setMotionSpline unknown duration:int,spline:pointer
+009A - unknown p1:unknown
+009B - unknown p1:unknown,p2:unknown
+009D setTextFlags unknown msgWindow:int,textFlags:textFlagBitfield
+009E setStringVariable unknown msgWindow:int,varIndex:int,stringVarType:unknown,value:unknown
+009F setStringVariableValue unknown msgWindow:int,varIndex:int,value:unknown
+00A0 setStringVariableType unknown msgWindow:int,varIndex:int,stringVarType:unknown
+00A2 - unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+00A3 getWorkerPosition unknown worker:unknown,xDest:pointer,yDest:pointer,zDest:pointer
+00A4 workerDist unknown workerA:worker,workerB:worker
+00A5 horizontalWorkerDist unknown workerA:worker,workerB:worker
+00A6 GetRandomInRange int maxExclusive:int
+00A7 deactivate unknown worker:unknown
+00A8 activate unknown worker:unknown
+00A9 GetRandomValue int
+00AA SetRandomEncountersActive unknown active:bool
+00AB - unknown p1:unknown,p2:unknown
+00AC - unknown p1:unknown
+00B1 setInitialYVel unknown float:unknown
+00B2 - unknown p1:unknown
+00B3 - unknown p1:unknown
+00B4 - unknown p1:unknown
+00BA - unknown
+00BB setRoomFadeoutTime unknown frames:int
+00BC setRoomFadeoutMode unknown fadeMode:unknown
+00BD - unknown p1:unknown
+00BE - unknown p1:unknown
+00BF getSpawnpointX float spawnpoint:int
+00C0 getSpawnpointY float spawnpoint:int
+00C1 getSpawnpointZ float spawnpoint:int
+00C2 getSpawnpointYaw float spawnpoint:int
+00C4 - unknown
+00C5 registerTurnMotions? unknown p1:motion,p2:motion,p3:motion,p4:motion
+00C6 - unknown
+00C7 - motion p1:unknown
+00C8 computeRotationDuration unknown flags:int,shortDuration:int,longDuration:int
+00C9 getWorkerFunctionForSpawnpoint int spawnpoint:int
+00CA addPartyMember unknown playerChar:unknown
+00CB removePartyMember unknown playerChar:unknown
+00CC - unknown p1:unknown
+00CE - unknown p1:unknown
+00CF saveMotion unknown motion:unknown
+00D0 SavedMotion unknown
+00D1 stopWorkerMotion unknown
+00D2 stopWorkerRotation unknown
+00D5 playFieldVoiceLine unknown voiceFile:unknown
+00D6 - unknown
+00D7 ?abortFieldVoiceLine unknown
+00D8 - unknown
+00D9 - unknown
+00DA - unknown
+00DB loadAndPlayMagic unknown magicFile:unknown
+00DC awaitLoadingOfMagic unknown
+00DE - unknown
+00DF playSfx unknown sfx:unknown
+00E0 - unknown sfx:unknown
+00E1 - unknown
+00E2 - unknown p1:unknown
+00E3 - unknown p1:unknown
+00E4 - unknown p1:unknown
+00E6 - unknown p1:unknown
+00E7 putPartyMemberInSlot unknown slot:int,playerChar:unknown
+00E8 storeFrontlineInArray unknown slot1:pointer,slot2:pointer,slot3:pointer
+00E9 setMenuEnabled unknown enabled:bool
+00EB - unknown
+00EC findPartyMemberFormationIndex int playerChar:unknown
+00ED getWorkerLinkedChr btlChr
+00EE - unknown p1:unknown
+00EF - unknown p1:unknown
+00F2 - unknown p1:unknown
+00F3 - unknown p1:unknown
+00F4 pointToYaw? float x:float,y:float,z:float
+00F5 pointToPitch? float x:float,y:float,z:float
+00F6 waitForWorker void level:int,worker:unknown
+00F8 - unknown p1:unknown,p2:unknown,p3:unknown
+00F9 - unknown
+00FA - unknown p1:unknown
+00FB getCurrentHoveredDialogueChoice int msgWindow:int
+00FD playSfxWithParams? unknown sfx:unknown,p2:unknown,p3:unknown
+00FE - unknown p1:unknown,p2:unknown
+0100 - unknown p1:unknown,p2:unknown,p3:unknown
+0102 setBgmToLoad? unknown bgm:unknown
+0103 unloadBgm? unknown bgm:unknown
+0104 playBgm? unknown bgm:unknown
+0105 loadBgm? unknown
+0106 - unknown p1:unknown,p2:unknown,p3:unknown
+0107 - unknown p1:unknown,p2:unknown
+0108 - unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+0109 - unknown p1:unknown
+010A - unknown p1:unknown
+010B warpToRoom? unknown room:unknown,spawnpoint:int
+010C - unknown p1:unknown,p2:unknown
+010D SetPrimerCollected unknown primerIndex:int
+010E CollectedPrimersBitfield bitfield
+010F - unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+0110 - unknown p1:unknown
+0111 StorePartyMemberSetup unknown
+0112 RestorePartyMemberSetup unknown
+0114 - unknown p1:unknown,p2:unknown
+0115 - unknown p1:unknown
+0116 - unknown p1:unknown
+0117 - unknown p1:unknown
+0119 - unknown p1:unknown
+011A - unknown p1:pointer,p2:unknown,p3:pointer
+011B setSplashSprite unknown splashIndex:int,pointer:unknown
+011C hideSplash unknown splashIndex:int
+011D ?setSplashAlpha unknown splashIndex:int,alpha:int
+011F setSplashPosition unknown splashIndex:int,x?:int,y?:int
+0120 scaleSplash unknown splashIndex:int,scaleX?:float,scaleY?:float
+0121 movementStickTilt? int axis:int
+0122 - unknown p1:unknown
+0126 warpToPoint float x:float,y:float,z:float
+0127 - unknown p1:unknown
+0128 workerWithinRadius bool worker:unknown,radius:float
+0129 setSplashColor unknown splashIndex:int,r:int,b:int,g:int
+012A - unknown p1:unknown,p2:unknown
+012B - unknown p1:unknown
+012D GetAffectionValue int playerChar:unknown
+012E IncreaseAffectionValue unknown playerChar:unknown,amount:int
+012F DecreaseAffectionValue unknown playerChar:unknown,amount:int
+0130 SetAffectionValue unknown playerChar:unknown,amount:int
+0132 setActorCollisionActive unknown worker:unknown,active:bool
+0133 setActorCollisionActive2 unknown worker:unknown,active:bool
+0134 loadModel2 unknown model:unknown
+0135 PlayerTotalGil int
+0136 obtainGil unknown amount:int
+0137 tryPayGil bool amount:int
+0138 - unknown p1:unknown
+0139 requestNumericInput? int p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,x?:int,y?:int,align:textAlignment
+013B displayFieldChoice int msgWindow:int,string:localString,p3:unknown,p4:unknown,x:int,y:int,align:textAlignment
+013D - unknown p1:unknown
+013E - unknown p1:unknown
+013F resolveStringMacro macroString section:stringVarType,entryIndex:unknown
+0140 - unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+0141 ?setMessageToConstructedString unknown msgWindow:int,constructedString:unknown,pointer?:pointer
+0142 - unknown p1:unknown,p2:unknown
+0143 - unknown p1:unknown
+0144 - unknown p1:unknown
+0145 - unknown p1:unknown,p2:unknown
+0146 - unknown p1:unknown
+0148 - unknown p1:unknown,p2:unknown
+0149 - unknown p1:unknown
+014A SetBattleFlags unknown p1:battleFlags1Bitfield,p2:unknown,p3:unknown
+014D HighestAffectionChar playerChar
+014E analogStickAngle float deadzone:float,x:float,y:float
+014F - unknown p1:unknown,p2:unknown,p3:unknown
+0151 - unknown p1:unknown
+0154 - unknown
+0155 SetFootSoundFlag unknown flag:footSoundFlag
+0156 - unknown
+0157 UnsetFootSoundFlag unknown flag:footSoundFlag
+0158 - unknown p1:unknown
+0159 - unknown p1:unknown,p2:unknown
+015B obtainTreasure unknown msgWindow:int,treasure:unknown
+015D - unknown p1:unknown
+015E - unknown p1:unknown
+015F ?addKeyItem unknown keyItem:unknown
+0160 hasKeyItem bool keyItem:unknown
+0161 ?removeKeyItem unknown keyItem:unknown
+0166 - unknown p1:unknown
+0167 - unknown
+016A - unknown bgm:unknown,p2:unknown
+016B - unknown bgm:unknown,p2:unknown,p3:unknown
+016C - unknown
+016D - unknown bgm:unknown
+016E - unknown p1:unknown,p2:unknown
+016F updateSavedRoomAndSpawnpoint unknown spawnpoint:int
+0170 updateSavedRoomAndSpawnpoint unknown room:unknown,spawnpoint:int
+0171 fillPartyMemberHp unknown playerChar:unknown
+0172 fillPartyMemberMp unknown playerChar:unknown
+0174 VelocityPitch unknown
+0177 - unknown p1:unknown
+0179 - unknown p1:unknown
+017A - unknown p1:unknown
+017B - unknown p1:unknown
+017C - unknown p1:unknown
+017E playBgmWithVol? unknown bgm:unknown,p2:unknown
+017F - unknown p1:unknown
+0180 changeCurrentBgmVol? unknown oldVol?:int,newVol?:int
+0181 - unknown
+0184 - unknown p1:unknown
+0185 - unknown p1:unknown,p2:unknown
+0188 fadeoutBgm? unknown frames:int
+0189 - unknown p1:unknown
+018A - unknown p1:unknown
+018B - unknown p1:unknown
+018F - unknown p1:unknown,p2:unknown
+0192 - unknown p1:unknown
+0193 - unknown sfx:unknown
+0194 - unknown p1:unknown
+0195 - unknown
+0196 bindGfxToSelf unknown gfxIndex:int
+0197 attachToMapPart unknown partIndex:int
+0198 enableVisualEffectIndex unknown mapPartIndex:int,effectType:unknown,runOnce:bool
+0199 enableOwnVisualEffectIndex unknown effectType:unknown,runOnce:bool
+019C - bool
+019D detach unknown unloadModel:bool
+019E - unknown
+019F - unknown p1:unknown
+01A0 - unknown p1:unknown,p2:unknown,p3:unknown
+01A4 setVisualEffectParameter unknown partIndex:int,value:float
+01A5 setAnimatedTextureFrame unknown textureIndex:int,frame:int
+01A6 - unknown
+01A7 obtainTreasureSilently unknown treasure:unknown
+01A8 - unknown p1:unknown
+01AB TotalBattlesFought int
+01AC getMonsterArenaCaptures int monsterArenaIndex:int
+01AD incrementMonsterArenaCaptures unknown monsterArenaIndex:int
+01AE decrementMonsterArenaCaptures unknown monsterArenaIndex:int
+01AF changeMonsterArenaCaptures unknown monsterArenaIndex:int,add:int
+01B0 - unknown p1:unknown,p2:unknown
+01B1 - unknown
+01B2 getItemCount int item:command
+01B5 - unknown
+01B6 ?isBrotherhoodUnpowered bool
+01B7 applyBrotherhoodPowerup unknown treasure:unknown
+01B8 enableBrotherhood unknown
+01BA - unknown worker:unknown,p2:unknown
+01BB - unknown
+01BC - unknown p1:unknown
+01BD - unknown p1:unknown
+01BF - unknown
+01C0 - unknown p1:unknown,p2:unknown
+01C2 - unknown
+01C3 - unknown p1:unknown
+01C4 - unknown p1:unknown
+01C5 - unknown p1:unknown,p2:unknown
+01C6 - unknown
+01C8 disableOwnVisualEffect unknown effectType:int
+01C9 disableVisualEffect unknown mapPartIndex:int,effectType:unknown
+01CA - unknown
+01CC CurrentPlayingMusic bgm
+01CE - unknown
+01CF - unknown
+01D0 - unknown
+01D1 - unknown p1:unknown
+01D2 enteredAirshipPasswordEquals bool string:localString
+01D4 - unknown p1:unknown,p2:unknown
+01D9 ?ActivateRikkuName unknown
+01DA - unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+01DC - unknown
+01DE - unknown
+01E0 - unknown p1:unknown
+01E2 - unknown
+01E3 - unknown
+01E4 - unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+01E5 - unknown p1:unknown,p2:unknown,p3:unknown
+01E6 - unknown p1:unknown,p2:unknown,p3:unknown
+01E7 - unknown p1:unknown,p2:unknown
+01E9 - unknown p1:unknown,p2:unknown
+01EB - unknown p1:unknown
+01EE - unknown
+01F0 - unknown p1:unknown
+01F2 getActiveAeonsBitfield aeonsBitfield
+01F3 ?constructAeonChoiceString unknown choosableAeons:aeonsBitfield,totalAeons:aeonsBitfield,pointer:pointer
+01F4 ?getAeonFromChoice playerChar choice:int,aeonsBitfield:unknown
+01F5 - unknown p1:unknown
+01F6 pressControllerButton unknown controllerButton:unknown
+01F8 - unknown p1:unknown,p2:unknown
+01F9 removePartyMemberCompletely unknown playerChar:unknown
+01FA - unknown
+01FB - unknown
+01FC teachAbilityToPartyMemberSilently unknown playerChar:unknown,charCommand:unknown
+0200 - unknown p1:unknown
+0201 - unknown
+0202 - unknown p1:unknown
+0203 - unknown model:unknown
+0204 - unknown p1:unknown
+0205 - unknown
+0206 - unknown
+0207 - unknown
+0209 - unknown
+020A - unknown
+020B - unknown
+020D - unknown p1:unknown
+020F - unknown p1:unknown
+0210 setMonsterArenaUnlocked unknown monsterArenaUnlock:unknown
+0212 - unknown p1:unknown,p2:unknown
+0213 - unknown p1:unknown
+0215 grantCelestialUpgrade unknown playerChar:unknown,level:int
+0216 teachAbilityToPartyMemberWithMsg unknown msgWindow?:int,playerChar:unknown,charCommand:unknown
+0217 - unknown
+0219 changeMonsterArenaCaptures2 unknown monsterArenaIndex:int,add:int
+021A - unknown p1:unknown,p2:unknown
+021B - unknown p1:unknown,p2:unknown
+021D equipBrotherhoodToTidus unknown
+021E - unknown
+0220 - unknown p1:unknown
+0221 - unknown p1:unknown
+0225 setShopPrices unknown percentage:int
+0226 - unknown p1:unknown
+0229 - unknown
+022B - unknown
+022D - unknown p1:unknown
+022E - unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+022F - unknown p1:unknown,p2:unknown
+0231 - unknown p1:unknown
+0232 pressControllerButton2 unknown controllerButton:unknown
+0233 - unknown p1:unknown
+0234 - unknown
+0235 - unknown
+0236 ?getStringAsChoice unknown string:localString
+0237 ?constructChoiceStringFromChoiceArray unknown choiceCount:int,?availableChoiceBitfield:bitfield,pointerToChoiceArray:pointer,pointer2:pointer
+0239 - unknown p1:unknown
+023A - unknown p1:unknown
+023B ?checkMonsterArenaUnlock bool monsterArenaUnlock:unknown
+023C ?checkMultipleMonsterArenaUnlocks bool from:monsterArenaUnlock,next:int
+023D - unknown
+023E - unknown p1:unknown
+023F - unknown p1:unknown
+0240 setPartyMemberEquipmentHidden unknown playerChar:unknown,hide:bool
+0241 - unknown p1:unknown
+0242 - unknown
+0243 - unknown
+0244 - unknown
+0245 - unknown
+024A - unknown p1:unknown
+024B - unknown p1:unknown,p2:unknown
+024C - unknown
+024D - unknown p1:unknown
+0251 - unknown p1:unknown
+0253 - unknown
+0254 setSphereGrid unknown sphereGrid:unknown
+0255 - unknown
+0256 - unknown p1:unknown
+0257 - unknown p1:unknown
+0259 - unknown p1:unknown,p2:unknown
+025B unlockAchievement unknown achievement:unknown
+025C - unknown
+025D - unknown p1:unknown
+025E - unknown p1:unknown
+025F - unknown p1:unknown,p2:unknown
+0260 - unknown p1:unknown
+0261 - unknown p1:unknown
+0262 - unknown
+0263 - unknown
+0264 - unknown p1:unknown
+0265 BlitzballDebugMode bool
+0266 - unknown
+0267 - unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown,p7:unknown
+1000 debugPrintVariable? unknown index:int,x?:int,y?:int,pointer:unknown
+1001 sin float float:float
+1002 cos float float:float
+1005 atan2 float y?:float,x?:float
+1006 sqrt float float:float
+100A toInteger int float:float
+1013 normalizeAngle float angle:float
+1015 checkIsFacingTarget? bool yaw:float,tolerance?:float,x:float,z:float,targetX:float,targetZ:float
+1019 abs float float:float
+101A distance float x1:float,y1:float,x2:float,y2:float
+101B - unknown x1:float,y1:float,z1:float,x2:float,y2:float,z2:float
+101C - unknown p1:unknown,pointer:unknown
+4001 - unknown p1:unknown
+4003 fadeinFromColor unknown frames:int,red:int,green:int,blue:int
+4004 fadeinFromBlack? unknown frames:int
+4005 fadeoutToBlack? unknown frames:int
+4006 fadeinFromWhite unknown frames:int
+4007 fadeoutToWhite unknown frames:int
+4008 setScreenOverlayColor unknown red:int,green:int,blue:int,alpha:int
+4009 dimScreen unknown red:int,green:int,blue:int,factor:int
+400A motionBlurEffect unknown alpha:int
+400B disableFade unknown
+400C disableScreenOverlayColor unknown
+400D waitForFade unknown
+400E - unknown p1:unknown
+400F - unknown p1:unknown
+4013 setActorLight unknown lightIndex:int,r:int,b:int,g:int,polar:float,azimuth:float
+4014 - unknown p1:unknown
+4015 - unknown p1:unknown,p2:unknown
+4016 setMainCharMoveSpeed unknown moveType:unknown,speed:float
+4017 setInvisibleWallState unknown polygonGroup:int,state:invisWallState
+4019 - unknown p1:unknown
+401A cameraCrossFade unknown alpha:int,frames:int
+401B - unknown p1:unknown
+401C - unknown p1:unknown
+401D showModularMenu unknown menu:unknown
+401F - unknown
+4020 - unknown
+4022 - unknown p1:unknown
+4023 - unknown p1:unknown
+4024 - unknown
+4025 - unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown,p7:unknown,p8:unknown,p9:unknown
+402A - unknown p1:unknown,p2:unknown
+4034 - unknown p1:unknown
+4036 setWindParams unknown strength?:float,pitch:float,yaw:float
+4039 - unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+403A - unknown p1:unknown
+403B - unknown p1:unknown,p2:unknown
+403C - unknown p1:unknown
+403E - unknown p1:unknown,p2:unknown
+403F - unknown
+4040 - unknown p1:unknown
+4043 - unknown p1:unknown,p2:unknown
+4044 - unknown p1:unknown,p2:unknown,p3:unknown
+4045 - unknown p1:unknown
+4046 - unknown p1:unknown
+5000 playCharMotion unknown motion:unknown
+5001 loadMapMotionBundle unknown int:unknown
+5002 playCharMotion2 unknown motion:unknown
+5003 ?awaitMotion unknown
+5004 ?shouldAwaitMotion bool
+5005 resetMotion unknown
+5006 scaleActor unknown scaleXYZ:float
+5007 scaleActor unknown scaledDimensions:dimensionsBitfield,scaleX:float,scaleY:float,scaleZ:float
+5008 ?setHidden unknown hidden:bool
+5009 setActorWeight float weight:float
+500A - unknown p1:unknown
+500B setActorGroundHeight unknown height:float
+500C - unknown p1:unknown
+500D ?setHidden2 unknown bool:unknown
+500E setIgnoreNavmesh unknown ignore:bool
+500F ?setCollisionDisabled unknown disabled:bool
+5010 loadModelMotionGroup unknown model:unknown,motionType:unknown
+5011 disposeMotionGroup unknown p1:unknown
+5013 setFieldModeAndMotionType unknown motionType:unknown
+5014 setShade unknown target?:float,latch?:unknown
+5015 setShade unknown targetR:float,targetG:float,targetB:float,latch?:unknown
+5016 setOffset unknown x:float,y:float,z:float
+5017 setGravityMode unknown gravityMode:unknown
+5018 setMotionSpeed unknown motionSpeed:float
+5019 - unknown motion:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+501A playCharMotionPortion unknown motion:unknown,p2:unknown,loops:int,startFrame:int,endFrame:int
+501B playCharMotion3 unknown motion:unknown
+501D playCharMotion4 unknown motion:unknown
+501E ?awaitMotion2 unknown
+501F ?shouldAwaitMotion2 bool
+5020 resetMotion2 unknown
+5021 setMotionSpeed2 float motionSpeed:float
+5022 - unknown p1:unknown
+5023 - unknown p1:unknown
+5024 - unknown p1:unknown
+5025 setMotionMoves unknown p1:unknown,motion:unknown
+5026 - unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+5027 - unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown,p7:unknown,p8:unknown
+5028 ?setMoveSetChangeRun unknown float:float
+5029 setShadowMode unknown p1:unknown
+502A ?setClip unknown bool:unknown
+502B - unknown
+502C - unknown p1:unknown,p2:unknown
+502D setAttachedToWorker unknown worker:unknown,attachmentPoint:int
+5030 ?getSound unknown
+5031 ?getActorSound unknown worker:unknown
+5032 playDefaultCharMotion unknown
+5033 ?setTransparent unknown ?target:unknown,?latch:unknown
+5034 ?setMotionHokan unknown p1:unknown
+5035 getSequenceFrame int
+5036 - unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+5037 - unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+5038 - unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+5039 setThickness float thickness:float
+503A setClipZ float clipZ:float
+503B disposeActorMotionGroup unknown btlChr:unknown,p2:unknown
+503C - unknown p1:unknown
+503D - unknown p1:unknown
+503E - unknown p1:unknown,p2:unknown
+503F playCharMotion4 unknown motion:unknown
+5040 playCharMotion5 unknown motion:unknown
+5042 - unknown motion:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+5043 - unknown worker:unknown,motion:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+5044 - unknown worker:unknown,motion:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+5045 - unknown worker:unknown,motion:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+5046 - unknown worker:unknown,motion:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+5047 playActorMotion unknown worker:unknown,motion:unknown
+5048 playActorMotion2 unknown worker:unknown,motion:unknown
+5049 ?awaitActorMotion unknown worker:unknown
+504A ?shouldAwaitActorMotion bool worker:unknown
+504B resetActorMotion unknown worker:unknown
+504C setActorMotionSpeed unknown worker:unknown,motionSpeed:float
+504D - unknown p1:unknown
+504E ?loadModelAsync unknown model:unknown
+504F ?loadModelSync unknown model:unknown
+5050 - unknown worker:unknown,p2:unknown
+5051 getMotionFrame int
+5052 - unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+5053 - unknown p1:unknown,p2:unknown
+5054 modelSetHide unknown p1:unknown,p2:unknown
+5055 modelGetHide unknown p1:unknown
+5056 setCalcNorm unknown bool:unknown
+5057 setCalcNorm unknown worker:unknown,bool:unknown
+5058 - unknown p1:unknown
+5059 - unknown p1:unknown,p2:unknown
+505A textureSetImageBase unknown p1:unknown,p2:unknown
+505B textureSetClutBase unknown p1:unknown,p2:unknown
+505C ?setMotionNextHokan unknown p1:unknown
+505D - motion
+505E getChrSpeed float
+505F motionSetLoop unknown p1:unknown
+5060 ?idEnableShade unknown bool:unknown
+5061 ?loadMotionGroups unknown model:unknown,p2:unknown
+5062 - unknown model:unknown,p2:unknown,bool:unknown
+5063 - unknown model:unknown,p2:unknown
+5064 - unknown p1:unknown,bool:unknown
+5065 ?startReadMotionGroup unknown p1:unknown
+5066 ?syncReadMotionGroup unknown p1:unknown
+5067 ?setDrawCull unknown bool:unknown
+5068 - unknown
+5069 setKeepFps unknown bool:unknown
+506A setPLight unknown enabled:bool
+506B getPLight bool
+506C setPLightMask unknown enabled:bool,mask:unknown
+506D ?setPitch unknown p1:unknown,p2:unknown
+506E bindSetScale unknown scale:float
+506F setHideCalc unknown p1:unknown
+5070 - unknown
+5071 ?textureLoadImage unknown p1:unknown
+5072 - unknown
+5073 setOverlapHit unknown enabled:bool
+5074 getOverlapHit bool
+5075 getActorMotionFrame int worker:unknown
+5076 - unknown p1:unknown
+5077 - unknown
+5078 ?textureSetAnim unknown p1:unknown,p2:unknown
+5079 setNeck unknown enabled:bool
+507A setNeckFaceActor unknown worker:unknown
+507B setNeckFacePoint unknown x:float,y:float,z:float
+507C - unknown
+507D setNeckRotation unknown p1:unknown,p2:unknown
+507E - unknown p1:unknown,p2:unknown
+507F setModelAlpha unknown p1:unknown,p2:unknown
+5080 - unknown p1:unknown
+5081 - unknown p1:unknown
+5082 setCloth unknown enabled:bool
+5083 vulSetClipMode unknown p1:unknown
+5084 setNeckSpeed unknown speed:float
+5085 setShadowHeight unknown height:float
+5086 - unknown
+5087 - unknown
+5088 setShadeId unknown p1:unknown,float:unknown
+5089 - unknown motion:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+508A - unknown worker:unknown,motion:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+508B - unknown motion:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+508C - unknown worker:unknown,motion:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+508D ?textureSetAnimTimer unknown p1:unknown
+508E setClothGravity unknown enabled:bool
+508F - unknown p1:unknown
+5090 - unknown p1:unknown
+6000 camSleep unknown p1:unknown
+6001 camWakeUp unknown p1:unknown
+6002 camSetPos unknown p1:unknown,p2:unknown,p3:unknown
+6003 camGetPos unknown xDest:pointer,yDest:pointer,zDest:pointer
+6004 camSetPolar unknown p1:unknown,p2:unknown,p3:unknown
+6005 camSetPolarOffset unknown p1:unknown,p2:unknown,p3:unknown
+6006 camSetHypot unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+6007 camSetHypot2 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+6008 camSetHypot3 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+6009 camSetAct unknown p1:unknown,p2:unknown,p3:unknown
+600A camSetFilter unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+600B camSetFilter2 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+600C camSetFilterY unknown p1:unknown,p2:unknown,p3:unknown
+600D camSetFilterY2 unknown p1:unknown,p2:unknown,p3:unknown
+600E camSleepFilter unknown p1:unknown
+600F camResetFilter unknown
+6010 camMove unknown p1:unknown
+6011 camMovePolar unknown p1:unknown
+6012 camMoveCos unknown p1:unknown
+6013 camMovePolarCos unknown p1:unknown
+6014 camMoveAcc unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+6015 camMovePolarAcc unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+6016 camResetMove unknown
+6017 camSetInertia unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+6018 camSetDirVector unknown p1:unknown,p2:unknown,p3:unknown
+6019 camResetDirVector unknown
+601A camWait unknown
+601B camCheck unknown
+601C camSetDataPoint unknown p1:unknown,p2:unknown
+601D camSetDataPointHypot unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+601E camSetDataPoint2 unknown p1:unknown,p2:unknown
+601F camSetDataPointHypot2 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+6020 refSetPos unknown p1:unknown,p2:unknown,p3:unknown
+6021 refGetPos unknown xDest:pointer,yDest:pointer,zDest:pointer
+6022 refSetPolar unknown p1:unknown,p2:unknown,p3:unknown
+6023 refSetPolarOffset unknown p1:unknown,p2:unknown,p3:unknown
+6024 refSetHypot unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+6025 refSetHypot2 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+6026 refSetHypot3 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+6027 refSetAct unknown p1:unknown,p2:unknown,p3:unknown
+6028 refSetFilter unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+6029 refSetFilter2 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+602A refSetFilterY unknown p1:unknown,p2:unknown,p3:unknown
+602B refSetFilterY2 unknown p1:unknown,p2:unknown,p3:unknown
+602C refSleepFilter unknown p1:unknown
+602D refResetFilter unknown
+602E refMove unknown p1:unknown
+602F refMovePolar unknown p1:unknown
+6030 refMoveCos unknown p1:unknown
+6031 refMovePolarCos unknown p1:unknown
+6032 refMoveAcc unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+6033 refMovePolarAcc unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+6034 refResetMove unknown
+6035 refSetInertia unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+6036 refSetDirVector unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+6037 refResetDirVector unknown
+6038 refWait unknown
+6039 refCheck unknown
+603A camSetRoll unknown p1:unknown
+603B camSetScrDpt unknown p1:unknown
+603C camSetAct2 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+603D refSetAct2 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+603E camSetBtl unknown p1:unknown,p2:unknown,p3:unknown
+603F refSetBtl unknown p1:unknown,p2:unknown,p3:unknown
+6040 camSetBtlPolar unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+6041 refSetBtlPolar unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+6042 refMoveStat unknown p1:unknown
+6043 camMoveStat unknown p1:unknown
+6044 camSetBtlPolar2 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+6045 refSetBtlPolar2 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+6046 camSetSpline unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+6047 refSetSpline unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+6048 camStartSpline unknown
+6049 camRegSpline unknown
+604A refStartSpline unknown
+604B refRegSpline unknown
+604C camSetChrPolar unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+604D camSetChrPolar2 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+604E camScrSet unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+604F camScrOff unknown p1:unknown
+6050 camDrawSet unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+6051 camDrawLink unknown p1:unknown,p2:unknown
+6052 camScrLink unknown p1:unknown,p2:unknown
+6053 camScrMove unknown p1:unknown,p2:unknown
+6054 camScrMoveCos unknown p1:unknown,p2:unknown
+6055 camScrMoveAcc unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+6056 camDrawMove unknown p1:unknown,p2:unknown
+6057 camDrawMoveCos unknown p1:unknown,p2:unknown
+6058 camDrawMoveAcc unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+6059 refSetSplineFilter unknown p1:unknown,p2:unknown
+605A refSetSplineFilter2 unknown p1:unknown,p2:unknown,p3:unknown
+605B camSetSpline2 unknown p1:unknown,p2:unknown
+605C refSetShake unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+605D camSetShake unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+605E camSetScreenShake unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+605F refResetShake unknown
+6060 camResetShake unknown
+6061 camResetScreenShake unknown p1:unknown
+6062 refWaitShake unknown
+6063 camWaitShake unknown
+6064 camWaitScreenShake unknown p1:unknown
+6065 camPriority unknown p1:unknown
+6066 refSetShakeB unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+6067 camSetShakeB unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+6068 camSetScreenShakeB unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+6069 refSetShake2 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+606A camSetShake2 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+606B camSetScreenShake2 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+606C refSetShake2B unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+606D camSetShake2B unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+606E camSetScreenShake2B unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+606F refSetShake3 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+6070 camSetShake3 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+6071 camSetScreenShake3 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+6072 refSetShake3B unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+6073 camSetShake3B unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+6074 camSetScreenShake3B unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown
+6075 camScrSetCam unknown p1:unknown,p2:unknown
+6076 camFreeBattle unknown
+6077 camGetRoll float
+6078 camGetScrDpt float
+6079 camScrResetMove unknown p1:unknown
+607A camDrawResetMove unknown p1:unknown
+607B camScrWait unknown p1:unknown
+607C camDrawWait unknown p1:unknown
+607D camBlur unknown p1:unknown
+607E camFocus unknown p1:unknown
+607F camSetFocus unknown p1:unknown,p2:unknown
+6080 camRand unknown p1:unknown
+6081 refSetShake4 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+6082 camSetShake4 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+6083 refSetShake5 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+6084 camSetShake5 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+6085 camGetRealPos void xDest:pointer,yDest:pointer,zDest:pointer
+6086 refGetRealPos void xDest:pointer,yDest:pointer,zDest:pointer
+6087 refReset unknown
+6088 camReset unknown
+7000 btlTerminateAction unknown
+7001 btlSetRandPosFlag unknown p1:unknown
+7002 launchBattle void battle:unknown,transition:battleTransition
+7003 btlDirTarget unknown p1:unknown,p2:unknown
+7004 btlSetDirRate unknown p1:unknown
+7005 isWater? int
+7006 btlDirBasic unknown p1:unknown,p2:unknown
+7007 startMotion? unknown stdmotion:unknown
+7008 awaitMotion? unknown
+7009 setSelfGravity unknown AffectedByGravity:bool
+700A setHeight? unknown int:unknown,float:unknown
+700B performCommand bool target:btlChr,command:unknown
+700C btlMove unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown,p7:unknown,p8:unknown
+700D btlDirPos unknown p1:unknown,p2:unknown
+700E btlSetDamage unknown p1:unknown
+700F readBtlChrProperty btlChr property:btlChrProperty
+7010 findMatchingChr btlChr group:btlChr,property:btlChrProperty,unused:unknown,selector:unknown
+7011 btlCameraMode unknown p1:unknown
+7012 btlTerminateEffect unknown
+7013 btlChrSp unknown p1:unknown
+7014 chosenCommand command
+7015 print? unknown int:unknown
+7016 stopMotion? unknown stdmotion:unknown
+7017 btlSetNormalEffect unknown p1:unknown,p2:unknown
+7018 writeBtlChrProperty btlChr property:btlChrProperty
+7019 usedCommand command
+701A readCommandProperty command property:commandProperty
+701B overrideAttemptedCommand unknown target:btlChr,command:unknown
+701C btlSetMotionLevel unknown p1:unknown
+701D btlGetMotionLevel unknown
+701E countChrOverlap int group:btlChr,btlChr:unknown
+701F btlChgWaitMotion unknown p1:unknown
+7020 btlCheckStartEffect unknown
+7021 dereferenceCharacter btlChr btlChr:unknown
+7022 SetAmbushState unknown ambushState:unknown
+7023 btlDistTarget unknown p1:unknown
+7024 CurrentBattle battle
+7025 findMatchingChrIncludingUntargetable? btlChr group:btlChr,property:btlChrProperty,unknown:unknown,selector:unknown
+7026 btlSetWeak unknown weakState:unknown
+7027 btlGetWeak weakState
+7028 scaleOwnSize unknown x?:float,y?:float,z?:float
+7029 setSelfFloating unknown floating:bool
+702A btlCheckBtlPos unknown
+702B btlCheckMotion unknown
+702C btlSetHoming unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown,p7:unknown,p8:unknown,p9:unknown
+702D btlResetMove unknown
+702E btlMoveTargetDist float p1:unknown
+702F btlOut unknown p1:unknown
+7030 btlGetMoveFlag unknown
+7031 btlStartMotion unknown
+7032 setActorFacingAngle btlChr facingAngle:float
+7033 btlSetEnMapID unknown p1:unknown
+7034 endBattle unknown battleEndType:unknown
+7035 BattleEndType battleEndType
+7036 btlSetTrans unknown p1:unknown,p2:unknown,p3:unknown
+7037 addCommand unknown btlChr:unknown,command:unknown
+7038 removeCommand unknown btlChr:unknown,command:unknown
+7039 btlTerminateDeath unknown
+703A btlSetSpeed unknown p1:unknown
+703B setCommandDisabled unknown btlChr:unknown,command:unknown,disabled:bool
+703C runBtlSceneA unknown btlScene:int
+703D btlOn unknown
+703E btlWait unknown
+703F camReq unknown p1:unknown,p2:unknown
+7040 btlMagicStart unknown p1:unknown
+7041 btlMagicEnd unknown
+7042 displayBattleString unknown msgWindow:int,string:localString,x?:int,y?:int,align:textAlignment
+7043 closeTextOnConfirm unknown msgWindow:int
+7044 closeTextImmediately unknown msgWindow:int
+7045 btlDistTargetFrame unknown p1:unknown
+7046 btlSplineStart unknown p1:unknown
+7047 btlSplineRegist unknown p1:unknown,p2:unknown
+7048 btlSplineRegistPos unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+7049 btlSplineMove unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+704A btlCheckMove unknown btlChr:unknown
+704B btlReqMotion unknown btlChr:unknown,motionIndex:int,?await:bool
+704C btlWaitReqMotion unknown btlChr:unknown
+704D btlSetDeathLevel unknown p1:unknown
+704E btlSetDeathPattern unknown p1:unknown
+704F btlSetEventChrFlag unknown p1:unknown,p2:unknown
+7050 revive/reinitialize unknown btlChr:unknown
+7051 btlWaitNormalEffect unknown
+7052 attachActor unknown btlChr:unknown,host:btlChr,attachmentPoint:int
+7053 btlMoveJump unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown,p7:unknown,p8:unknown,p9:unknown
+7054 btlSetChrPosElem unknown btlChr:unknown,p2:unknown,p3:unknown
+7055 btlSetBodyHit unknown p1:unknown
+7056 btlSetSpecialBattle unknown specialBattleSetting:unknown
+7057 btlDirMove unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+7058 btlCheckMotionNum unknown btlChr:unknown,stdmotion:unknown
+7059 btlMoveTargetDist2D float p1:unknown
+705A forcePerformCommand bool target:btlChr,command:unknown
+705B btlGetCamWidth float p1:unknown
+705C btlGetCamHeight float p1:unknown
+705D btlSetBindEffect unknown p1:unknown,p2:unknown
+705E btlResetBindEffect unknown
+705F btlPrintF unknown p1:unknown
+7060 btlSetStatEff unknown
+7061 btlClearStatEff unknown
+7062 btlSetHitEffect unknown p1:unknown,p2:unknown
+7063 btlWaitHitEffect unknown
+7064 loadBattleVoiceLine unknown voiceFile:unknown
+7065 btlVoiceStart unknown
+7066 btlVoiceStop unknown
+7067 btlGetVoiceStatus unknown
+7068 btlVoiceSync unknown
+7069 btlSearchChrCamera btlChr p1:unknown,p2:unknown,p3:unknown,p4:unknown
+706A btlCheckTargetOwn unknown p1:unknown
+706B btlSetModelHide unknown btlChr:unknown,part:int,show?:bool
+706C btlSoundEffectNormal unknown p1:unknown,p2:unknown
+706D btlSoundStreamNormal unknown btlChr:unknown,btlCharVoice:unknown
+706E btlReqVoice unknown btlChr:unknown,p2:unknown
+706F btlSetMotion2 unknown p1:unknown
+7070 btlStatusOn unknown
+7071 btlStatusOff unknown
+7072 displayBattleDialogString unknown msgWindow:int,string:localString
+7073 btlAttachWeapon unknown p1:unknown
+7074 btlDetachWeapon unknown p1:unknown
+7075 btlReqWeaponMotion unknown btlChr:unknown,p2:unknown,p3:unknown
+7076 btlBallSplineMove unknown p1:unknown,p2:unknown,p3:unknown
+7077 btlDistTargetFrameBall unknown p1:unknown,p2:unknown
+7078 readCommandPropertyForActor command property:commandProperty,btlChr:unknown
+7079 btlResetWeapon unknown
+707A btlGetCalcResult unknown btlChr:unknown
+707B btlSoundEffect unknown btlChr:unknown,sfx:btlSoundEffect
+707C btlWaitSound unknown
+707D setDebugFlag unknown battleDebugFlag:unknown,active:bool
+707E ?checkDebugFlagEnabled bool battleDebugFlag:unknown
+707F btlSetBtlPos unknown btlChr:unknown
+7080 btlChangeAuron unknown p1:unknown
+7081 btlWaitExe unknown
+7082 btlSetFreeEffect unknown p1:unknown,p2:unknown
+7083 btlSetAfterImage unknown p1:unknown,p2:unknown
+7084 btlResetAfterImage unknown
+7085 btlMoveAttack unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown,p6:unknown,p7:unknown,p8:unknown
+7086 btlUseChrMpLimit unknown
+7087 btlSoundEffectFade unknown btlChr:unknown,sfx:btlSoundEffect,p3:unknown
+7088 btlRegSoundEffect unknown btlChr:unknown,p2:unknown
+7089 btlRegSoundEffectFade unknown p1:unknown,p2:unknown,p3:unknown
+708A btlInitEncount unknown battle:unknown
+708B btlGetEncount unknown battle:unknown
+708C setEncounterEnabled unknown battle:unknown,active:bool
+708D btlGetLastActionChr btlChr
+708E btlCheckBtlPos2 unknown
+708F btlDirPosBasic unknown p1:unknown
+7090 btlSetCriticalEffect unknown p1:unknown
+7091 changeActorNameToCharName unknown btlChr:unknown,newName:playerChar
+7092 btlGetGroundDist unknown btlChr:unknown
+7093 btlCheckDirFlag unknown
+7094 btlSetTransVisible unknown p1:unknown,p2:unknown,p3:unknown
+7095 btlGetMoveFrameRest unknown
+7096 btlGetReflect unknown
+7097 runBtlSceneB unknown btlScene:int
+7098 btlCheckDefenseMotion bool
+7099 btlSetCursorType unknown p1:unknown
+709A btlCheckPoison unknown
+709B btlGetChrPosY float p1:unknown
+709C btlGetTargetDir float p1:unknown,p2:unknown
+709D btlWaitMotion_avoid unknown
+709E btlSetMotionSignal unknown btlChr:unknown,p2:unknown,p3:unknown
+709F btlGetChrTargetDir float p1:unknown
+70A0 btlSetUpVectorFlag unknown p1:unknown
+70A1 dereferenceEnemy btlChr btlChr:unknown
+70A2 btlMotionRead unknown p1:unknown
+70A3 btlSetMotionAbs unknown p1:unknown
+70A4 btlMotionDispose unknown
+70A5 btlSetMapCenter unknown x:float,y:float,z:float
+70A6 btlSetEscape unknown p1:unknown
+70A7 btlGetMotionData float p1:unknown,p2:unknown
+70A8 setMotionValue btlChr property:motionProperty
+70A9 btlmeswait_voice unknown p1:unknown
+70AA readBtlChrProperty2 unknown property:btlChrProperty
+70AB setBtlChrProperty2 unknown property:btlChrProperty
+70AC readMotionProperty2 unknown property:motionProperty
+70AD btlCheckWakkaWeapon unknown
+70AE btlGetLastDeathChr btlChr
+70AF btlGetVoiceFlag unknown
+70B0 btlDistTargetFrame2 unknown p1:unknown
+70B1 btlPrintSp unknown p1:unknown
+70B2 setMotionValue unknown property:motionProperty
+70B3 setCommandDialogVoiceLine unknown voiceFile:unknown
+70B4 btlFadeOutWeapon unknown
+70B5 btlResetMotionSpeed unknown
+70B6 btlDistTargetFrameSpd unknown btlChr:unknown
+70B7 btlmesa unknown p1:unknown,p2:unknown
+70B8 setDefendingEnabled unknown enabled:bool
+70B9 btlGetCamWidth2 float p1:unknown
+70BA btlGetCamHeight2 float p1:unknown
+70BB btlMoveLeave unknown p1:unknown
+70BC btlWaitNomEff unknown p1:unknown
+70BD btlWaitHitEff unknown p1:unknown
+70BE btlGetChrDir float p1:unknown
+70BF btlSetBindScale unknown p1:unknown
+70C0 btlGetHeight float p1:unknown
+70C1 btlDistTarget2 unknown p1:unknown,p2:unknown
+70C2 btlGetTargetDirH float p1:unknown,p2:unknown
+70C3 btlGetChrTargetDir2 float p1:unknown
+70C4 btlEquipWakkaWeapon unknown p1:unknown
+70C5 btlCheckRetBtlPos unknown
+70C6 btlGetCameraBuffer unknown p1:unknown
+70C7 btlGetCameraBufferFloat float p1:unknown
+70C8 btlSoundEffect2 unknown p1:unknown,p2:unknown
+70C9 btlSoundEffect3 unknown btlChr:unknown,sfx:btlSoundEffect
+70CA btlRegSoundEffect2 unknown p1:unknown,p2:unknown
+70CB btlRegSoundEffect3 unknown p1:unknown,p2:unknown
+70CC initializeMatchingGroupTo unknown btlChr:unknown
+70CD addToMatchingGroup unknown btlChr:unknown
+70CE removeFromMatchingGroup unknown btlChr:unknown
+70CF btlGetReverbe reverbeStatus
+70D0 btlSetCameraSelectMode unknown p1:unknown
+70D1 btlGetNomEff unknown btlChr:unknown
+70D2 btlGetHitEff unknown p1:unknown
+70D3 btlSetNomEff unknown p1:unknown,p2:unknown,p3:unknown
+70D4 btlSetHitEff unknown p1:unknown,p2:unknown,p3:unknown
+70D5 setSummoner unknown btlChr:unknown
+70D6 calculateAverageDamage int user:btlChr,target:btlChr,command:unknown
+70D7 btlSetDamageMotion unknown btlChr:unknown,stdmotion:unknown
+70D8 btlSetAnimaChainOff unknown p1:unknown
+70D9 btlExeAnimaChainOff unknown
+70DA btlGetFirstAttack ambushState
+70DB btlGetAnimaChainOff unknown
+70DC changeChrName unknown btlChr:unknown,string:localString
+70DD btlSetDebugCount unknown p1:unknown
+70DE SubtitlesEnabled? bool
+70DF IsBattleInField unknown battle:unknown
+70E0 isCounterattackAllowed bool
+70E1 btlGetNormalAttack unknown
+70E2 btlSetTexAnime unknown btlChr:unknown,p2:unknown
+70E3 btlGetEffectMemory unknown p1:unknown
+70E4 btlGetCalcResultLimit unknown p1:unknown,p2:unknown
+70E5 btlSetNomEffReg unknown p1:unknown,p2:unknown,p3:unknown
+70E6 btlSetHitEffReg unknown btlChr:unknown,p2:unknown,p3:unknown
+70E7 btlSetRandomTarget unknown p1:unknown
+70E8 PlayerTotalGil int
+70E9 YojimboHireAnswer int
+70EA setYojimboHireAnswer unknown int:unknown
+70EB btlGetYoujinboRandom unknown
+70EC btlGetItemNum unknown p1:unknown
+70ED giveItem unknown item:command,amount:int
+70EE RollYojimboCommand command motivation:int,unknown:unknown
+70EF btlSetEffSignal unknown btlChr:unknown,p2:unknown
+70F0 btlGetCameraCount float
+70F1 clearOwnCommands unknown
+70F2 addCommandToSelf unknown command:unknown
+70F3 RollMagusRandom bool unknown:unknown,chance:int
+70F4 btlGetCommandTarget unknown p1:unknown,p2:unknown
+70F5 btlCheckUseCommand unknown p1:unknown,p2:unknown
+70F6 btlInitCommandBuffer unknown
+70F7 btlSetCommandBuffer unknown command:unknown
+70F8 btlGetCommandBuffer command
+70F9 btlSearchChr3 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+70FA btlSetMegasRandomCommand unknown p1:unknown
+70FB btlGetCommandTargetSearch btlChr command:unknown,targeting:magusTarget,property:btlChrProperty,selector:unknown,chance:int
+70FC btlGetMegasRandomCommand unknown
+70FD increaseMagusMotivationAndOverdrive unknown overdrive:int,motivation:int
+70FE setMagusMotivationAndOverdriveChangeInPositiveOrNegativeCase unknown overdrivePos:int,motivationPos:int,overdriveNeg:int,motivationNeg:int
+70FF btlSetDeltaTarget unknown
+7100 btlCheckReqMotion unknown p1:unknown
+7101 isDebugBattleStart unknown
+7102 makeChrHeadFaceChr? unknown btlChr:unknown,target:btlChr
+7103 makeChrHeadFacePoint? unknown btlChr:unknown,x:float,y:float,z:float
+7104 changeCommandAnimation unknown command:unknown,anim1:magicFile,anim2:magicFile
+7105 btlWaitStone unknown
+7106 doesChrKnowCommand bool btlChr:unknown,command:unknown
+7107 btlDirPosBasic2 unknown p1:unknown
+7108 btlDirBasic2 unknown p1:unknown,p2:unknown
+7109 btlSetAppear unknown btlChr:unknown,p2:unknown,p3:unknown
+710A btlSetSummonTiming unknown
+710B btlWaitSummonTiming unknown
+710C btlTerminateStone unknown
+710D btlDefensePosOff unknown
+710E btlGetWakkaLimitSkill unknown
+710F btlGetWakkaLimitNum unknown
+7110 activateMouthMovement unknown btlChr:unknown
+7111 deactivateMouthMovement unknown btlChr:unknown
+7112 btlDirMove2 unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+7113 btlMonsterFarm unknown
+7114 btlSphereMonitor unknown
+7115 btlDirResetLeave unknown
+7116 btlSetSummonDefenseEffect unknown
+7117 overrideDeathAnimationWithCommand unknown target:btlChr,command:unknown
+7118 btlSetSummonGameOver unknown p1:unknown
+7119 btlSetCounterFlag unknown p1:unknown
+711A btlSetWind unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+711B btlSetCameraStandard unknown
+711C btlSetGameOverEffNum unknown p1:unknown
+711D btlSetShadowHeight unknown p1:unknown
+7120 displayBattleSystem01String? unknown msgWindow:int,string:system01String
+7123 - unknown p1:unknown
+7124 setCommandDialogLineString unknown string:localString
+7125 - unknown
+7126 - unknown p1:unknown
+7127 - unknown p1:unknown,p2:unknown
+8000 setMapLayerVisibility unknown layerIndex:int,visible:bool
+8001 setSkyboxVisibility unknown visible:bool
+8002 setGfxActive? unknown gfxIndex:int,active:bool
+8003 startGfxTimer unknown gfxIndex:int
+8004 waitForGfxStopped unknown gfxIndex:int
+8005 waitForGfxEnding unknown gfxIndex:int,waitForChildren:bool
+8006 - unknown p1:unknown
+8007 setAllGfxActive unknown
+8008 stopAllGfx unknown
+8009 bindGfxToTarget unknown gfxIndex:int,attachmentPoint:int
+800A bindGfxPosition unknown gfxIndex:int,x:float,y:float,z:float
+800B unbindGfx unknown gfxIndex:int
+800C setGfxEnabledGlobal unknown enabled:bool
+800D setGfxVisibility unknown gfxIndex:int,visible:bool
+800F ?show2DLayer unknown layerIndex:int
+8010 ?hide2DLayer unknown layerIndex:int
+8011 ?set2DLayerPos unknown layerIndex:int,?x:int,?y:int
+8014 - unknown p1:unknown,p2:unknown
+801D ?set2DLayerTexture unknown layerIndex:int,textureIndex:int
+801E - unknown layerIndex:int
+801F - unknown layerIndex:int
+8020 - unknown layerIndex:int
+8021 - unknown layerIndex:int
+8022 - unknown layerIndex:int,p2:unknown
+8026 - unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown,p5:unknown
+802C - unknown
+802D - unknown
+802E - unknown layerIndex:int,p2:unknown
+802F - unknown layerIndex:int
+8030 ?set2DLayerOpacity unknown layerIndex:int,opacity:int
+8032 - unknown p1:unknown
+8035 setGfxGroupActive unknown group:int,active:bool
+8036 setGfxGroupVisibility unknown group:int,visible:bool
+8037 setFogParams unknown near:float,far:float,maxAlpha:float
+8038 - unknown p1:unknown
+8039 - unknown
+803A - unknown p1:unknown
+803B - unknown
+803C - unknown p1:unknown
+803D - unknown
+803E setFogColor unknown red:int,green:int,blue:int
+803F setFogRed unknown red:int
+8040 setFogGreen unknown green:int
+8041 setFogBlue unknown blue:int
+8042 getFogRed int
+8043 getFogGreen int
+8044 getFogBlue int
+8045 setClearColor unknown red:int,green:int,blue:int
+8049 - unknown
+804A - unknown
+804B - unknown
+804F - unknown p1:unknown,p2:unknown,p3:unknown
+8059 bindGfxToMapGroup unknown gfxIndex:int,groupIndex:int
+805B setGfxPosition unknown gfxIndex:int,x:float,y:float,z:float
+805C - unknown p1:unknown
+805D - unknown
+805E - unknown p1:unknown
+805F stopGfx unknown gfxIndex:int
+8060 stopGfxGroup unknown groupIndex:int
+8066 setGfxPausedGlobal unknown paused:bool
+8067 - unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+806A - unknown p1:unknown
+806B - unknown p1:unknown
+B000 loadFmv unknown fmv:unknown,flags:bitfield
+B001 ?unloadFmv unknown
+B002 - unknown
+B003 CurrentFmvPlaybackProgress int
+B004 ?awaitFmv unknown
+B009 ?playLoadedFmv unknown
+B00A - unknown p1:unknown,p2:unknown
+B00B - unknown
+B00C - unknown
+B00D - unknown
+C002 - unknown p1:unknown
+C003 - unknown p1:unknown
+C007 - unknown p1:unknown,p2:unknown
+C009 - unknown p1:unknown
+C00B - unknown p1:unknown
+C00C - unknown p1:unknown
+C00D - unknown p1:unknown
+C013 - unknown
+C014 - unknown
+C018 - unknown p1:unknown
+C022 - unknown p1:unknown
+C024 launchBattleAlwaysWin? unknown battle:unknown,transition:battleTransition
+C025 - unknown p1:unknown
+C027 RemoveAllKeyItemsAndPrimersRequireDebug unknown
+C028 - unknown
+C02A - unknown p1:unknown
+C02C - unknown p1:unknown
+C02F - unknown p1:unknown,p2:unknown
+C030 - unknown
+C031 - unknown p1:unknown
+C036 - unknown p1:unknown
+C03B - unknown
+C03C - unknown
+C051 - unknown p1:unknown
+C052 - unknown
+C053 - unknown p1:unknown,p2:unknown,p3:unknown,p4:unknown
+C054 - unknown p1:unknown
+C055 - unknown p1:unknown
+C056 - unknown p1:unknown,p2:unknown,p3:unknown
+C057 - unknown p1:unknown
+C058 - unknown p1:unknown
+C05B - unknown p1:unknown
+F002 IsCharacterUnlocked bool character:playerChar

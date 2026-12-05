@@ -20,6 +20,7 @@ lab/
 .venv/
 __pycache__/
 
-# Mod locations: files built from the game's own (tools/maps/vpa.py build), and floors exported from game maps
+# Mod locations: files built from the game's own (tools/maps/location.py build), and floors and scripts exported from it
 content/maps/*/build/
 content/maps/*/*.from_game.obj
+content/maps/*/*.from_game.atel

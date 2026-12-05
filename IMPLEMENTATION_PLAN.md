@@ -373,7 +373,8 @@ Map and NPC IDs here are placeholders until Phase 1 produces the real map ID tab
    - Tested in full 2026-12-04/05: a different source and host, battles, save and load inside a location.
 2. **C2, replace the walkmesh and script.** Generate both from Blender. Place NPCs, chests, a save sphere and exits from Blender entities.
    - **Floor built and tried in game 2026-12-05** (docs/maps.md, "Files of its own"): the test location `calm_raised` (the Calm Lands with its floor raised 20 units) has the party walking on the new floor, and it survives warps and save/load. `tools/maps/vpa.py` reads and writes the floor in `mapout.vpa`; all 327 field floors survive a rewrite byte for byte and an OBJ round trip. A location serves its own copies of game files while it is current (a hook on Phyre's file open, alongside Fahrenheit's EFL). Test location: `calm_raised`.
-   - Next: a new script, then Blender entities.
+   - **Script editing built and tried in game 2026-12-05** (docs/maps.md, "Script of its own"). `tools/maps/ebp.py` lists an event's script as text and assembles edited workers back; all 396 events round-trip byte for byte. `tools/maps/location.py build` makes a location's floor and script. Test location: `calm_script`: a person moved by an edited worker whose code no longer fits its old place stands where the edit says, and the rest of the map works.
+   - Next: new workers (Blender entities: people, chests, a save sphere, exits).
 3. **C3, custom geometry.** Two options, decided after Phase 1:
    - (a) Export new geometry to Phyre format, so the game renders it with its own shaders (lower visual ceiling, but simpler and fully native).
    - (b) Render the environment with `ffxo_render` (same PBR pipeline as workstream A) while the game gets only an empty or minimal Phyre scene plus the real walkmesh. Higher quality, but every rendering feature (fog, lighting, transparency, reflections) is ours to build.

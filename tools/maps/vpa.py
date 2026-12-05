@@ -11,9 +11,7 @@ Commands:
                                  identical, and the neighbour links recomputed from the triangles must match the file's
   export <map> <out.obj>         the floor as OBJ (game units, Y up; one material per triangle flag value);
                                  --raise N moves it up N game units (the test location calm_raised uses 20)
-  build <location>               content/maps/<location>.json with "walkmesh": the source map's mapout.vpa with that OBJ
-                                 as its floor, written to content/maps/<location>/build/<archive path> (not committed:
-                                 it is made from the game's own file)
+A location's floor is built by tools/maps/location.py ("walkmesh" in its JSON).
 
 The original files are read from the lab game's FFX_Data.vbf (--vbf). Only the standard library is used.
 
@@ -30,7 +28,6 @@ File layout (little-endian), checked on every field map by `roundtrip`:
 from __future__ import annotations
 
 import argparse
-import json
 import struct
 import sys
 from dataclasses import dataclass, field
@@ -316,31 +313,6 @@ def cmd_export(args) -> None:
     print(f"{args.out}: {len(f.verts)} vertices, {len(f.tris)} triangles")
 
 
-def cmd_build(args) -> None:
-    loc = args.location
-    src = CONTENT / "maps" / f"{loc}.json"
-    if not src.exists():
-        sys.exit(f"vpa: no {src}")
-    m = json.loads(src.read_text(encoding="utf-8"))
-    if "walkmesh" not in m:
-        sys.exit(f"vpa: {src.name} has no \"walkmesh\"")
-    source = m.get("source", "")
-    map_name = m.get("map") or source[:6]
-    path, d = load(map_name)
-    f = read_floor(d)
-    if f is None:
-        sys.exit(f"vpa: {path} has no floor")
-    obj = CONTENT / "maps" / loc / m["walkmesh"]
-    g = from_obj(obj.read_text(encoding="utf-8"), f)
-    out = CONTENT / "maps" / loc / "build" / Path(path)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_bytes(replace_floor(d, g))
-    check = read_floor(out.read_bytes())
-    open_edges = sum(1 for t in g.tris for n in t[3:6] if n == NONE)
-    print(f"{out.relative_to(ROOT)}: floor of {map_name} replaced by {obj.name}: "
-          f"{len(check.verts)} vertices, {len(check.tris)} triangles, {open_edges} open edges")
-
-
 def main() -> None:
     global _vbf_path
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -351,7 +323,6 @@ def main() -> None:
     p = sub.add_parser("export"); p.add_argument("map"); p.add_argument("out")
     p.add_argument("--raise", dest="raise_by", type=float, default=0.0, help="move the whole floor up this many game units")
     p.set_defaults(fn=cmd_export)
-    p = sub.add_parser("build"); p.add_argument("location"); p.set_defaults(fn=cmd_build)
     args = ap.parse_args()
     _vbf_path = args.vbf
     args.fn(args)

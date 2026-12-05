@@ -1,0 +1,6 @@
+{
+  "display": "Calm Lands (edited script)",
+  "source": "nagi0000",
+  "script": "nagi0000.from_game.atel",
+  "note": "C2 test: the Calm Lands travel agency map with one worker of its script rebuilt. Worker 12 (a person by the agency, model 8280) stands at (-640, 35.57, -75) beside entrance 4 instead of (-679.7, 35.57, -38.5), and turns twice. The new floats move the float table and the longer code moves the worker to the end of the script chunk. Made by: tools/maps/ebp.py disasm nagi0000 content/maps/calm_script/nagi0000.from_game.atel --workers 12, the edit (docs/maps.md), then tools/maps/location.py build calm_script; both outputs come from the game's files and stay out of git."
+}

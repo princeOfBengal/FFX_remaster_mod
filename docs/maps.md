@@ -158,8 +158,9 @@ source map's `mapout.vpa` with its floor section replaced.
    connect where they share a vertex; split edges (T-junctions) are walls.
 3. Name it in the location: `"walkmesh": "floor.obj"` (and `"map": "nagi00"` if the map is not the source event's own,
    `nagi0000` → `nagi00`).
-4. `python tools/maps/vpa.py build <id>` writes `content/maps/<id>/build/ffx_ps2/.../mapout.vpa`, made from the
-   game's own file (read from `FFX_Data.vbf`, `--vbf` to point elsewhere). Then deploy.
+4. `python tools/maps/location.py build <id>` writes `content/maps/<id>/build/ffx_ps2/.../mapout.vpa`, made from
+   the game's own file (read from `FFX_Data.vbf`, `--vbf` to point elsewhere). Then deploy. (`build --all` builds
+   every location that has files of its own.)
 
 Files made from the game's (`build/` and `*.from_game.obj`) stay out of git; a released mod will need to build them
 on the player's machine from their own game.
@@ -169,7 +170,8 @@ Limits: at most 65535 vertices and 65534 triangles; vertices within ±32767 / sc
 yet, so a floor far from the original one may disagree with them.
 
 **Test location `calm_raised`:** the Calm Lands travel agency map with the game's floor moved up 20 units
-(`vpa.py export nagi00 content/maps/calm_raised/walkmesh.from_game.obj --raise 20`, then `vpa.py build calm_raised`).
+(`vpa.py export nagi00 content/maps/calm_raised/walkmesh.from_game.obj --raise 20`, then `location.py build
+calm_raised`).
 
 ### Test plan (needs the game)
 
@@ -195,9 +197,66 @@ yet, so a floor far from the original one may disagree with them.
 - **5 passes.** The warp into `calm_raised` autosaved; after quitting and relaunching, loading that autosave logs
   `the save was made in calm_raised`, the location serves its floor again, and Tidus floats at y −101.7.
 
+## Script of its own (C2, second part)
+
+Status: built 2026-12-05, **every step of the test plan passed in game the same day** (results below). Code: [tools/maps/ebp.py](../tools/maps/ebp.py),
+[tools/maps/location.py](../tools/maps/location.py); the mod serves the result like the floor. Format:
+[docs/re/ffx-exe.md](re/ffx-exe.md), "Event scripts (`.ebp`)".
+
+A location can rebuild workers of its source event's script (an event's script is a set of **workers**: the map's
+director, each person, each trigger; each has numbered **functions**, such as its set-up and its talk handler).
+
+**Editing a script:**
+1. List the source event's code: `python tools/maps/ebp.py disasm nagi0000 content/maps/<id>/nagi0000.from_game.atel`
+   (`--workers 12,20` for only some workers). `ebp.py info nagi0000` lists the workers, with the models they load.
+2. Edit the listing. Workers left out of the file are kept as the game has them. Within a worker:
+   - `function N` marks where function N starts; every function the worker had must still be there.
+   - `jN:` is a jump target; jumps name it (`jmp j3`). New labels can have any name.
+   - Constants are written as values (`pushf 1.5`, `pushi 100000`); the assembler finds or adds their slots.
+   - Calls name their target (`callpopa setPosition`) or give its ID (`callpopa 0x0013`). `ebp.py calls <text>`
+     searches the 1,183 names (from FFXDataParser).
+3. Name it in the location: `"script": "nagi0000.from_game.atel"`, and run `python tools/maps/location.py build <id>`.
+   The output is `content/maps/<id>/build/ffx_ps2/.../event/obj/na/nagi0000/nagi0000.ebp`.
+
+A worker whose new code fits in its old place stays there; a longer one, and constant or jump tables that grow, go to
+the end of the script chunk. Nothing else in the file moves, because some of the structures after the code hold
+offsets whose layout is not known yet. Not possible yet: new workers, new variables, changed map entrances.
+
+Like the floor, the listing and the build come from the game's file and stay out of git (`*.from_game.atel`,
+`build/`). New content written from scratch (a worker of the mod's own) could be committed; a released mod will need a
+way to apply its edits on the player's machine.
+
+**Test location `calm_script`:** worker 12 of `nagi0000` (a person by the agency, model 8280, shown once the story
+counter `v0` is at least 2400) placed at (−640, 35.57, −75), right by entrance 4 (the agency, (−652.7, 36.8, −62.1)),
+instead of (−679.7, 35.57, −38.5). The edit also repeats a `setRotationYaw`, so the worker's code no longer fits and
+moves to the end of the chunk, and the two new floats move the float table: the build is 9,376 bytes larger.
+
+### Test plan (needs the game)
+
+1. **Before.** Load save 87 (nagi0000), `warp nagi0000 4`, `where 12`: the person stands at about (−679.7, 35.6,
+   −38.5). `files on` first: the log shows whether the game opens `…/event/obj/na/nagi0000/nagi0000.ebp` through the
+   file hook at all.
+2. **Served.** `warp calm_script 4`: the log shows `calm_script serves its own …nagi0000.ebp` during the scene init.
+3. **Used.** `where 12`: about (−640.0, 35.6, −75.0), and on screen the person stands right by the party. The rest of
+   the map works: people, talking, the save sphere, leaving.
+4. **Back.** `warp nagi0000 4`: the person is back at their own place.
+
+### Results, 2026-12-05 (save 87, lab game)
+
+- **1 passes.** In `nagi0000` worker 12 (chr 8280) is the woman behind the agency counter, at (−679.7, 35.6, −38.5).
+  The game opens `…/event/obj/na/nagi0000/nagi0000.ebp` three times during each scene init, through the file hook.
+- **2 passes.** `warp calm_script 4` logs `calm_script serves its own …nagi0000.ebp` three times, then `scene 223 set
+  up as calm_script`.
+- **3 passes.** `where 12` gives (−640.0, 35.6, −75.0): she stands in front of the counter beside Tidus. So the
+  worker's code moved to the end of the chunk runs, and the moved float table is read: the game does not use the
+  header's code length to bound the code. The rest of the map runs: the man in green walks his route, and the save
+  sphere (worker 68) opens its menu (Save, Board airship, Play blitzball) as in the plain map. `talk 12` opens nothing
+  in either map (her shop is reached some other way), so her own talk was not tested.
+- **4 passes.** Back in `nagi0000` she is behind the counter at (−679.7, 35.6, −38.5) again.
+
 ## Next (C2)
 
-- **Script.** A location whose script is a new file instead of another event's: the same slot redirect, served from
-  `content/maps/<id>/`.
+- **Blender entities.** People, chests, a save sphere and exits placed in Blender, written as workers of a location's
+  script (needs new workers, and learning how the game's own workers do each of these).
 - **Unused host rooms.** The exe still has unused developer rooms (`test01`…`test39`, `sample01`, `camtest0`) that
   could host locations without sharing a real map's room.

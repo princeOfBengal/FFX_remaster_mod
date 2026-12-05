@@ -12,6 +12,7 @@ public sealed class MapDef {
     public string? note;
     public string? walkmesh;           // OBJ of a new floor, beside this file in <id>/ (tools/maps/vpa.py build)
     public string? map;                // the map whose files are edited (default: from the source event, "nagi0000" -> nagi00)
+    public string? script;             // .atel listing of rebuilt workers of the source event (tools/maps/location.py build)
     [System.Text.Json.Serialization.JsonIgnore] public string path = "";
     /// <summary>The location's own copies of game files, by archive path (map_files.cs).</summary>
     [System.Text.Json.Serialization.JsonIgnore] public Dictionary<string, string> files = new();

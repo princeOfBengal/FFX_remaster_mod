@@ -551,12 +551,18 @@ public static unsafe class Quests {
                 return;
             }
             case "despawn": Npcs.despawn_all(); return;
-            case "files" when p.Length == 2:   // "files on|off": log every map file the game opens
+            case "files" when p.Length == 2:   // "files on|off": log every map and event file the game opens
                 Maps.trace_files = p[1] == "on"; log?.Invoke($"Quest cmd: file trace {(Maps.trace_files ? "on" : "off")}"); return;
             case "maps": Maps.reload(); log?.Invoke($"Quest cmd: {Maps.describe()}"); return;
             case "warp" when p.Length >= 2:   // "warp <location or event name> [entrance]"
                 Maps.warp(p[1], p.Length > 2 && int.TryParse(p[2], out int ent) ? ent : 0);
                 return;
+            case "where" when p.Length == 2 && int.TryParse(p[1], out int ww): {   // "where <worker>": its actor's position
+                Actor* a = Atel.actor_of(Atel.worker(ww));
+                log?.Invoke(a == null ? $"Quest cmd: worker {ww} has no actor"
+                                      : $"Quest cmd: worker {ww} (chr {a->chr_id}) at {Cutscenes.pos_of(a):0.0}");
+                return;
+            }
             case "motions" when p.Length == 2 && int.TryParse(p[1], out int wi): {   // the actor's chr, motion, loadable motions
                 Actor* a = Atel.actor_of(Atel.worker(wi));
                 if (a == null) { log?.Invoke($"Quest cmd: worker {wi} has no actor"); return; }

@@ -400,6 +400,40 @@ too. The struct begins with the OS handle (`+0`) and the VBF file pointer (`+4`)
 loose file by opening it with CreateFileW, storing that handle and clearing the VBF pointer; `Maps` (map_files.cs)
 does the same for a location's own files. Fahrenheit chains several hooks on one function, so both coexist.
 
+## Event scripts (`.ebp`) [file, decomp]
+
+`ffx_ps2/ffx/master/jppc/event/obj/<xx>/<event>/<event>.ebp` (396 events, plus `dbg_` copies of some). Layout from
+Karifean's FFXDataParser (MIT; `atel/EventFile.java`, `AtelScriptObject.java`, `model/ScriptWorker.java`, read
+2026-12-05) and checked on every event by `tools/maps/ebp.py roundtrip` (2026-12-05: all 396 events and their 11,574
+workers list as text and assemble back byte for byte).
+
+- **File:** "EV01", then a table of u32 chunk offsets from `+4`, ended by the file length and 0xFFFFFFFF (5 or 6
+  entries). Chunk 0 is the script; `+8` (Japanese text), `+0xC` and `+0x14` (English text) are read by
+  `AtelEventSetUp` through this table. The game reads the whole file into one buffer (`FUN_0088d2c0`), checks "EV" and
+  finds the script at `file + [file+4]`, so a script chunk that grows only needs the later table entries moved.
+- **Script chunk header** (offsets relative to the chunk): `+0x00` code length, `+0x04` map entrances (0x20 bytes
+  each, up to `+0x08`), `+0x08` creator tag, `+0x0C` script name, `+0x10` "jumps end", `+0x14`/`+0x16`/`+0x1C` worker
+  counts by kind (`FUN_0086a290` sizes memory from them), `+0x18` main worker, `+0x1E` area names, `+0x20` event
+  data, `+0x24` a map table, `+0x28` area name indexes, `+0x2C` a 0x40-byte meta struct, `+0x30` code start,
+  `+0x34` worker count, `+0x36` actor count, `+0x38` u32 offset of each worker's header.
+- **Worker header** (0x34 bytes): u16 kind, variables, ints, floats, functions, jumps; u32 0, private data length,
+  then u32 offsets of the variable table, int constants, float constants, function entries, jump entries, 0, private
+  data, shared data. The variable, int, float and shared tables are one set shared by every worker.
+- **Code:** opcode bytes; an opcode ≥ 0x80 (except 0xFF) has a u16 operand. Jumps (0xB0–0xB2, 0xD5–0xD7) name a slot
+  of the worker's jump table; function entries and jump slots are u32 offsets from the code start. 0xAD/0xAF push an
+  int/float constant by slot, 0xAE a 16-bit immediate; 0x9F–0xA7 read and write variables by slot; 0xB5/0xD8 call a
+  target by ID (0x0013 setPosition). In every event the code of each worker follows the previous one, every entry
+  point and jump target falls on an instruction boundary, and no opcode outside FFXDataParser's table occurs.
+- **Offsets inside later structures:** the meta struct's words (after the first, 0x40) point into the shared data,
+  and some shared data words point within it, so shifting the structures after the code would need those understood.
+  The writer therefore never moves them (docs/maps.md, "Script of its own").
+- **The code length is not read** by the set-up path (`AtelEventSetUp` → `FUN_00875510` → `FUN_0086ee10`,
+  `FUN_0086cb00`, `FUN_0086bb80`); code is reached only through the worker tables. Code placed after the chunk's
+  structures runs: confirmed in game 2026-12-05 with the `calm_script` location (a moved worker and a moved float
+  table).
+- `FUN_0086bd90` takes the field map number ("TK:MapNo") from the first short of map entrance 0 (nagi0000: 425),
+  unless the meta struct's `+0x3C` table gives one per country.
+
 ## Rooms and events (C1 mod locations) [decomp]
 
 Read in Ghidra on 2026-12-04; nothing here is checked in game yet. Used by `Maps` (ffxo.core, docs/maps.md). The

@@ -20,7 +20,7 @@ public static unsafe partial class Maps {
     private delegate nint d_open(nint self, byte* path, int read_only, uint p3, uint p4, int p5);
     private static d_open? _h_open, _n_open;
 
-    /// <summary>Log every map file (path containing "/map/") the game opens; quest command <c>files on|off</c>.</summary>
+    /// <summary>Log every map and event file the game opens; quest command <c>files on|off</c>.</summary>
     public static bool trace_files;
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -63,7 +63,7 @@ public static unsafe partial class Maps {
                 }
                 log?.Invoke($"Maps: {m.id}: could not open {file} (error {Marshal.GetLastWin32Error()}); the game's file is used");
             }
-            else if (trace_files && key.Contains("/map/", StringComparison.Ordinal))
+            else if (trace_files && (key.Contains("/map/", StringComparison.Ordinal) || key.Contains("/event/", StringComparison.Ordinal)))
                 log?.Invoke($"Maps: game opens {key} (scene {scenes}{(m != null ? $", in {m.id}" : "")})");
         }
         return _n_open!(self, path, read_only, p3, p4, p5);
