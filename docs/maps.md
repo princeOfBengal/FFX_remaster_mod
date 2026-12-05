@@ -376,8 +376,8 @@ compile of the whole file is not byte-identical: it drops the 0x80 bytes). The b
 of the English file, decodes it and checks that the old lines are unchanged and the new ones read as written.
 `text.py list <event>` lists the lines with their numbers (as `displayFieldString` takes them).
 
-Only the English file gets the new lines. Every language's file of `nagi0000` has the same 361 lines, so the numbers
-would match, but the game played in another language would show nothing for a new line and wait (as above).
+At first only the English file got the new lines, and the game played in another language would have shown nothing
+for a new line and waited (as above). Every language's file now gets them: see "Lines in every language" below.
 
 Checks: the scene's reference people all stand on the floor (ray cast, within 0.1 unit), so the axes are right; a
 person turned towards a point exports the yaw the game gives that direction (atan2).
@@ -683,10 +683,70 @@ game when an exit fires during the hold: the key-up comes during the fade and th
 on by itself through the next scene's exits. Clear it after each walk by tapping all four arrows
 (`hold 0x25 40` … `hold 0x28 40`).
 
+## Lines in every language (C2, ninth part)
+
+Status: built and tried in game 2026-12-05 in French and Japanese (results below). Code: [tools/maps/text.py](../tools/maps/text.py) (`LANGS`,
+`written`, `load_all`), [tools/maps/entities.py](../tools/maps/entities.py) (`lines_<lang>`, `lines_in`),
+[tools/maps/location.py](../tools/maps/location.py), [tools/blender/ffxo_entities.py](../tools/blender/ffxo_entities.py)
+(`ffxo_lines_<lang>`).
+
+**The game's languages.** The archive has a text file per map in eight languages, `new_<xx>pc/event/obj_ps3/…`:
+`us` English, `fr`, `de`, `it`, `sp` Spanish, `jp`, `kr`, `ch` (Chinese). The game plays the one in
+`Documents\SQUARE ENIX\FINAL FANTASY X&X-2 HD Remaster\GameSetting.ini` (`Language=en`, `fr`, `de`, `it`, `es`,
+`jp`, `kr`, `ch`; read at start-up). Of the 332 events with text files, 318 have all eight, and in each of those every
+language has the same number of lines (only the credits differ), so a line's number means the same line in every
+language, as the script needs.
+
+**What the build does.** A person's `lines` are English; `lines_fr`, `lines_de`, `lines_it`, `lines_es`, `lines_ja`,
+`lines_ko`, `lines_zh` (our codes; `ffxo_lines_<code>` in Blender) are the same message boxes in another language, as
+many as `lines`. The build adds every person's lines to each language's file of the source event at the same numbers
+(it checks the counts match), a language without lines of its own getting the English, so no box is ever empty. Each
+file is decoded back and checked as before.
+
+**Encoding, per language** (fhdedit with `-l <language>`):
+- fhdedit's compile reads a macro dictionary but does not use it to encode, and it cannot read the French, German,
+  Italian or Spanish ones (`e0 ('1396') must be equal to '1401'`: an index whose two entries differ). Every language
+  is compiled with the English one.
+- The Japanese, Korean and Chinese fonts have Latin letters only in their fullwidth forms (U+FF01–FF5E, space
+  U+3000). `text.written` widens ASCII outside the text ops, as Fahrenheit's `IMPLICIT_CJK_EXTENSION` does (its
+  fhdedit does not use that flag). The fonts lack some fullwidth forms: `"` becomes `”` (U+201D) and, in Japanese
+  and Chinese, `'` becomes `’` (U+2019); still missing in all three: `` # $ < > @ [ \ ] ^ ` | `` (and `_` in
+  Chinese).
+- A character a font lacks makes fhdedit stop, and then crash in its logger (it looks for `bin\mods\loadorder`). The
+  tool then finds the character (halving the line's characters) and names it: `Japanese: the game's font has no '['
+  (nor its fullwidth form '［')`.
+- Checked offline: an English line and a line of its own encode and decode back in all eight languages (French,
+  German, Italian and Spanish accents; Japanese, Korean and Chinese text).
+
+**Test location `calm_people`:** the merchant now has `lines_fr` ("Des potions ? Désolé, le comptoir est là-bas.") and
+`lines_ja` ("ポーション？　ごめん、カウンターはあっちだよ。"); the traveller has English only. The build writes eight text files
+with lines 361–363: the merchant's own in French and Japanese, English in the rest. Workers: 72 the chest, 73 the
+merchant, 74 the save sphere, 75 the traveller (kind 1, in the order of `entities.json`).
+
+### Test plan (needs the game)
+
+Set `Language=fr` in GameSetting.ini (and back to `en` after), start, load save 87, `warp calm_people 4`:
+1. **Own lines.** `talk 73`: the merchant says the French line.
+2. **English in their place.** `talk 75`: the traveller's two English boxes, in the French game.
+3. **The game's lines** are still French: `talk 11`.
+
+Then `Language=jp`: the merchant's Japanese line; the traveller's lines in fullwidth Latin letters.
+
+### Results (2026-12-05, save 87, nothing saved; GameSetting.ini put back as it was)
+
+- **French: all pass.** The log shows `calm_people serves its own …/new_frpc/event/obj_ps3/na/nagi0000/nagi0000.bin`.
+  `talk 73`: "Des potions ? Désolé, le comptoir est là-bas." (accents right). `talk 75`: "Welcome to the Calm Lands,
+  traveller.", "Mind the fiends past the agency.", "I was put here from Blender, you know.", control back after.
+  `talk 11`: the game's own French line ("Quand Sin est tombé sur Bevelle, …"). The chest (`talk 72`, by mistake)
+  gave "Gagné : Potion x 2", the game's own French message.
+- **Japanese: all pass.** `…/new_jppc/…/nagi0000.bin` served. `talk 73`: "ポーション？　ごめん、カウンターはあっちだよ。".
+  `talk 75`: the three English boxes; the HD font draws the fullwidth letters at about the width of ordinary ones, so
+  they read as plain English and fit the box.
+
 ## Next (C2)
 
-- **Blender entities.** People (kind 1, lines of their own, English only), exits (kind 2), save spheres and chests
-  can be placed in Blender now, and an exit can lead into another mod location. Still to do: chests of the other
-  shapes and equipment contents; new lines in languages other than English.
+- **Blender entities.** People (kind 1, lines of their own in any of the game's languages), exits (kind 2), save
+  spheres and chests can be placed in Blender now, and an exit can lead into another mod location. Still to do:
+  chests of the other shapes and equipment contents.
 - **Unused host rooms.** The exe still has unused developer rooms (`test01`…`test39`, `sample01`, `camtest0`) that
   could host locations without sharing a real map's room.

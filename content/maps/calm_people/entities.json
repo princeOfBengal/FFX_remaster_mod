@@ -24,6 +24,12 @@
       "yaw": 1.2192,
       "lines": [
         "{LF}Potions? Sorry, the counter's over there."
+      ],
+      "lines_fr": [
+        "{LF}Des potions ? Désolé, le comptoir est là-bas."
+      ],
+      "lines_ja": [
+        "{LF}ポーション？　ごめん、カウンターはあっちだよ。"
       ]
     },
     {

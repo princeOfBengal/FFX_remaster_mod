@@ -8,7 +8,7 @@ content/maps/<location>.json may name, beside it in content/maps/<location>/:
   "walkmesh": an OBJ floor      -> the map's mapout.vpa with that floor (tools/maps/vpa.py)
   "script":   an .atel listing   -> the source event's .ebp with the workers in the listing rebuilt (tools/maps/ebp.py)
   "entities": an entities.json   -> new workers for the entities (people placed in Blender) and their new lines
-                                    (tools/maps/entities.py) and the event's English lines file with their lines
+                                    (tools/maps/entities.py) and the event's lines file in each language with them
                                     added (tools/maps/text.py); with "script", both go in; and build/chests.json,
                                     the chests' contents, read by the mod (src/ffxo.core/map_chests.cs)
 The map is "map" if given, else the source event's (nagi0000 -> nagi00). The output goes to
@@ -74,20 +74,33 @@ def build(loc: str) -> int:
             listing += (own / m["script"]).read_text(encoding="utf-8") + "\n"
             names.append(m["script"])
         lines: list[str] = []
+        new_texts: dict[str, tuple[str, bytes]] = {}   # language -> (archive path, its text file with the new lines)
+        own_langs: list[str] = []                      # languages with lines of their own (else English)
         try:
             if "entities" in m:
                 ents = entities.load(own / m["entities"])
-                text_path, text_data = text.load(source)
-                first = text.count(text_data)
+                texts = text.load_all(source)
+                if "en" not in texts:
+                    raise ValueError(f"{source} has no English text file")
+                first = text.count(texts["en"][1])
                 gen, lines = entities.listing(ents, ev, first)
                 listing += gen
                 names.append(f"{m['entities']} ({len(ents)} entities)")
             res = ebp.build(ev, listing)
             data = res.data
             if lines:
-                new_text, got = text.add_lines(text_data, lines)
-                if got != first:
-                    raise ValueError(f"the new lines start at {got}, not {first}")
+                # the script says line n in whatever language is played: every language's file gets them at n
+                for lang, (tpath, tdata) in texts.items():
+                    if text.count(tdata) != first:
+                        raise ValueError(f"{tpath} has {text.count(tdata)} lines and the English {first}: the new "
+                                         f"lines would not have the same numbers")
+                    said = entities.lines_in(ents, lang)
+                    if lang != "en" and said != lines:
+                        own_langs.append(lang)
+                    new_text, got = text.add_lines(tdata, said, lang)
+                    if got != first:
+                        raise ValueError(f"{lang}: the new lines start at {got}, not {first}")
+                    new_texts[lang] = (tpath, new_text)
         except ValueError as e:
             print(f"location {loc}: {' + '.join(names)}: {e}")
             return 1
@@ -100,11 +113,13 @@ def build(loc: str) -> int:
             cout.write_text(json.dumps(box, indent=1) + "\n", encoding="utf-8")
             print(f"{cout.relative_to(ROOT)}: {len(box)} chest{'s' * (len(box) > 1)} "
                   f"({', '.join(c['name'] + ': ' + c['contents'] for c in box)})")
-        if lines:
-            tout = out_root / text_path
+        for lang, (tpath, new_text) in new_texts.items():
+            tout = out_root / tpath
             tout.parent.mkdir(parents=True, exist_ok=True)
             tout.write_bytes(new_text)
-            print(f"{tout.relative_to(ROOT)}: {len(lines)} lines added to the {count_s(first)} of {source}")
+        if new_texts:
+            print(f"{len(new_texts)} text files of {source} ({', '.join(new_texts)}): {len(lines)} lines added to the "
+                  f"{count_s(first)}; own lines in {', '.join(own_langs) or 'none'}, English in the rest")
         blocks = ebp.parse_text(listing)
         kept = sorted(b.worker for b in blocks if b.worker is not None)
         parts = [f"workers {', '.join(map(str, kept))} rebuilt"] if kept else []

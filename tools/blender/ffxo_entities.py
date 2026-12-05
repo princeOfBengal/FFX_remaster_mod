@@ -15,7 +15,9 @@ entities (if entities.json exists) in "ffxo entities". The .blend holds the game
 An entity is any object in "ffxo entities" with the custom property ffxo_kind:
   ffxo_kind  = "person"
   ffxo_model = 8273                  a model one of the source event's people uses (tools/maps/entities.py models)
-  ffxo_lines = "{LF}Hello.\n{LF}..."  one message box per line of the text (Fahrenheit text notation)
+  ffxo_lines = "{LF}Hello.\n{LF}..."  one message box per line of the text (Fahrenheit text notation), in English
+  ffxo_lines_fr = "{LF}Bonjour.\n..."  the same boxes in another of the game's languages (fr, de, it, es, ja, ko, zh),
+                                     as many lines; a language without its own gets the English
 Its location is where it stands (the feet); it faces its local +Y (the nose of the marker `scene` makes).
 
   ffxo_kind     = "exit"
@@ -296,6 +298,8 @@ def scene(loc: str) -> Path:
         o["ffxo_kind"] = e["kind"]
         o["ffxo_model"] = e["model"]
         o["ffxo_lines"] = "\n".join(e.get("lines", []))
+        for key in [k for k in e if k.startswith("lines_")]:
+            o[f"ffxo_{key}"] = "\n".join(e[key])
     if not own.objects:
         models = ents_mod.people_models(ev)
         o = add_marker("person", own, people(ev)[0][2] if people(ev) else (0, 0, 0), 0.0, pm)
@@ -347,6 +351,10 @@ def export(loc: str) -> Path:
         lines = [s for s in str(o.get("ffxo_lines", "")).split("\n") if s.strip()]
         if lines:
             e["lines"] = lines
+        for key in sorted(k for k in o.keys() if k.startswith("ffxo_lines_")):
+            said = [s for s in str(o[key]).split("\n") if s.strip()]
+            if said:
+                e[key[len("ffxo_"):]] = said
         out_ents.append(e)
     out = MAPS / loc / m.get("entities", "entities.json")
     out.write_text(json.dumps({"entities": out_ents}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

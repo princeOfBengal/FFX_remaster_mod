@@ -7,11 +7,16 @@ content/maps/<location>/entities.json (written by tools/blender/ffxo_entities.py
   {"entities": [
      {"kind": "person", "name": "guide", "model": 8273,
       "pos": [-640.0, 35.57, -75.0], "yaw": 0.75,
-      "lines": ["{LF}Welcome to the Calm Lands.{BREAK}{LF}Mind the fiends."]}
+      "lines": ["{LF}Welcome to the Calm Lands.{BREAK}{LF}Mind the fiends."],
+      "lines_fr": ["{LF}Bienvenue dans la Plaine Félicité.{BREAK}{LF}Gare aux monstres."]}
   ]}
 
 Positions are game units (y grows downwards), yaw is radians (yaw a faces (cos a, 0, sin a)). Each line is one
-message box in Fahrenheit's text notation (tools/maps/text.py); talking to the person says them in order.
+message box in Fahrenheit's text notation (tools/maps/text.py); talking to the person says them in order. "lines" is
+English; "lines_<lang>" (fr, de, it, es, ja, ko, zh: text.LANGS) are the same boxes in another of the game's
+languages, as many as "lines". The build adds every person's lines to each language's text file of the map, at the
+same numbers; a language without its own gets the English ones (in Japanese, Korean and Chinese, in fullwidth
+letters), so a box is never empty.
 
 kind "person": a person who stands, turns to the player when talked to, says the lines and turns back. The model must
 be one a person of the source event uses: its motion group, turning motions and the map's shared set-up subroutine are
@@ -69,6 +74,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import ebp  # noqa: E402
+from text import LANGS  # noqa: E402
 
 KINDS = {"person", "exit", "save_sphere", "chest"}
 SPHERE_MODEL = 20481
@@ -126,6 +132,17 @@ def load(path: Path) -> list[dict]:
                 raise ValueError(f"{where}: model must be a number")
             if not isinstance(e.get("lines", []), list) or not all(isinstance(s, str) for s in e.get("lines", [])):
                 raise ValueError(f"{where}: lines must be a list of strings")
+            for key in [k for k in e if k.startswith("lines_")]:
+                lang = key[len("lines_"):]
+                if lang not in LANGS or lang == "en":
+                    raise ValueError(f"{where}: {key}: no such language; lines_ takes one of "
+                                     f"{', '.join(k for k in LANGS if k != 'en')} (lines is English)")
+                v = e[key]
+                if not isinstance(v, list) or not all(isinstance(s, str) for s in v):
+                    raise ValueError(f"{where}: {key} must be a list of strings")
+                if len(v) != len(e.get("lines", [])):
+                    raise ValueError(f"{where}: {key} has {len(v)} lines and lines {len(e.get('lines', []))}: each "
+                                     f"language says the same message boxes")
         elif e["kind"] == "save_sphere":
             point("pos")
             if "entrance" in e and (not isinstance(e["entrance"], int) or e["entrance"] < 0):
@@ -573,6 +590,15 @@ def listing(ents: list[dict], ev: ebp.Event, first_line: int) -> tuple[str, list
         text += person(e, m, first_line + len(lines)) + "\n"
         lines += e.get("lines", [])
     return text, lines
+
+
+def lines_in(ents: list[dict], lang: str) -> list[str]:
+    """The new lines in a language, in the order listing() numbers them: a person's lines_<lang>, else its English."""
+    out: list[str] = []
+    for e in ents:
+        if e["kind"] == "person":
+            out += e.get(f"lines_{lang}", e.get("lines", [])) if lang != "en" else e.get("lines", [])
+    return out
 
 
 def main() -> None:
