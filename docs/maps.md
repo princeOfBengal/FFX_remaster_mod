@@ -260,8 +260,9 @@ moves to the end of the chunk, and the two new floats move the float table: the 
 Status: built 2026-12-05; **the second design passed every step of the test plan in game the same day** (the first
 crashed; results below). Code: [tools/maps/ebp.py](../tools/maps/ebp.py).
 
-A listing can add workers: `worker new kind 1` starts one, written like any other worker. Only kind 1 (a person or an
-object, the kind with a model) can be added so far. Worker kinds, from FFXDataParser and a survey of all 396 events:
+A listing can add workers: `worker new kind 1` starts one, written like any other worker. Kinds 1 (a person or an
+object, the kind with a model) and 2 (an edge trigger, such as an exit; "Exits from Blender" below) can be added so
+far. Worker kinds, from FFXDataParser and a survey of all 396 events:
 
 | kind | what | functions |
 |---|---|---|
@@ -415,10 +416,73 @@ made with the steps above: a "merchant" (model 8280) at (−660, 39.0, −82) an
   `calm_people` still left the game reading its own `.bin`; after a restart the location's copy was served. Not
   explained yet; restart the game after a build adds a new file to a location.
 
+## Exits from Blender (C2, fifth part)
+
+Status: built and tested in game 2026-12-05 (results below). Code: [tools/maps/ebp.py](../tools/maps/ebp.py) (new workers of
+any group), [tools/maps/entities.py](../tools/maps/entities.py) (kind `exit`),
+[tools/blender/ffxo_entities.py](../tools/blender/ffxo_entities.py) (gates, the map's exits and entrances).
+
+**The game's exits.** A map exit is a kind-2 worker, an edge trigger. Its set-up (function 0) places a line with
+`setCollisionEdgePosition(x1, y1, z1, x2, y2, z2)` (on the floor), then `setCollisionEdgeLength(10, 10)` and
+`0x007f(1)`; crossing it runs function 4, which sets a fade (`setRoomFadeoutTime(15)`, `setRoomFadeoutMode(0)`) and
+calls `0x0011(room, entrance)`. Some exits first ask worker 0 (the party leader) to walk out (`req` function 23–25)
+and wait; `nagi0000` worker 101 does not, and ours are shaped like it. The room is the target event's id
+(`ffx_ps2/ffx/proj/event/header/eventid.bin`, read by `ebp.event_ids()`); the entrance is an index into the target
+script's entrance table (header `+0x04`..`+0x08`, 0x20 bytes each: u32, u16, u16, then yaw, x, y, z;
+`ebp.entrances()`; `python tools/maps/entities.py entrances nagi0100` lists them).
+
+**New workers of any group.** A new worker goes after the last worker of its own group (1, 4, 2/3, 5/6, 0); each
+later group starts as many places further on as were added before it, and only the workers whose places are taken
+move to their group's end (as for people). The header's count for the group grows with it: `+0x14` kinds 2/3,
+`+0x16` kind 4, `+0x1C` kinds 5/6, and `+0x36` (every worker but the subroutines; the kind-1 count is that less the
+three others). All 396 events' headers agree with their workers, and the build checks the written ones do. Adding an
+exit to `nagi0000`: it becomes worker 107 (the end of the 2/3 group); the first 5/6 worker (107) moves to 149 and the
+subroutine to 150.
+
+**Placing exits.** In the scene `ffxo_entities.py scene` makes, "ffxo reference" now also shows the map's own exits
+as wire gates (`<worker> exit to <event> <entrance>`) and its entrances as arrows (`entrance <n>`, pointing the way
+the player faces on arriving). An exit entity is a gate (a vertical quad) in "ffxo entities" with `ffxo_kind` =
+`exit`, `ffxo_target` (an event name) and `ffxo_entrance`; the line between its vertices 0 and 1 (its bottom, in
+world space) is the edge. `export` writes `{"kind": "exit", "name", "from", "to", "target", "entrance"}`; the build
+checks the target exists and has that entrance.
+
+Checks: `ebp.py roundtrip` still byte-identical on all 396 events; adding two people and two exits to every event
+builds, reads back with the counts and kinds as intended, and lists and assembles back identically (396/396); the
+Blender scene made from `calm_people`'s entities exports the same `entities.json`.
+
+**Test location `calm_people`** gets an exit, placed in Blender with a ray cast onto the floor: "to central", a gate
+from (−614.2, 35.1, −89.9) to (−638.6, 41.1, −107.4), 45 units behind entrance 4 (past the two people, towards the
+plain), leading to `nagi0100` (Calm Lands, the central part; room 279) entrance 0. The build: new workers 72, 73
+(the people) and 109 (the exit); 72→93, 73→94, 93→107, 94→108, 107→149, 108→150, 109→151, 149→152.
+
+### Test plan (needs the game)
+
+1. **Still standing.** `warp calm_people 4`, `enc 0` (no random battles while walking); `where 72`, `where 73` as
+   before; `talk 73` still says the traveller's lines.
+2. **Crossing.** Put Tidus just short of the gate (`atel 0013 0 <x y z>`) and walk him over it: the screen fades,
+   the log shows a plain `scene 279 set up` (the location is over), and the party stands in the Calm Lands' central
+   part at its entrance 0, (61.0, 2.4, −345.0).
+3. **The other way.** Back in `calm_people`, cross the gate from the far side: note whether it fires (the game's
+   exits are only ever crossed outwards).
+4. **The map's own exits** still lead where they did (the location's renumbered triggers).
+
+### Results, 2026-12-05 (save 87, lab game)
+
+- **1 passes.** `warp calm_people 4`: the location serves its script and English text; `where 72`: chr 8280 at
+  (−660.0, 39.0, −82.0), `where 73`: chr 8273 at (−640.0, 36.6, −75.0), as before.
+- **2 passes.** `atel 0013 0 -635.1 38.5 -86.5` put Tidus about 15 units short of the gate on the camp side; holding
+  Down for 0.4 s walked him over it: the screen faded, the log shows `scene 279 set up` (plain: the location is over)
+  and `left map 223 (calm_people) for 279`, and Tidus stands at (61.0, 2.4, −345.0), `nagi0100`'s entrance 0.
+- **3: it fires both ways.** Back in `calm_people`, putting Tidus on the far side with `atel 0013` (a jump across the
+  line) did not fire it; walking him back over it towards the camp did (`scene 279 set up` again). So an exit fires
+  when the player walks over it in either direction, not when moved across it by a script.
+- **4 passes.** `warp calm_people 1` (beside the game's exit to `nagi0700`, worker 99, not renumbered) and walking
+  into the passage: `scene 307 set up`, `left map 223 (calm_people) for 307`.
+
 ## Next (C2)
 
-- **Blender entities.** People, chests, a save sphere and exits placed in Blender, written as workers of a location's
-  script. People can be placed in Blender now (kind 1, with lines of their own, English only); the save sphere is kind 1 too (`nagi0000` worker 68); chests not yet checked. Exits are kind 2/3 triggers and
-  need adding to a later group (the same rotation, plus the header's 2/3 count).
+- **Blender entities.** People (kind 1, lines of their own, English only) and exits (kind 2) can be placed in Blender
+  now. Still to do: a save sphere (kind 1, `nagi0000` worker 68), chests (not yet checked), and exits that lead into
+  another mod location (the game's `0x0011` takes a room, so that would need the mod to step in).
 - **Unused host rooms.** The exe still has unused developer rooms (`test01`…`test39`, `sample01`, `camtest0`) that
   could host locations without sharing a real map's room.

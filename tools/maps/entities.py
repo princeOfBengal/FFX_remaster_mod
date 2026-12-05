@@ -17,7 +17,18 @@ kind "person": a person who stands, turns to the player when talked to, says the
 be one a person of the source event uses: its motion group, turning motions and the map's shared set-up subroutine are
 taken from that person's set-up (read from the game's file at build time, so nothing of the game's is stored here).
 
-  python tools/maps/entities.py models <event>    the models the event's people use, with what is taken from them
+kind "exit": a line on the floor that takes the player to another map when they walk over it, as the game's exits do
+(a kind-2 edge trigger: its set-up places the edge, crossing it fades out and calls 0x0011 with the room and entrance).
+
+     {"kind": "exit", "name": "to central", "from": [-600, 36, -80], "to": [-600, 36, -40],
+      "target": "nagi0100", "entrance": 0}
+
+  from, to   the edge's ends (game units, on the floor)
+  target     the event (map) it leads to, by name; entrance: one of that map's entrances (where the player arrives;
+             tools/blender/ffxo_entities.py shows the source map's own, and `entities.py entrances <event>` lists any)
+
+  python tools/maps/entities.py models <event>     the models the event's people use, with what is taken from them
+  python tools/maps/entities.py entrances <event>  the event's entrances (yaw, position)
 """
 from __future__ import annotations
 
@@ -32,7 +43,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import ebp  # noqa: E402
 
-KINDS = {"person"}
+KINDS = {"person", "exit"}
 
 
 @dataclass
@@ -78,12 +89,22 @@ def load(path: Path) -> list[dict]:
         where = f"{path.name}: entity {n} ({e.get('name', '?')})"
         if e.get("kind") not in KINDS:
             raise ValueError(f"{where}: kind must be one of {sorted(KINDS)}")
-        if len(e.get("pos", [])) != 3 or not all(isinstance(c, (int, float)) for c in e["pos"]):
-            raise ValueError(f"{where}: pos must be [x, y, z]")
-        if not isinstance(e.get("model"), int):
-            raise ValueError(f"{where}: model must be a number")
-        if not isinstance(e.get("lines", []), list) or not all(isinstance(s, str) for s in e.get("lines", [])):
-            raise ValueError(f"{where}: lines must be a list of strings")
+        def point(key: str) -> None:
+            if len(e.get(key, [])) != 3 or not all(isinstance(c, (int, float)) for c in e[key]):
+                raise ValueError(f"{where}: {key} must be [x, y, z]")
+        if e["kind"] == "person":
+            point("pos")
+            if not isinstance(e.get("model"), int):
+                raise ValueError(f"{where}: model must be a number")
+            if not isinstance(e.get("lines", []), list) or not all(isinstance(s, str) for s in e.get("lines", [])):
+                raise ValueError(f"{where}: lines must be a list of strings")
+        else:
+            point("from")
+            point("to")
+            if not isinstance(e.get("target"), str) or not e["target"]:
+                raise ValueError(f"{where}: target must be an event name (such as nagi0100)")
+            if not isinstance(e.get("entrance", 0), int) or e.get("entrance", 0) < 0:
+                raise ValueError(f"{where}: entrance must be a number from 0")
         if e.get("name") in names:
             raise ValueError(f"{where}: two entities have this name")
         names.add(e.get("name"))
@@ -223,11 +244,62 @@ function 2
     return out
 
 
+def exit_(e: dict) -> str:
+    """The listing of a new kind-2 worker for an exit entity (shaped like the game's plainest exits)."""
+    target = e["target"].lower()
+    room = ebp.event_ids().get(target)
+    if room is None:
+        raise ValueError(f"entity {e.get('name')}: no event named {target!r}")
+    tpath, tdata = ebp.load(target)
+    n = len(ebp.entrances(ebp.parse(tpath, tdata)))
+    ent = e.get("entrance", 0)
+    if ent >= n:
+        raise ValueError(f"entity {e.get('name')}: {target} has {n} entrances (0..{n - 1}), not {ent}")
+    (x1, y1, z1), (x2, y2, z2) = e["from"], e["to"]
+    return f"""worker new kind 2    ; entity "{e.get('name', '')}": exit to {target} (room {room}), entrance {ent}
+function 0
+    pushf {f(x1)}
+    pushf {f(y1)}
+    pushf {f(z1)}
+    pushf {f(x2)}
+    pushf {f(y2)}
+    pushf {f(z2)}
+    callpopa setCollisionEdgePosition
+    pushii 10
+    pushii 10
+    callpopa setCollisionEdgeLength
+    pushii 1
+    callpopa 0x007f
+    ret
+function 1
+    callpopa halt
+function 2
+function 3
+    ret
+function 4
+    pushii 15
+    callpopa setRoomFadeoutTime
+    pushii 0
+    callpopa setRoomFadeoutMode
+    pushii {room}
+    pushii {ent}
+    callpopa 0x0011
+    ret
+function 5
+function 6
+function 7
+    ret
+"""
+
+
 def listing(ents: list[dict], ev: ebp.Event, first_line: int) -> tuple[str, list[str]]:
     """The listing of every entity's worker, and the new lines they say (numbered from first_line)."""
     models = people_models(ev)
     text, lines = "", []
     for e in ents:
+        if e["kind"] == "exit":
+            text += exit_(e) + chr(10)
+            continue
         m = models.get(e["model"])
         if m is None:
             raise ValueError(f"entity {e.get('name')}: model {e['model']} is not one a person of {Path(ev.path).stem} "
@@ -242,10 +314,16 @@ def main() -> None:
     ap.add_argument("--vbf", type=Path, default=ebp.DEFAULT_VBF)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("models"); p.add_argument("event")
+    p = sub.add_parser("entrances"); p.add_argument("event")
     args = ap.parse_args()
     ebp._vbf_path = args.vbf
     path, d = ebp.load(args.event)
     ev = ebp.parse(path, d)
+    if args.cmd == "entrances":
+        print(f"{args.event} (room {ebp.event_ids().get(args.event.lower(), '?')}):")
+        for i, (yaw, x, y, z) in enumerate(ebp.entrances(ev)):
+            print(f"  entrance {i}: ({x:.1f}, {y:.1f}, {z:.1f}), yaw {yaw:.3f}")
+        return
     for m in sorted(people_models(ev).values(), key=lambda m: m.model):
         print(f"model {m.model:5}: as worker {m.worker:3}, motion group {m.motion_group}, "
               f"set-up subroutine {m.setup if m.setup is not None else '-'}")

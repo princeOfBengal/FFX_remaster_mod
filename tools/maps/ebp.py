@@ -16,7 +16,8 @@ Commands:
 (--vbf). Only the standard library is used. The call names come from tools/maps/atel_calls.txt (FFXDataParser, MIT).
 
 The text: one block per worker ("worker 12"), in which "function 3" marks where function 3 starts and "j5:" where
-jump 5 of the worker lands. "worker new kind 1" starts a worker to add (a person or object; other kinds not yet).
+jump 5 of the worker lands. "worker new kind 1" starts a worker to add (1: a person or object; 2: an edge
+trigger, such as a map exit; other kinds not yet).
 Instructions are indented. Operands:
   pushii -5            16-bit immediate                 pushi 100000      a 32-bit constant (pooled; "@7" pins the slot)
   pushf 1.5            a float constant (pooled)         pushv v12         variable 12 of the script (also popv, ...)
@@ -94,6 +95,34 @@ def all_events():
         low = e.path.lower()
         if low.startswith(EVENT_ROOT) and low.endswith(".ebp") and not low.rsplit("/", 1)[1].startswith("dbg_"):
             yield e.path, v.read(e)
+
+
+EVENT_IDS = "ffx_ps2/ffx/proj/event/header/eventid.bin"
+_event_ids: dict[str, int] | None = None
+
+
+def event_ids() -> dict[str, int]:
+    """Event names to ids (an event's id is also its room's: the room a map exit's 0x0011 takes). eventid.bin holds
+    402 entries of (u32 offset, u32 length) of the names (docs/re/ffx-exe.md, "Rooms and events")."""
+    global _event_ids
+    if _event_ids is None:
+        v = archive()
+        e = next(e for e in v.entries if e.path.lower() == EVENT_IDS)
+        b = v.read(e)
+        _event_ids = {}
+        for i in range(U32(b, 0) // 8):
+            o, n = U32(b, 8 * i), U32(b, 8 * i + 4)
+            name = b[o:o + n].split(bytes(1))[0].decode("ascii", "replace") if n else ""
+            if name:
+                _event_ids.setdefault(name, i)
+    return _event_ids
+
+
+def entrances(ev: "Event") -> list[tuple[float, float, float, float]]:
+    """The map's entrances (where another map's exit brings the player): yaw, x, y, z. Script header +0x04 .. +0x08,
+    0x20 bytes each: u32, u16, u16, then f32 yaw, x, y, z."""
+    a, b = U32(ev.s, 4), U32(ev.s, 8)
+    return [struct.unpack_from("<4f", ev.s, a + 0x20 * i + 8) for i in range((b - a) // 0x20)]
 
 
 # ================================================================ opcodes
@@ -449,7 +478,7 @@ class Block:
     lines: list[tuple[int, str]]
     name: str = ""            # how messages name it
 
-NEW_KINDS = {1}               # kinds that can be added so far (docs/maps.md, "New workers")
+NEW_KINDS = {1, 2}            # kinds that can be added so far (docs/maps.md, "New workers")
 
 
 def parse_text(text: str) -> list[Block]:
@@ -496,25 +525,38 @@ def group_of(kind: int) -> int:
     return next(g for g, ks in enumerate(GROUPS) if kind in ks)
 
 
-def numbering(kinds: list[int], added: int) -> dict[int, int]:
-    """Where each worker goes when `added` kind-1 workers are put after the last kind-1 worker: each later group
-    starts `added` places further on, and in it only the first `added` workers move (to its end); the others keep
-    their numbers, so as few references as possible change."""
+def numbering(kinds: list[int], new_kinds: list[int]) -> tuple[dict[int, int], list[int]]:
+    """Where each worker goes when workers of new_kinds are added, each after the last worker of its group: each later
+    group starts as many places further on as were added before it, and in it only the workers whose places are
+    taken move (to the group's end); the others keep their numbers, so as few references as possible change. Also
+    the new workers' numbers, in the order of new_kinds."""
     new_of = {i: i for i in range(len(kinds))}
-    if not added:
-        return new_of
-    s = 0
+    adds = [sum(1 for k in new_kinds if group_of(k) == g) for g in range(len(GROUPS))]
+    first_new = []
+    s = shift = 0
     for g in range(len(GROUPS)):
         m = sum(1 for k in kinds if group_of(k) == g)
-        if g > 0:
-            places = range(s + added, s + added + m)
+        if shift:
+            places = range(s + shift, s + shift + m)
             stay = {i for i in range(s, s + m) if i in places}
             free = [i for i in places if i not in stay]
             movers = [i for i in range(s, s + m) if i not in stay]
             for old, new in zip(movers, free):
                 new_of[old] = new
+        first_new.append(s + shift + m)
+        shift += adds[g]
         s += m
-    return new_of
+    added = []
+    for k in new_kinds:
+        g = group_of(k)
+        added.append(first_new[g])
+        first_new[g] += 1
+    return new_of, added
+
+
+# header counts by group (all 396 events agree with their workers): +0x14 kinds 2/3, +0x16 kind 4, +0x1C kinds 5/6,
+# +0x36 every worker but the subroutines (the "actors"); the kind-1 count is the actors less the three others
+HEADER_COUNTS = [(0x14, (2, 3)), (0x16, (4,)), (0x1C, (5, 6)), (0x36, (1, 2, 3, 4, 5, 6))]
 
 
 def num(s: str) -> int:
@@ -641,15 +683,13 @@ def build(ev: Event, text: str) -> Built:
     blocks = parse_text(text)
     ints, floats = list(ev.ints), list(ev.floats)
     s = bytearray(ev.s)
-    nw, na = U16(s, 0x34), U16(s, 0x36)
+    nw = U16(s, 0x34)
     kinds = [w.type for w in ev.workers]
     if [group_of(k) for k in kinds] != sorted(group_of(k) for k in kinds):
         raise ValueError("the workers are not in the game's kind order (1, 4, 2/3, 5/6, 0)")
-    n1 = kinds.count(1)
     new = [b for b in blocks if b.worker is None]
     k = len(new)
-    new_of = numbering(kinds, k)
-    added = list(range(n1, n1 + k))
+    new_of, added = numbering(kinds, [b.kind for b in new])
     for b in blocks:
         if b.worker is not None and b.worker >= nw:
             raise ValueError(f"worker {b.worker}: the script has {nw} workers (add one with 'worker new kind 1')")
@@ -713,7 +753,9 @@ def build(ev: Event, text: str) -> Built:
             table[wi] = put_tail(bytes(h))
         heads = table
         struct.pack_into(f"<{len(heads)}I", s, 0x38, *heads)
-        struct.pack_into("<2H", s, 0x34, nw + k, na + k)
+        struct.pack_into("<H", s, 0x34, nw + k)
+        for off, ks in HEADER_COUNTS:
+            struct.pack_into("<H", s, off, U16(s, off) + sum(1 for b in new if b.kind in ks))
         if U16(s, 0x18) < nw:   # the main worker (0xFFFF: none)
             struct.pack_into("<H", s, 0x18, new_of[U16(s, 0x18)])
 
@@ -757,23 +799,26 @@ def build(ev: Event, text: str) -> Built:
     if len(s) > len(ev.s):
         s.extend(bytes((-len(s)) % 16))
     out = rebuild_file(ev, bytes(s))
-    check(out, ev, placed, ints, floats, new_of, added, {b.worker for b in blocks if b.worker is not None})
+    check(out, ev, placed, ints, floats, new_of, added, [b.kind for b in new],
+          {b.worker for b in blocks if b.worker is not None})
     return Built(out, new_of, added, sorted(run_refs))
 
 
 def check(out: bytes, ev: Event, placed: dict[int, tuple[int, bytes, list[int], list[int]]], ints: list[int],
-          floats: list[int], new_of: dict[int, int], added: list[int], edited: set[int]) -> None:
+          floats: list[int], new_of: dict[int, int], added: list[int], new_kinds: list[int],
+          edited: set[int]) -> None:
     """Reads the new file back: every rebuilt worker's tables and code, the constants and the worker counts must be
     as intended, the kinds in the game's order, and every other worker as in the game's file (apart from renumbered
     worker references)."""
     ev2 = parse(ev.path, out)
     k = len(added)
-    if len(ev2.workers) != len(ev.workers) + k or U16(ev2.s, 0x36) != U16(ev.s, 0x36) + k:
-        raise ValueError("the written worker counts do not read back as intended")
     kinds2 = [w.type for w in ev2.workers]
+    if len(ev2.workers) != len(ev.workers) + k or any(U16(ev2.s, off) != sum(1 for x in kinds2 if x in ks)
+                                                     for off, ks in HEADER_COUNTS):
+        raise ValueError("the written worker counts do not read back as intended")
     if [group_of(x) for x in kinds2] != sorted(group_of(x) for x in kinds2):
         raise ValueError("the written workers are not in the game's kind order")
-    if any(kinds2[i] != 1 for i in added):
+    if any(kinds2[i] != kind for i, kind in zip(added, new_kinds)):
         raise ValueError("the new workers are not where intended")
     for wi, (at, code, funcs, jumps) in placed.items():
         w = ev2.workers[wi]

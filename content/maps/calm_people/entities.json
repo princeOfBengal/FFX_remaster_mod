@@ -15,6 +15,22 @@
       ]
     },
     {
+      "kind": "exit",
+      "name": "to central",
+      "from": [
+        -614.197,
+        35.075,
+        -89.903
+      ],
+      "to": [
+        -638.55,
+        41.127,
+        -107.423
+      ],
+      "target": "nagi0100",
+      "entrance": 0
+    },
+    {
       "kind": "person",
       "name": "traveller",
       "model": 8273,

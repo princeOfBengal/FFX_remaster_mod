@@ -6,16 +6,25 @@
 In Blender's own Python console or Text Editor the same works with `sys.argv` set, or by calling scene()/export().
 
 `scene` builds a reference scene from the game's files: the location's floor (the map's walkmesh, or the location's
-own floor OBJ if it has one) in the collection "ffxo floor", a marker for each of the source event's people in
-"ffxo reference" (named "<worker> chr <model>"), and the location's entities (if entities.json exists) in
-"ffxo entities". The .blend holds the game's floor, so it stays out of git (content/maps/*/*.blend).
+own floor OBJ if it has one) in the collection "ffxo floor"; in "ffxo reference", a marker for each of the source
+event's people (named "<worker> chr <model>"), a gate for each of its exits ("<worker> exit to <event> <entrance>")
+and an arrow for each of its entrances ("entrance <n>", facing the way the player arrives); and the location's
+entities (if entities.json exists) in "ffxo entities". The .blend holds the game's floor, so it stays out of git
+(content/maps/*/*.blend).
 
 An entity is any object in "ffxo entities" with the custom property ffxo_kind:
   ffxo_kind  = "person"
   ffxo_model = 8273                  a model one of the source event's people uses (tools/maps/entities.py models)
   ffxo_lines = "{LF}Hello.\n{LF}..."  one message box per line of the text (Fahrenheit text notation)
-Its location is where it stands (the feet); it faces its local +Y (the nose of the marker `scene` makes). Add more by
-duplicating a marker (Shift+D) and editing its properties.
+Its location is where it stands (the feet); it faces its local +Y (the nose of the marker `scene` makes).
+
+  ffxo_kind     = "exit"
+  ffxo_target   = "nagi0100"         the map it leads to (an event name)
+  ffxo_entrance = 0                  where the player arrives there (tools/maps/entities.py entrances <event>)
+A gate: the edge between its vertices 0 and 1 (the bottom of the gate `scene` makes, in world space) is the line the
+player crosses. Move, turn or stretch the object as a whole (or move those two vertices in Edit Mode).
+
+Add more of either by duplicating one (Shift+D) and editing its properties.
 
 Axes: the scene is Z up, in game units; Blender (X, Y, Z) = game (x, -z, -y) (the game's y grows downwards), the same
 as importing the floor OBJ from tools/maps/vpa.py with "Y up". A game yaw a faces (cos a, 0, sin a); a marker turned by
@@ -40,6 +49,7 @@ import vpa  # noqa: E402
 MAPS = ROOT / "content" / "maps"
 FLOOR, REFERENCE, ENTITIES = "ffxo floor", "ffxo reference", "ffxo entities"
 PERSON_HEIGHT = 16.0          # marker size, game units
+GATE_HEIGHT = 20.0
 
 
 def to_blender(x: float, y: float, z: float) -> tuple[float, float, float]:
@@ -83,6 +93,28 @@ def person_mesh(name: str) -> bpy.types.Mesh:
     return me
 
 
+def gate_mesh(name: str, a, b) -> bpy.types.Mesh:
+    """A vertical quad standing on the edge from a to b (Blender coordinates): vertices 0 and 1 are a and b."""
+    a, b = tuple(a), tuple(b)
+    up = lambda v: (v[0], v[1], v[2] + GATE_HEIGHT)
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([a, b, up(b), up(a)], [], [(0, 1, 2, 3)])
+    me.update()
+    return me
+
+
+def arrow_mesh(name: str) -> bpy.types.Mesh:
+    """A flat arrow on the floor pointing along +Y."""
+    me = bpy.data.meshes.get(name)
+    if me:
+        return me
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([(-3, -6, 0.5), (3, -6, 0.5), (3, 2, 0.5), (6, 2, 0.5), (0, 9, 0.5), (-6, 2, 0.5), (-3, 2, 0.5)],
+                   [], [(0, 1, 2, 6), (6, 2, 3, 4, 5)])
+    me.update()
+    return me
+
+
 def floor_object(loc: str, m: dict) -> bpy.types.Object:
     map_name = m.get("map") or m["source"][:6]
     path, d = vpa.load(map_name)
@@ -122,6 +154,25 @@ def people(ev: ebp.Event) -> list[tuple[int, int, tuple[float, float, float], fl
     return out
 
 
+def exits(ev: ebp.Event) -> list[tuple[int, tuple, tuple, int | None, int | None]]:
+    """The event's exits (edge triggers whose cross function calls 0x0011): worker, the two ends, room, entrance."""
+    out = []
+    for w in ev.workers:
+        if w.type != 2:
+            continue
+        text = "\n".join(ebp.disasm_worker(ev, w)) + "\n"
+        e = re.search(r"((?:    pushf \S+\n){6})    callpopa setCollisionEdgePosition\n", text)
+        t = re.search(r"pushii (\d+)\n    pushii (\d+)\n    callpopa 0x0011", text)
+        if not e or not t:
+            continue
+        try:
+            v = [float(line.split()[1]) for line in e.group(1).strip().splitlines()]
+        except ValueError:
+            continue
+        out.append((w.index, tuple(v[:3]), tuple(v[3:]), int(t.group(1)), int(t.group(2))))
+    return out
+
+
 def add_marker(name: str, coll: bpy.types.Collection, pos, yaw: float, mesh: bpy.types.Mesh) -> bpy.types.Object:
     o = bpy.data.objects.new(name, mesh)
     o.location = to_blender(*pos)
@@ -144,10 +195,29 @@ def scene(loc: str) -> Path:
         o = add_marker(f"{wi} chr {model}", ref, pos, yaw, ref_mesh)
         o.display_type = "WIRE"
         o.hide_select = True
+    names = {i: n for n, i in ebp.event_ids().items()}
+    for wi, a, b, room, ent in exits(ev):
+        o = bpy.data.objects.new(f"{wi} exit to {names.get(room, room)} {ent}",
+                                 gate_mesh(f"exit {wi}", to_blender(*a), to_blender(*b)))
+        o.display_type = "WIRE"
+        o.hide_select = True
+        ref.objects.link(o)
+    am = arrow_mesh("entrance")
+    for i, (yaw, x, y, z) in enumerate(ebp.entrances(ev)):
+        o = add_marker(f"entrance {i}", ref, (x, y, z), yaw, am)
+        o.hide_select = True
     own = collection(ENTITIES, "COLOR_01")
     pm = person_mesh("ffxo person")
     ef = MAPS / loc / m.get("entities", "entities.json")
     for e in (ents_mod.load(ef) if ef.exists() else []):
+        if e["kind"] == "exit":
+            o = bpy.data.objects.new(e.get("name", "exit"), gate_mesh(f"ffxo {e.get('name', 'exit')}",
+                                                                      to_blender(*e["from"]), to_blender(*e["to"])))
+            own.objects.link(o)
+            o["ffxo_kind"] = "exit"
+            o["ffxo_target"] = e["target"]
+            o["ffxo_entrance"] = e.get("entrance", 0)
+            continue
         o = add_marker(e.get("name", "person"), own, e["pos"], e.get("yaw", 0.0), pm)
         o["ffxo_kind"] = e["kind"]
         o["ffxo_model"] = e["model"]
@@ -161,7 +231,7 @@ def scene(loc: str) -> Path:
     out = MAPS / loc / f"{loc}.blend"
     out.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=str(out))
-    print(f"FFXO scene: {out} ({len(floor.data.polygons)} floor triangles, {len(ref.objects)} reference people, "
+    print(f"FFXO scene: {out} ({len(floor.data.polygons)} floor triangles, {len(ref.objects)} reference objects, "
           f"{len(own.objects)} entities)")
     return out
 
@@ -175,6 +245,14 @@ def export(loc: str) -> Path:
     for o in sorted(coll.all_objects, key=lambda o: o.name):
         kind = o.get("ffxo_kind")
         if not kind:
+            continue
+        if kind == "exit":
+            if o.type != "MESH" or len(o.data.vertices) < 2:
+                raise SystemExit(f"FFXO export: exit {o.name} needs a mesh with vertices 0 and 1 (the edge)")
+            ends = [to_game(*(o.matrix_world @ o.data.vertices[i].co)) for i in (0, 1)]
+            out_ents.append({"kind": "exit", "name": o.name,
+                             "from": [round(c, 3) for c in ends[0]], "to": [round(c, 3) for c in ends[1]],
+                             "target": str(o.get("ffxo_target", "")), "entrance": int(o.get("ffxo_entrance", 0))})
             continue
         x, y, z = to_game(*o.matrix_world.translation)
         r = o.matrix_world.to_euler().z

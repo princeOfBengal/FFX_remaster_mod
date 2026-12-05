@@ -102,7 +102,7 @@ def build(loc: str) -> int:
         kept = sorted(b.worker for b in blocks if b.worker is not None)
         parts = [f"workers {', '.join(map(str, kept))} rebuilt"] if kept else []
         if res.added:
-            parts.append(f"{len(res.added)} new worker{'s' * (len(res.added) > 1)} ({', '.join(map(str, res.added))})")
+            parts.append(f"{len(res.added)} new worker{'s' * (len(res.added) > 1)} ({', '.join(map(str, sorted(res.added)))})")
         if lines:
             parts.append(f"{len(lines)} new line{'s' * (len(lines) > 1)} ({first}..{first + len(lines) - 1})")
         print(f"{out.relative_to(ROOT)}: script of {source} with {', '.join(parts)} from {' + '.join(names)} "
