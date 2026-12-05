@@ -551,6 +551,8 @@ public static unsafe class Quests {
                 return;
             }
             case "despawn": Npcs.despawn_all(); return;
+            case "files" when p.Length == 2:   // "files on|off": log every map file the game opens
+                Maps.trace_files = p[1] == "on"; log?.Invoke($"Quest cmd: file trace {(Maps.trace_files ? "on" : "off")}"); return;
             case "maps": Maps.reload(); log?.Invoke($"Quest cmd: {Maps.describe()}"); return;
             case "warp" when p.Length >= 2:   // "warp <location or event name> [entrance]"
                 Maps.warp(p[1], p.Length > 2 && int.TryParse(p[2], out int ent) ? ent : 0);

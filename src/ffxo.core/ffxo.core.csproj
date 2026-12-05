@@ -23,5 +23,7 @@
         <None Include="..\..\content\bosses\*.json" Link="resources\bosses\%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
         <!-- mod locations (docs/maps.md) -->
         <None Include="..\..\content\maps\*.json" Link="resources\maps\%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
+        <!-- a location's own game files, made by tools/maps/vpa.py build (not in git): content/maps/<id>/build/... -->
+        <None Include="..\..\content\maps\**\build\**\*" Link="resources\maps\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 </Project>

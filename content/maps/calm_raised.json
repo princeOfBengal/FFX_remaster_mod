@@ -1,0 +1,6 @@
+{
+  "display": "Calm Lands (raised floor)",
+  "source": "nagi0000",
+  "walkmesh": "walkmesh.from_game.obj",
+  "note": "C2 test: the Calm Lands travel agency map with a floor of its own, the game's floor raised 20 units. Made by: tools/maps/vpa.py export nagi00 content/maps/calm_raised/walkmesh.from_game.obj --raise 20, then tools/maps/vpa.py build calm_raised (both outputs come from the game's files and stay out of git). Expected: the party walks 20 units above the ground."
+}

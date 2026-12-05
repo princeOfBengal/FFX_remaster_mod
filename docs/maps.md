@@ -141,9 +141,63 @@ Demo locations:
   camera where it was, even while he walks. That path only runs if a load ever sets the scene up before PostLoadGame;
   if it does, it needs a camera fix.
 
+## Files of its own (C2, first part: the floor)
+
+Status: built 2026-12-05, **every step of the test plan passed in game the same day** (results below). Code: [src/ffxo.core/map_files.cs](../src/ffxo.core/map_files.cs),
+[tools/maps/vpa.py](../tools/maps/vpa.py). Format: [docs/re/ffx-exe.md](re/ffx-exe.md), "The floor in `mapout.vpa`".
+
+A location can carry its own copies of game files in `content/maps/<id>/build/<archive path>`. While the location is
+the current scene, the game gets those instead of the archive's. The first use is a new **floor** (walkmesh): the
+source map's `mapout.vpa` with its floor section replaced.
+
+**Making a floor:**
+1. Export the source map's floor: `python tools/maps/vpa.py export nagi00 content/maps/<id>/floor.from_game.obj`.
+   The OBJ is in game units, Y up. Each triangle's flags (collision group and the rest) are its material name,
+   `f_XXXXXXXX`; keep them on the faces you keep, and give new faces one of them.
+2. Edit it in Blender (import and export OBJ with "Y up", triangulated or not: faces are split into fans). Triangles
+   connect where they share a vertex; split edges (T-junctions) are walls.
+3. Name it in the location: `"walkmesh": "floor.obj"` (and `"map": "nagi00"` if the map is not the source event's own,
+   `nagi0000` → `nagi00`).
+4. `python tools/maps/vpa.py build <id>` writes `content/maps/<id>/build/ffx_ps2/.../mapout.vpa`, made from the
+   game's own file (read from `FFX_Data.vbf`, `--vbf` to point elsewhere). Then deploy.
+
+Files made from the game's (`build/` and `*.from_game.obj`) stay out of git; a released mod will need to build them
+on the player's machine from their own game.
+
+Limits: at most 65535 vertices and 65534 triangles; vertices within ±32767 / scale game units of the map's origin
+(±2093 for nagi00). Other parts of `mapout.vpa` (sections 5, 14, 15) are kept as they are: what they hold is not known
+yet, so a floor far from the original one may disagree with them.
+
+**Test location `calm_raised`:** the Calm Lands travel agency map with the game's floor moved up 20 units
+(`vpa.py export nagi00 content/maps/calm_raised/walkmesh.from_game.obj --raise 20`, then `vpa.py build calm_raised`).
+
+### Test plan (needs the game)
+
+1. **Load.** Deploy; the log lists `Map calm_raised: nagi0000 (223) in room nagi0000 (223), …, own files:
+   ffx_ps2/ffx/master/jppc/map/nagi/nagi00/bin/mapout.vpa`.
+2. **Served.** From nagi0000 (save 87), `warp calm_raised`. The log shows `calm_raised serves its own …mapout.vpa`
+   during the scene init. The quest command `files on` logs every other map file the game opens as well.
+3. **Used.** Tidus and the other people walk about 20 units above the grass.
+4. **Back.** `warp nagi0000`: the game's own floor again (the log shows the plain `game opens …mapout.vpa`).
+5. **Save and load** in `calm_raised` (autosave): the raised floor comes back with the location.
+
+### Results, 2026-12-05 (save 87, lab game)
+
+- **1 passes.** The log lists `calm_raised` with its own `…/nagi00/bin/mapout.vpa`.
+- **2 passes.** The game opens `mapout.vpa` three times during each scene init (after the mod has chosen the
+  location), including on a warp within the same map, so the location's file is the one loaded. The title map's
+  `mapout.vpa` is opened the same way.
+- **3 passes.** Tidus appears and stands 20 units above the grass, his shadow on the real ground below him. The floor
+  under him at entrance 0 is triangle 672 at y −101.7; the game's floor there is at −81.7. He walks on the raised
+  floor (about 100 units forward, still on it), and 20 of 23 actors stand on the floor. This also settles the
+  direction of y: it grows downwards. Exits and battles on the new floor were not tried.
+- **4 passes.** `warp nagi0000` loads the game's own `mapout.vpa`, and Tidus stands on the grass at y −81.7.
+- **5 passes.** The warp into `calm_raised` autosaved; after quitting and relaunching, loading that autosave logs
+  `the save was made in calm_raised`, the location serves its floor again, and Tidus floats at y −101.7.
+
 ## Next (C2)
 
-- **Script and walkmesh.** A location whose script and walkmesh are new files instead of another event's: the same
-  slot redirect, served from `content/maps/<id>/` instead of the archive.
+- **Script.** A location whose script is a new file instead of another event's: the same slot redirect, served from
+  `content/maps/<id>/`.
 - **Unused host rooms.** The exe still has unused developer rooms (`test01`…`test39`, `sample01`, `camtest0`) that
   could host locations without sharing a real map's room.

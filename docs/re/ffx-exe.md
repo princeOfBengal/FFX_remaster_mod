@@ -366,6 +366,40 @@ it for the cutscene camera: shots move to the other side or swing around their t
 no floor (scenery) or past another actor. The quest command `walkmesh` reads it again and logs the triangles under the
 first actor.
 
+### The floor in `mapout.vpa` [file, decomp]
+
+Each field map has `ffx_ps2/ffx/master/jppc/map/<area>/<map>/bin/mapout.vpa` in FFX_Data.vbf (491 files, battle maps
+included). `tools/maps/vpa.py` reads and writes the floor. Its `roundtrip` command rewrites the floor of all 327 field
+maps that have one byte for byte, and also passes them through OBJ and back unchanged (checked 2026-12-05).
+
+- **Header:** "MAP1", then 31 u32 section offsets (0 = absent). A section runs to the next larger offset. nagi00 has
+  sections 5 (0x80, the bulk), 6 (the floor), 14 and 15. Offsets inside a section are relative to its own start, so
+  a section can grow if the header offsets of the sections after it move with it.
+- **Section 6, the floor** (`VpaNavMesh`):
+  - `+0x04` u16 0x1203, `+0x06` u16 1, `+0x0A` u16 vertex count, `+0x0C` f32 scale × 10, `+0x18` u32 vertex offset
+    (0x20), `+0x1C` u32 footer offset;
+  - vertices: 4 × s16 (x, y, z, 0), then padding to 16 bytes (the padding holds leftover bytes; ignored);
+  - triangles, 16 bytes: u16 v0, v1, v2; u16 neighbour across edge v0–v1, v1–v2, v2–v0 (0xFFFF: none); u32 flags;
+  - footer: u32 0, u32 0, u32 triangle count, u32 triangle offset. The section ends 16 bytes after the footer starts.
+- **Neighbours** are the other triangle on the same edge (same vertex indices) on 323 of 327 maps. Four maps (klyt02,
+  guad02, guad07, dome02) also link triangles across seams that share no vertex, or pick one of three triangles on an
+  edge; the tool keeps those links while both triangles are unchanged.
+- **The game reads only section 6 for the floor.** `FUN_0083ea00(nav)` sets the globals above from it: triangle count
+  = the short at `footer + 8`, triangles at the footer's offset, vertices at `+0x18`, scale = `+0xC` / 10. It also
+  resets every actor's floor triangle (`+0x824` = 0xFFFF). No grid or other index is built from the floor elsewhere in
+  the file, as far as the decomp shows; in game, a floor replaced in section 6 alone is the one actors stand and walk on.
+- Game y grows downwards: an actor higher up has a smaller y (confirmed in game with the `calm_raised` floor, raised
+  20 units by subtracting 20 × scale from every vertex's y).
+- Vertex coordinates are shorts, so a floor can reach ±32767 / scale game units (±2093 at nagi00's scale).
+
+### Opening game files [Fahrenheit source, decomp]
+
+Every game file is opened through Phyre's `PStreamFile` constructor (offset 0x207BC0, thiscall `(this, path,
+read_only, p3, p4, p5)`), and the CD layer's size query (`CDfileSize_PC` → `sceOpen`/`sceFileSize`) goes through it
+too. The struct begins with the OS handle (`+0`) and the VBF file pointer (`+4`). Fahrenheit's EFL loader serves a
+loose file by opening it with CreateFileW, storing that handle and clearing the VBF pointer; `Maps` (map_files.cs)
+does the same for a location's own files. Fahrenheit chains several hooks on one function, so both coexist.
+
 ## Rooms and events (C1 mod locations) [decomp]
 
 Read in Ghidra on 2026-12-04; nothing here is checked in game yet. Used by `Maps` (ffxo.core, docs/maps.md). The

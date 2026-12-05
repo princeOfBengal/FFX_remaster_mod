@@ -10,7 +10,11 @@ public sealed class MapDef {
     public string source = "";         // event whose files are loaded: script, motions, text, and through them the field
     public string? host;               // room the game believes it is in (default: the source's own room)
     public string? note;
+    public string? walkmesh;           // OBJ of a new floor, beside this file in <id>/ (tools/maps/vpa.py build)
+    public string? map;                // the map whose files are edited (default: from the source event, "nagi0000" -> nagi00)
     [System.Text.Json.Serialization.JsonIgnore] public string path = "";
+    /// <summary>The location's own copies of game files, by archive path (map_files.cs).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public Dictionary<string, string> files = new();
     [System.Text.Json.Serialization.JsonIgnore] public int source_id = -1, host_id = -1;
 
     /// <summary>A stable number for the mod save block (which holds only ints).</summary>
@@ -42,7 +46,7 @@ public sealed class MapDef {
 ///       the save struct, FUN_0088ea60); the next scene init sets the event up.</item>
 ///     </list>
 /// </summary>
-public static unsafe class Maps {
+public static unsafe partial class Maps {
     private const nint EVENT_SETUP = 0x472EF0, EVENT_FILE = 0x48D2C0, EVENT_PATH = 0x4AB7D0, EVENT_JUMP = 0x46FF40,
                        EVENT_NAME = 0x479760;
     private const int EVENT_GROUP = 0xC, EVENT_SLOTS = 0x12;
@@ -84,7 +88,8 @@ public static unsafe class Maps {
         _h_setup = h_setup; _h_file = h_file; _h_path = h_path;
         bool ok = new FhCallHandle<d_setup>(new FhCallLocation(EVENT_SETUP, 0)).hook(owner, _h_setup)
                && new FhCallHandle<d_file>(new FhCallLocation(EVENT_FILE, 0)).hook(owner, _h_file)
-               && new FhCallHandle<d_file>(new FhCallLocation(EVENT_PATH, 0)).hook(owner, _h_path);
+               && new FhCallHandle<d_file>(new FhCallLocation(EVENT_PATH, 0)).hook(owner, _h_path)
+               && install_files(owner);
         installed = ok;
         return ok;
     }
@@ -118,6 +123,7 @@ public static unsafe class Maps {
             if (ids.Contains(m.source) || (m.host != null && ids.Contains(m.host))) {
                 log?.Invoke($"Map {m.id}: skipped, source and host must be events, not other locations"); continue;
             }
+            scan_files(m);
             all[m.id] = m;
         }
         resolve();
@@ -148,7 +154,8 @@ public static unsafe class Maps {
                 log?.Invoke($"Map {m.id}: unknown event '{(m.source_id < 0 ? m.source : m.host)}'" + (_ids == null ? " (event names not loaded yet)" : ""));
             else
                 log?.Invoke($"Map {m.id}: {m.source} ({m.source_id}) in room {m.host ?? m.source} ({m.host_id})" +
-                            (m.display != null ? $", \"{m.display}\"" : ""));
+                            (m.display != null ? $", \"{m.display}\"" : "") +
+                            (m.files.Count > 0 ? $", own files: {string.Join(", ", m.files.Keys)}" : ""));
         }
     }
 
