@@ -1,0 +1,5 @@
+{
+  "display": "Calm Lands (a copy)",
+  "source": "nagi0000",
+  "note": "C1 test: the Calm Lands travel agency map as a mod location in its own room. Same content; the mod knows it is the copy (quests, stages and the save block see 'agency_copy')."
+}

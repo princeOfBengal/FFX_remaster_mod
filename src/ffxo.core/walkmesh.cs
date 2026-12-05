@@ -28,11 +28,14 @@ public static unsafe class Walkmesh {
     /// <summary>True when the current map's floor was read and matches where the actors stand.</summary>
     public static bool ready { get { refresh(); return _ok; } }
 
+    private static long _retry_at;   // a read that failed (actors not placed yet, the map still loading) is tried again
+
     private static void refresh() {
         nint tris = FhUtil.get_at<nint>(TRIS);
         int count = FhUtil.get_at<int>(TRI_COUNT);
-        if (tris == _tris && count == _count) return;
+        if (tris == _tris && count == _count && (_ok || Environment.TickCount64 < _retry_at)) return;
         _tris = tris; _count = count; _ok = false; _t = []; _grid = new();
+        _retry_at = Environment.TickCount64 + 1000;
         try { _ok = load(tris, count); }
         catch (Exception e) { log?.Invoke($"Walkmesh: unreadable ({e.Message})"); _ok = false; }
     }

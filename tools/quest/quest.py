@@ -34,8 +34,8 @@ CHAR_FIELDS = {"map", "cast", "worker", "display", "model", "stand_in", "note"}
 STAGE_FIELDS = {"id", "objective", "complete", "failed", "on", "note"}
 EVENTS = ("talk", "touch", "enter", "leave", "item", "treasure", "cutscene_end", "begin", "when", "near")
 HANDLER_FIELDS = set(EVENTS) | {"lines", "if", "do", "once", "note", "radius"}
-ACTIONS = ("cutscene", "message", "goto", "give", "take", "gil", "set", "clear", "add", "fight", "wait", "log")
-ACTION_FIELDS = set(ACTIONS) | {"count", "value", "speaker", "voice", "if", "note"}
+ACTIONS = ("cutscene", "message", "goto", "give", "take", "gil", "set", "clear", "add", "fight", "warp", "wait", "log")
+ACTION_FIELDS = set(ACTIONS) | {"count", "value", "speaker", "voice", "entrance", "if", "note"}
 COND_FIELDS = {"flag", "not_flag", "value", "eq", "gte", "lte", "story_gte", "story_lt", "has", "count", "lacks",
                "gil_gte", "quest_done", "quest", "at", "map", "all", "any", "not", "note"}
 BOSS_FIELDS = {"id", "name", "note", "encounter", "transition", "model", "monsters"}
@@ -281,6 +281,15 @@ def conv_action(ctx, a, where, stage_ids):
             be, bw = check_boss(cst.load_json(bp))
             ctx.errors += [f"boss {a['fight']}: {e}" for e in be]
             ctx.warnings += [f"boss {a['fight']}: {w}" for w in bw]
+    elif f == "warp":
+        place = a["warp"]
+        loc = CONTENT / "maps" / f"{place}.json"
+        if loc.exists():
+            ctx.errors += [f"{where}: location {place}: {e}" for e in check_location(place, cst.load_json(loc))]
+        elif not re.fullmatch(r"[a-z]{4}\d{4}", place):
+            ctx.errors.append(f"{where}: warp to unknown place '{place}' (a content/maps id or an event name like nagi0000)")
+        if not isinstance(a.get("entrance", 0), int) or a.get("entrance", 0) < 0:
+            ctx.errors.append(f"{where}: entrance must be a whole number, 0 or more")
     elif f == "message":
         if a.get("speaker") in ctx.q.get("characters", {}):
             out["speaker"] = ctx.q["characters"][a["speaker"]].get("display") or a["speaker"]
@@ -340,6 +349,23 @@ def conv_handler(ctx, h, where, stage_ids):
     if not acts and "lines" not in h:
         ctx.warnings.append(f"{where}: does nothing (no 'do')")
     return out
+
+
+# ---------------------------------------------------------------- mod locations (docs/maps.md)
+def check_location(loc_id, m):
+    """The game skips a location named like an event, or whose source or host is another location."""
+    errors = []
+    if re.fullmatch(r"[a-z]{4}\d{4}", loc_id):
+        errors.append("a location cannot have an event's name (it would hide that map); rename the file")
+    for f in ("source", "host"):
+        v = m.get(f)
+        if f == "source" and not v:
+            errors.append("no 'source' event")
+        elif v and (CONTENT / "maps" / f"{v}.json").exists():
+            errors.append(f"'{f}' must be an event, not another location ('{v}')")
+        elif v and not re.fullmatch(r"[a-z]{4}\d{4}", v):
+            errors.append(f"'{f}' '{v}' does not look like an event name (e.g. nagi0000)")
+    return errors
 
 
 # ---------------------------------------------------------------- bosses
@@ -515,6 +541,7 @@ def action_text(a):
          f"take {a.get('count', 1)} {item_name(a['take'])}" if "take" in a else f"gil {a['gil']:+d}" if "gil" in a else
          f"set {a['set']} = {a.get('value', 1)}" if "set" in a else f"clear {a['clear']}" if "clear" in a else
          f"add {a.get('value', 1)} to {a['add']}" if "add" in a else f"fight {a['fight']} (the rest waits for a win)" if "fight" in a else
+         f"go to {a['warp']}, entrance {a.get('entrance', 0)}" if "warp" in a else
          f"wait {a['wait']} frames" if "wait" in a else f"log {a.get('log')}")
     return t + (f"  [if {cond_text(a['if'])}]" if a.get("if") else "")
 

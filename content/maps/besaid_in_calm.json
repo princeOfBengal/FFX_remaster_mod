@@ -1,0 +1,6 @@
+{
+  "display": "Besaid Village (hosted in the Calm Lands)",
+  "source": "bsvr0000",
+  "host": "nagi0000",
+  "note": "C1 test: Besaid village's event (script, text, motions and the field they load) set up while the game believes it is in the Calm Lands room. Shows what comes from the room (sound, event-id checks) and what from the event files."
+}

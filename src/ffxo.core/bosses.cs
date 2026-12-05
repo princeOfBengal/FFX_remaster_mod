@@ -206,6 +206,13 @@ public static unsafe class Bosses {
         }
     }
 
+    /// <summary>A load or a return to title: forget the fight (its quest actions were dropped too).</summary>
+    public static void abandon(string why) {
+        if (current is not { } f) return;
+        f.over = true; f.result = why; current = null;
+        log?.Invoke($"Boss {f.boss.id}: fight abandoned ({why})");
+    }
+
     /// <summary>Call from PostUpdate.</summary>
     public static void update() {
         _frame++;
@@ -226,31 +233,49 @@ public static unsafe class Bosses {
     /// </summary>
     private static void apply(Fight f) {
         nint chrs = FhUtil.get_at<nint>(MONSTERS);
-        if (chrs == 0) return;
-        if (f.apply_tries++ > 600) { f.apply_tries = 0; log?.Invoke($"Boss {f.boss.id}: monsters never loaded; no overrides"); return; }
-        bool all_set = true;
-        foreach (var m in f.boss.monsters) {
-            byte* ram = (byte*)chrs + m.slot * CHR_SIZE + RAM;
-            if (*(int*)(ram + 0x54) == 0) return;   // not loaded yet
-            all_set &= matches(ram, m);
-        }
-        if (all_set) {
-            if (f.applied && f.apply_tries > 90) { f.apply_tries = 0; log?.Invoke($"Boss {f.boss.id}: overrides holding"); }
+        f.apply_tries++;
+        bool loaded = chrs != 0 && f.boss.monsters.All(m => *(int*)((byte*)chrs + m.slot * CHR_SIZE + RAM + 0x54) != 0);
+        if (!f.applied) {   // write once the monsters are loaded (max HP set)
+            if (!loaded) {
+                if (f.apply_tries > 600) { f.apply_tries = 0; log?.Invoke($"Boss {f.boss.id}: monsters never loaded; no overrides"); }
+                return;
+            }
+            write_all(f, chrs);
+            f.applied = true;
+            f.apply_tries = 1;
+            log?.Invoke($"Boss {f.boss.id}: overrides written ({string.Join("; ", f.boss.monsters.Select(m => $"slot {m.slot} hp {m.hp}"))})");
             return;
         }
-        if (f.applied) log?.Invoke($"Boss {f.boss.id}: overrides were reset by the game, writing them again");
-        for (int i = 0; i < f.boss.monsters.Count; i++) {
-            var m = f.boss.monsters[i];
-            byte* ram = (byte*)chrs + m.slot * CHR_SIZE + RAM;
-            write(ram, m, i == 0 ? m.name ?? f.boss.name : m.name);
+        // then, for about 3 seconds, that the battle's own setup did not write them back
+        if (!loaded || f.boss.monsters.All(m => matches((byte*)chrs + m.slot * CHR_SIZE + RAM, m))) {
+            if (f.apply_tries > 90) { f.apply_tries = 0; log?.Invoke($"Boss {f.boss.id}: overrides holding"); }
+            return;
         }
-        f.applied = true;
+        log?.Invoke($"Boss {f.boss.id}: overrides were reset by the game, writing them again");
+        write_all(f, chrs);
         f.apply_tries = 1;
-        log?.Invoke($"Boss {f.boss.id}: overrides written ({string.Join("; ", f.boss.monsters.Select(m => $"slot {m.slot} hp {m.hp}"))})");
     }
 
-    private static bool matches(byte* ram, BossMonster m) =>
-        (m.hp is not int hp || *(int*)(ram + 0x54) == hp) && (m.strength is not int s || ram[0x68] == s);
+    private static void write_all(Fight f, nint chrs) {
+        for (int i = 0; i < f.boss.monsters.Count; i++) {
+            var m = f.boss.monsters[i];
+            write((byte*)chrs + m.slot * CHR_SIZE + RAM, m, i == 0 ? m.name ?? f.boss.name : m.name);
+        }
+    }
+
+    /// <summary>Whether the monster still has every stat and element the override sets (the name is not compared).</summary>
+    private static bool matches(byte* ram, BossMonster m) {
+        if (m.hp is int hp && *(int*)(ram + 0x54) != hp) return false;
+        if (m.mp is int mp && *(int*)(ram + 0x58) != mp) return false;
+        if (m.overkill is int ok && *(int*)(ram + 0x64) != ok) return false;
+        int?[] stats = [m.strength, m.defense, m.magic, m.magic_defense, m.agility, m.luck, m.evasion, m.accuracy];
+        for (int i = 0; i < stats.Length; i++) if (stats[i] is int v && ram[0x68 + i] != (byte)Math.Clamp(v, 0, 255)) return false;
+        if (m.absorb != null && ram[0x9A] != elements(m.absorb)) return false;
+        if (m.immune != null && ram[0x9B] != elements(m.immune)) return false;
+        if (m.resist != null && ram[0x9C] != elements(m.resist)) return false;
+        if (m.weak != null && ram[0x9D] != elements(m.weak)) return false;
+        return true;
+    }
 
     private static void write(byte* ram, BossMonster m, string? name) {
         if (m.hp is int hp) { *(int*)(ram + 0x54) = hp; *(int*)(ram + 0x5C) = hp; *(int*)(ram + 0x90) = hp; }

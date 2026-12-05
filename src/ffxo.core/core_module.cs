@@ -11,6 +11,7 @@ public sealed unsafe class CoreModule : FhModule {
     private ulong  _frame_count;
     private float  _last_delta;
     private ushort _last_room_id = ushort.MaxValue;
+    private int    _last_scenes = -1;
     private bool   _logged_first_update;
     private int    _last_encounter_level = -1;
     private bool   _logged_first_imgui;
@@ -47,15 +48,33 @@ public sealed unsafe class CoreModule : FhModule {
         CutsceneAudio.log = msg => _logger.Info(msg);
         Poses.log = msg => _logger.Info(msg);
         Walkmesh.log = msg => _logger.Info(msg);
+        Npcs.log = msg => _logger.Info(msg);
+        Maps.log = msg => _logger.Info(msg);
+        Maps.dir = Path.Combine(mod_context.Paths.ResourcesDir.FullName, "maps");
+        _logger.Info($"Map hooks {(Maps.install(this) ? "installed" : "FAILED")}");
         Cutscenes.init(mod_context.Paths.ResourcesDir.FullName);
         _logger.Info($"ATEL trace: {AtelTrace.install(this)} of {AtelTrace.IDS.Length} calls hooked (on; 'trace off' / 'trace all')");
         FhApi.Events.Common.GameLoop.PostUpdate  .subscribe(on_post_update);
         // debug: while the game is paused (no updates), the trigger file is handled on this timer thread instead
         _paused_probe_timer = new System.Threading.Timer(_ => paused_probe_tick(), null, 1000, 500);
         FhApi.Events.Common.GameLoop.PostLoadGame.subscribe(on_post_load_game);
-        FhApi.Events.Common.GameLoop.PostNewGame .subscribe(_ => _logger.Info("New game started"));
-        FhApi.Events.Common.GameLoop.PostReturnToTitle.subscribe(_ => { ModSave.reset("returned to title"); Triggers.resync(); Quests.clear("returned to title"); });
+        FhApi.Events.Common.GameLoop.PostNewGame .subscribe(_ => {
+            _logger.Info("New game started");
+            start_over("new game", announce: true);
+        });
+        FhApi.Events.Common.GameLoop.PostReturnToTitle.subscribe(_ => start_over("returned to title", announce: false));
         return true;
+    }
+
+    /// <summary>A new game or a return to title: an empty mod save block, and nothing left running from before.</summary>
+    private static void start_over(string why, bool announce) {
+        ModSave.reset(why);
+        Maps.after_load();
+        Triggers.resync(announce_map: announce, why: why);
+        Cutscenes.abandon(why);
+        Bosses.abandon(why);
+        Npcs.map_changed();
+        Quests.clear(why);
     }
 
     private System.Threading.Timer? _paused_probe_timer;
@@ -111,9 +130,11 @@ public sealed unsafe class CoreModule : FhModule {
         SaveData* save = Globals.save_data;
         if (save == null) return;
 
-        if (save->current_room_id != _last_room_id) {
-            _logger.Info($"Room changed: {_last_room_id} -> {save->current_room_id} (actor slots: {GameAddrs.actor_count})");
+        // model objects are allocated again for every scene, including a mod location set up in its host's room
+        if (save->current_room_id != _last_room_id || Maps.scenes != _last_scenes) {
+            _logger.Info($"Room changed: {_last_room_id} -> {save->current_room_id}, scene {Maps.scenes} (actor slots: {GameAddrs.actor_count})");
             _last_room_id = save->current_room_id;
+            _last_scenes = Maps.scenes;
             GameAddrs.clear_model_cache();
             _actor_log_at_frame = _frame_count + 60;
         }
@@ -134,7 +155,12 @@ public sealed unsafe class CoreModule : FhModule {
         _logger.Info($"Loaded save slot {args.save_slot_idx}");
         Triggers.resync(announce_map: true);
         ModSave.after_load(args.save_slot_idx);
+        Maps.after_load();
+        Cutscenes.abandon("loaded a save");
+        Bosses.abandon("loaded a save");
+        Npcs.map_changed();
         Quests.clear("loaded a save");
+        Quests.after_load();
     }
 
     public override void save_local_state(FileStream local_state_file) => ModSave.write(local_state_file);
@@ -444,7 +470,7 @@ public sealed unsafe class CoreModule : FhModule {
         foreach (var q in Quests.all) {
             ImGui.Text($"{q.title}: {Quests.describe(q)}");
             if (q.current is { } s) ImGui.TextDisabled($"  listens: {string.Join(", ", s.on.Select(h => h.describe()))}");
-            if (ImGui.Button($"Reset###reset_{q.id}")) ModSave.set_stage(q.key, 0);
+            if (ImGui.Button($"Reset###reset_{q.id}")) { var rq = q; _game_actions.Enqueue(() => rq.save_stage(0)); }
             if (q.stage + 1 < q.stages.Count) {
                 ImGui.SameLine();
                 if (ImGui.Button($"Next stage ({q.stages[q.stage + 1].id})###next_{q.id}")) { var nq = q; _game_actions.Enqueue(() => Quests.goto_stage(nq, nq.stages[nq.stage + 1].id)); }
@@ -460,9 +486,10 @@ public sealed unsafe class CoreModule : FhModule {
         foreach (var (k, v) in ModSave.values) ImGui.Text($"{k,-24} {v}");
         foreach (var (k, v) in ModSave.stages) ImGui.Text($"{k,-24} stage {v}");
         if (ModSave.values.Count == 0 && ModSave.stages.Count == 0) ImGui.TextDisabled("(no values)");
-        if (ImGui.Button("+1 test.counter")) ModSave.add("test.counter");
+        // changes go through the game thread (the save block is not thread-safe)
+        if (ImGui.Button("+1 test.counter")) _game_actions.Enqueue(() => ModSave.add("test.counter"));
         ImGui.SameLine();
-        if (ImGui.Button("Clear")) ModSave.reset("cleared in inspector");
+        if (ImGui.Button("Clear")) _game_actions.Enqueue(() => ModSave.reset("cleared in inspector"));
     }
 
     private static void draw_actor_table() {

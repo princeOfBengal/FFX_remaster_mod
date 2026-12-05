@@ -76,6 +76,7 @@ public static unsafe class Quests {
                 n++;
                 foreach (string p in problems(q)) log?.Invoke($"Quest {q.id}: {p}");
                 log?.Invoke($"Quest {q.id}: loaded \"{q.title}\", {q.stages.Count} stages, at stage {q.stage} ({q.current?.id})");
+                if (q.stage_lost) log?.Invoke($"Quest {q.id}: the save is at a stage this quest no longer has; it reads as not started");
             }
             catch (Exception e) { log?.Invoke($"quests/{Path.GetFileName(f)}: {e.Message}"); }
         }
@@ -153,6 +154,12 @@ public static unsafe class Quests {
         log?.Invoke($"Quest {q.id}: {why} -> {actions.Count} action(s)");
     }
 
+    /// <summary>After a save was loaded: quests whose saved stage no longer exists.</summary>
+    public static void after_load() {
+        foreach (var q in all.Where(q => q.stage_lost))
+            log?.Invoke($"Quest {q.id}: the save is at a stage this quest no longer has; it reads as not started");
+    }
+
     /// <summary>Drops pending actions (a load, a return to title).</summary>
     public static void clear(string why) {
         if (_jobs.Count > 0) log?.Invoke($"Quests: {_jobs.Count} pending action list(s) dropped ({why})");
@@ -161,6 +168,20 @@ public static unsafe class Quests {
         _after_talk = null;
         _when_state.Clear();
         _enter_check_at = 0;
+    }
+
+    /// <summary>Drops one quest's queued actions and talk state (its reset).</summary>
+    private static void forget(string quest, string why) {
+        int n = 0;
+        for (var node = _jobs.First; node != null; ) {
+            var next = node.Next;
+            if (node.Value.quest.id == quest) { _jobs.Remove(node); n++; }
+            node = next;
+        }
+        if (n > 0) log?.Invoke($"Quest {quest}: {n} pending action list(s) dropped ({why})");
+        if (_swap?.quest.id == quest) _swap = null;
+        if (_after_talk?.s.quest.id == quest) _after_talk = null;
+        _when_state.RemoveWhere(k => k.StartsWith(quest + "|"));
     }
 
     private static void step_jobs() {
@@ -207,6 +228,16 @@ public static unsafe class Quests {
         else if (a.clear is string ck) ModSave.set(ck, 0);
         else if (a.add is string ak) ModSave.add(ak, a.value ?? 1);
         else if (a.wait is int frames) { int left = frames; j.waiting = () => --left <= 0; }
+        else if (a.warp is string place) {
+            // the next scene init, then a second and a half for the map's own setup (workers, the event id, the fade
+            // in), so the actions after it find the new map ready; give up after 30 s
+            int before = Maps.scenes, left = 30 * 30, settle = 45;
+            if (!Maps.warp(place, a.entrance)) { j.abort = true; return; }
+            j.waiting = () => {
+                if (--left <= 0) { log?.Invoke($"Quest {q.id}: warp to {place}: no new scene after 30 s"); return true; }
+                return Maps.scenes != before && !Triggers.in_battle && --settle <= 0;
+            };
+        }
         else if (a.log != null) { }
         else if (a.fight is string boss) {
             var fight = Bosses.start(boss);
@@ -232,7 +263,7 @@ public static unsafe class Quests {
         int i = q.index_of(stage_id);
         if (i < 0) { log?.Invoke($"Quest {q.id}: no stage '{stage_id}'"); return; }
         int from = q.stage;
-        ModSave.set_stage(q.key, i);
+        q.save_stage(i);
         _when_state.RemoveWhere(k => k.StartsWith(q.id + "|"));
         var s = q.stages[i];
         log?.Invoke($"Quest {q.id}: stage {q.stages[from].id} -> {s.id}{(s.complete ? " (complete)" : s.failed ? " (failed)" : "")}");
@@ -271,7 +302,6 @@ public static unsafe class Quests {
                 if (busy || Cutscenes.playing) return;
                 foreach (var (q, h) in handlers()) {
                     if (h.talk == null || h.lines == null || !is_character(q, h.talk, t.evt, t.a) || !may_run(q, h)) continue;
-                    if (h.once) ModSave.set_flag(once_key(q, h));
                     _swap = new Swap { quest = q, handler = h, worker = t.a, started = Environment.TickCount64 };
                     log?.Invoke($"Quest {q.id}: talking to {t.evt} worker {t.a} at stage {q.current?.id}, {h.lines.Length} line(s)");
                     return;
@@ -282,12 +312,15 @@ public static unsafe class Quests {
                     if (h.touch != null && is_character(q, h.touch, t.evt, t.a) && may_run(q, h)) run(q, h, $"touch {h.touch}");
                 break;
             case TriggerKind.MapEntered:
-                _enter_check_at = _frame + 30;   // the event name follows the room a few frames later
+                _map = t.evt;                    // checked again below: the event id may follow a few frames later
+                _enter_check_at = _frame + 30;
                 break;
-            case TriggerKind.MapLeft:
+            case TriggerKind.MapLeft: {
+                string left = t.text != "" ? t.text : _map;
                 foreach (var (q, h) in handlers().ToList())
-                    if (h.leave != null && string.Equals(h.leave, _map, StringComparison.OrdinalIgnoreCase) && may_run(q, h)) run(q, h, $"leave {h.leave}");
+                    if (h.leave != null && string.Equals(h.leave, left, StringComparison.OrdinalIgnoreCase) && may_run(q, h)) run(q, h, $"leave {h.leave}");
                 break;
+            }
             case TriggerKind.ItemGained:
                 foreach (var (q, h) in handlers().ToList())
                     if (h.item == t.a && may_run(q, h)) run(q, h, $"item 0x{t.a:X4}");
@@ -300,6 +333,7 @@ public static unsafe class Quests {
     }
 
     private static void on_cutscene_ended(string id, string why) {
+        if (why != "ended") return;   // stopped, replaced or failed: it has not finished
         foreach (var (q, h) in handlers().ToList())
             if (h.cutscene_end == id && may_run(q, h)) run(q, h, $"cutscene_end {id}");
     }
@@ -365,7 +399,8 @@ public static unsafe class Quests {
         bool ours = a != null && work != 0 && *(ushort*)(work + 0x2E) == a.worker && a.line < lines.Length;
         if (!ours) return _n_set_text!(work, storage, stack);
 
-        nint text = _inject = encoded(lines[a!.line]);
+        if (a!.line == 0 && a.handler.once && a.quest.current?.on.Contains(a.handler) == true) ModSave.set_flag(once_key(a.quest, a.handler));
+        nint text = _inject = encoded(lines[a.line]);
         int result;
         try { result = _n_set_text!(work, storage, stack); }
         finally { _inject = 0; }
@@ -430,7 +465,8 @@ public static unsafe class Quests {
     /// <summary>Call from PostUpdate, after Triggers.update.</summary>
     public static void update() {
         _frame++;
-        if (_frame == 2) { Bosses.reload(); reload(); }
+        if (_frame == 2) { Bosses.reload(); Maps.reload(); reload(); }
+        Maps.update();
         check_after_talk();
         if (_enter_check_at != 0 && _frame >= _enter_check_at) check_enter();
         step_jobs();
@@ -457,21 +493,22 @@ public static unsafe class Quests {
         if (p.Length == 0) return;
         switch (p[0]) {
             case "reset" when p.Length == 1:   // all quests back to "not started"
-                foreach (var q in all) ModSave.set_stage(q.key, 0);
+                foreach (var q in all) q.save_stage(0);
                 clear("reset");
                 log?.Invoke("Quest cmd: all quests reset to stage 0");
                 return;
             case "reset":   // "reset <quest>": one quest, and its own save values ("<quest>.*")
                 if (find(p[1]) is { } rq) {
-                    ModSave.set_stage(rq.key, 0);
+                    rq.save_stage(0);
                     foreach (string k in ModSave.values.Keys.Where(k => k.StartsWith(rq.id + ".")).ToList()) ModSave.set(k, 0);
+                    forget(rq.id, "reset");
                     log?.Invoke($"Quest cmd: {rq.id} reset");
                 }
                 return;
             case "stage" when p.Length == 3:   // "stage <quest> <stage id or index>": jump (runs rewards / begin handlers)
                 if (find(p[1]) is { } sq) {
-                    if (int.TryParse(p[2], out int si)) ModSave.set_stage(sq.key, si);
-                    else goto_stage(sq, p[2]);
+                    string sid = int.TryParse(p[2], out int si) && si >= 0 && si < sq.stages.Count ? sq.stages[si].id : p[2];
+                    goto_stage(sq, sid);
                 }
                 log?.Invoke($"Quest cmd: {l}");
                 return;
@@ -500,6 +537,23 @@ public static unsafe class Quests {
                 return;
             }
             case "walkmesh": Walkmesh.reload(); return;   // read the map's floor again and log it
+            case "spawn" when p.Length >= 2: {   // EXPERIMENT "spawn <model hex> [x y z]": an actor of no event worker
+                int model = Convert.ToInt32(p[1], 16);
+                Vector3 at;
+                if (p.Length >= 5) at = new(float.Parse(p[2], System.Globalization.CultureInfo.InvariantCulture), float.Parse(p[3], System.Globalization.CultureInfo.InvariantCulture), float.Parse(p[4], System.Globalization.CultureInfo.InvariantCulture));
+                else {   // beside the party leader (actor slot 0)
+                    Actor* lead = Globals.actors;
+                    if (lead == null || !GameAddrs.actor_in_use(lead)) { log?.Invoke("Quest cmd: no party leader; give x y z"); return; }
+                    at = Cutscenes.pos_of(lead) + new Vector3(12, 0, 0);
+                }
+                Npcs.spawn(model, at);
+                return;
+            }
+            case "despawn": Npcs.despawn_all(); return;
+            case "maps": Maps.reload(); log?.Invoke($"Quest cmd: {Maps.describe()}"); return;
+            case "warp" when p.Length >= 2:   // "warp <location or event name> [entrance]"
+                Maps.warp(p[1], p.Length > 2 && int.TryParse(p[2], out int ent) ? ent : 0);
+                return;
             case "motions" when p.Length == 2 && int.TryParse(p[1], out int wi): {   // the actor's chr, motion, loadable motions
                 Actor* a = Atel.actor_of(Atel.worker(wi));
                 if (a == null) { log?.Invoke($"Quest cmd: worker {wi} has no actor"); return; }

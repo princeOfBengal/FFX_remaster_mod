@@ -159,6 +159,7 @@ public static unsafe class MainMenuExt {
                 new FhCallHandle<d_menu_open>(new FhCallLocation(0x4AA100, 0)).fnptr!(NativeSettings.CONFIG_MENU_ID, 0);
                 new FhCallHandle<d_menu_deactivate>(new FhCallLocation(0x4AAD70, 0)).fnptr!(MAIN_MENU_ID);
             }
+            else not_opened("Quests");
             return QUEST_TYPE;
         }
         if (index < MAX_ENTRIES && entries[index * 2] == ENTRY_TYPE) {
@@ -168,6 +169,7 @@ public static unsafe class MainMenuExt {
                 new FhCallHandle<d_menu_open>(new FhCallLocation(0x4AA100, 0)).fnptr!(NativeSettings.CONFIG_MENU_ID, 0);
                 new FhCallHandle<d_menu_deactivate>(new FhCallLocation(0x4AAD70, 0)).fnptr!(MAIN_MENU_ID);
             }
+            else not_opened("Settings");
             return ENTRY_TYPE;
         }
         if (index < MAX_ENTRIES && entries[index * 2] == QUIT_TYPE) {
@@ -183,9 +185,18 @@ public static unsafe class MainMenuExt {
         return _n_open!(index);
     }
 
+    // the main menu waits for a submenu it was told about; when ours could not open, it is re-opened instead
+    private static bool _reopen_menu;
+
+    private static void not_opened(string what) {
+        log?.Invoke($"Main menu: {what} could not open (the Config screen is not registered); back to the main menu");
+        _reopen_menu = true;
+    }
+
     /// <summary>Call from PostUpdate (game thread).</summary>
     public static void update() {
         NativeSettings.update();
+        if (_reopen_menu) { _reopen_menu = false; return_to_main_menu(); }
         if (_quit_dialog_delay >= 0) {
             if (_quit_dialog_delay > 0) _quit_dialog_delay--;
             else if ((*FhInput.raw & 0x20) == 0) {           // confirm released

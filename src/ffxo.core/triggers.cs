@@ -3,8 +3,8 @@ using System.Runtime.InteropServices;
 namespace FFXO.Core;
 
 public enum TriggerKind {
-    MapEntered,      // a = room, b = previous room, text = event name
-    MapLeft,         // a = room left, b = next room
+    MapEntered,      // a = room, b = previous room (-1: a load or a new game, text says which)
+    MapLeft,         // a = room left, b = next room, text = name of the place left (event or mod location)
     Interact,        // a = worker index, b = interaction kind (see Triggers.kind_name), c = chr id of the worker
     TreasureOpened,  // a = treasure id
     ItemGained,      // a = item id, b = count gained
@@ -18,8 +18,8 @@ public enum TriggerKind {
 /// <summary>One game moment. <see cref="map"/> and <see cref="evt"/> are the room and event name it happened in.</summary>
 public readonly record struct Trigger(ulong frame, TriggerKind kind, int a, int b, int c, int map, string evt, string text) {
     public override string ToString() => kind switch {
-        TriggerKind.MapEntered     => b < 0 ? $"entered map {a} ({evt}) by loading a save" : $"entered map {a} ({evt}) from {b}",
-        TriggerKind.MapLeft        => $"left map {a} for {b}",
+        TriggerKind.MapEntered     => b < 0 ? $"entered map {a} ({evt}): {text}" : $"entered map {a} ({evt}) from {b}",
+        TriggerKind.MapLeft        => $"left map {a} ({text}) for {b}",
         TriggerKind.Interact       => $"{Triggers.kind_name(b)} worker {a} (chr {c}) in {evt}",
         TriggerKind.TreasureOpened => $"opened treasure {a} in {evt}",
         TriggerKind.ItemGained     => $"gained item 0x{a:X4} x{b}",
@@ -86,7 +86,15 @@ public static unsafe class Triggers {
     private static bool _in_battle;
     private static readonly Dictionary<int, long> _last_seen = new();
     private static bool _announce_map;
+    private static string _announce_text = "";
     private static ulong _announce_at;
+    // the place: room plus mod location (a location and its host room share the room id, so a change of place is
+    // seen at the scene init, Maps.scenes, and only from the room id when the map hooks are missing)
+    private static string? _variant;
+    private static int _scenes_seen;
+    private static ulong _room_changed_at;
+    private static string _place_name = "";
+    private static ulong _rename_at;
     private static int _battle_end_type;
 
     public static bool install(FhModule owner) {
@@ -110,9 +118,10 @@ public static unsafe class Triggers {
         0 => "talk", 1 => "scout", 2 => "cross", 3 => "touch", 4 => "e06", 5 => "e07", 6 => "e08", _ => $"kind {kind}",
     };
 
-    /// <summary>The current event (map script) name, e.g. "bjyt0400".</summary>
+    /// <summary>The current event (map script) name, e.g. "bjyt0400"; in a mod location, the location's id.</summary>
     public static string event_name {
         get {
+            if (Maps.current is { } v) return v.id;
             try {
                 nint p = _event_name == null ? 0 : _event_name((uint)*Globals.event_id);
                 return p == 0 ? "?" : Marshal.PtrToStringAnsi(p) ?? "?";
@@ -173,7 +182,9 @@ public static unsafe class Triggers {
     ///     changes. With <paramref name="announce_map"/> (a load), the map the save starts in fires MapEntered with
     ///     previous room -1.
     /// </summary>
-    public static void resync(bool announce_map = false) { _synced = false; _announce_map = announce_map; }
+    public static void resync(bool announce_map = false, string why = "loaded a save") {
+        _synced = false; _announce_map = announce_map; _announce_text = why;
+    }
 
     /// <summary>Call once per game update (PostUpdate).</summary>
     public static void update() {
@@ -192,19 +203,47 @@ public static unsafe class Triggers {
             _last_seen.Clear();
             _announce_at = _announce_map ? _frame + 30 : 0;   // the event id updates a few frames after the load
             _announce_map = false;
+            _scenes_seen = Maps.scenes;
+            _variant = Maps.current?.id;
+            _room_changed_at = 0;
+            _place_name = event_name;
             return;
         }
 
-        if (_announce_at != 0 && _frame >= _announce_at) {
-            _announce_at = 0;
-            fire(TriggerKind.MapEntered, _room, -1, text: "loaded");
-        }
-        if (save->current_room_id != _room) {
-            ushort old = _room;
+        if (_announce_at != 0) {   // a load or a new game: the place it starts in is announced once it has settled
             _room = save->current_room_id;
-            _last_seen.Clear();
-            fire(TriggerKind.MapLeft, old, _room);
-            fire(TriggerKind.MapEntered, _room, old);
+            _scenes_seen = Maps.scenes;
+            _variant = Maps.current?.id;
+            if (_frame >= _announce_at) {
+                _announce_at = 0;
+                fire(TriggerKind.MapEntered, _room, -1, text: _announce_text);
+                _place_name = event_name;
+            }
+        }
+        else {
+            bool room_changed = save->current_room_id != _room;
+            if (!room_changed) _room_changed_at = 0;
+            else if (_room_changed_at == 0) _room_changed_at = _frame;
+            bool scene = Maps.scenes != _scenes_seen;
+            // the room id is written when the transition starts, the scene init comes later; without map hooks (or
+            // if no scene init follows) the room id alone decides
+            bool room_only = room_changed && (!Maps.installed || _frame - _room_changed_at > 90);
+            if (scene || room_only) {
+                _scenes_seen = Maps.scenes;
+                string? variant = Maps.current?.id;
+                if (room_changed || variant != _variant) {
+                    ushort old = _room;
+                    _room = save->current_room_id;
+                    _variant = variant;
+                    _room_changed_at = 0;
+                    _last_seen.Clear();
+                    fire(TriggerKind.MapLeft, old, _room, text: _place_name);
+                    fire(TriggerKind.MapEntered, _room, old);
+                    _place_name = event_name;
+                    _rename_at = _frame + 30;
+                }
+            }
+            if (_rename_at != 0 && _frame >= _rename_at) { _rename_at = 0; _place_name = event_name; }   // the event id may follow late
         }
         if (save->story_progress != _story) {
             ushort old = _story;

@@ -34,8 +34,10 @@ editor (or move a cutscene out of the quest into `content/cutscenes/src` and ref
 
 ## How a quest runs
 
-- The quest's state is one number in the mod save block (`quest.<id>`): the index of its current stage. It is saved
-  with each game save.
+- The quest's state is one number in the mod save block (`quest.<id>`): its current stage, saved by the stage's `id`,
+  so stages can be added or reordered in a released quest without moving players. **Renaming or removing a stage id**
+  sends players who saved at that stage back to "not started" (the mod log says so when the save loads). Saves made
+  before 2026-12-04 hold the stage's position instead; they still load.
 - The first stage is **not started**: the quest is not in the quest log yet. Leaving it starts the quest; the log then
   shows the current stage's `objective`. A stage marked `complete` (or `failed`) ends the quest; reaching a complete
   stage runs the quest's `rewards`.
@@ -90,7 +92,7 @@ played by a stand-in is added to those cutscenes' cast automatically.
 **New models are not drawn yet.** Drawing new character models needs the renderer work (plan workstream A). Until then
 a character with a `model` is played by their `stand_in`, and the build lists the model folders it expects.
 
-**New NPCs** (people not in the map at all) need the NPC spawner (plan B4), which is not built yet: for now every
+**New NPCs** (people not in the map at all) need the NPC spawner (plan B4), which is only an untested experiment yet: for now every
 character must be someone already in the map (or stand in for one). Add the person to the map's stage file first
 (F10, Stage tab, "cast from nearby actors").
 
@@ -112,12 +114,12 @@ Each handler has exactly one event:
 |---|---|
 | `"talk": "<character>"` | The player talks to them. The NPC's own talk is skipped and the actions run (usually a conversation cutscene). With `lines`, the NPC's own talk plays instead but says these lines (`{LF}` line break, `{BREAK}{LF}` new page), and the actions run after it. |
 | `"touch": "<character>"` | The player walks into them (only NPCs whose script reacts to touch) |
-| `"enter": "<map>"` | The player arrives in the map (event name, e.g. `nagi0000`); checked a second after arriving |
-| `"leave": "<map>"` | The player leaves the map |
+| `"enter": "<map>"` | The player arrives in the map (event name, e.g. `nagi0000`, or a mod location id); checked a second after arriving |
+| `"leave": "<map>"` | The player leaves the map (or mod location) |
 | `"near": "<mark>"`, `"radius": 12` | The player comes within `radius` game units (across the ground) of a stage mark of the current map. Fires again only after they have left and come back. |
 | `"item": "<item>"` | The player gains the item (any way: a treasure, a shop, a battle) |
 | `"treasure": <id>` | The player opens that treasure (ids are in the mod log: "opened treasure N") |
-| `"cutscene_end": "<cutscene>"` | That cutscene has finished |
+| `"cutscene_end": "<cutscene>"` | That cutscene has run to its end (not when it was stopped, replaced or failed) |
 | `"begin": true` | The quest has just arrived at this stage |
 | `"when": {condition}` | The condition becomes true (checked twice a second, not during battles or scenes) |
 
@@ -137,6 +139,7 @@ as usual.
 | `{ "set": "<key>", "value": 1 }`, `{ "clear": "<key>" }`, `{ "add": "<key>", "value": 1 }` | Save values |
 | `{ "fight": "<boss>" }` | Starts the boss fight. The actions after it run only if the player wins; otherwise the list stops and the quest stays at its stage, so the player can try again. |
 | `{ "wait": 30 }` | Waits that many frames (30 a second) |
+| `{ "warp": "<place>", "entrance": 0 }` | Takes the player to a mod location (`content/maps/<id>.json`, docs/maps.md) or a map (event name), at that entrance of the place's own list. The actions after it wait for the new scene. The warp itself works in game (2026-12-04); not yet tried from a quest. |
 | `{ "log": "text" }` | A line in the mod log |
 
 Any action can have an `if` (skipped when false). `rewards` is a list of actions too (no `goto`).
@@ -220,14 +223,17 @@ With a Debug deploy and a save in the quest's map, write commands to `fahrenheit
 | Command | Does |
 |---|---|
 | `quests` | Logs every quest's stage and what it listens for, and what is running |
-| `stage <quest> <stage id>` | Jumps a quest to a stage (runs its `begin` handlers and, for a complete stage, the rewards) |
-| `reset <quest>` | Back to not started, and clears the quest's own save values (`<quest>.*`) |
+| `stage <quest> <stage id or number>` | Jumps a quest to a stage (runs its `begin` handlers and, for a complete stage, the rewards) |
+| `reset <quest>` | Back to not started, its own save values (`<quest>.*`) cleared and its queued actions dropped |
 | `reset` | All quests back to not started |
 | `set <key> [value]` | Sets a save value |
 | `talk <character or worker>` | As if the player pressed confirm at that NPC (quest characters by name) |
 | `fight <boss>` | Starts a boss fight now |
 | `battles [prefix]` | Lists btl.bin fields and formations |
 | `cs <id>` | Plays a cutscene |
+| `maps` | Lists the mod locations and the current one |
+| `warp <place> [entrance]` | Goes to a mod location or a map |
+| `spawn <model hex> [x y z]`, `despawn` | The NPC spawner experiment (does not work yet: the actor lands under the floor and the game closes soon after; docs/re/ffx-exe.md) |
 
 The inspector (F9) "Quests" section shows each quest's stage and handlers, with Reset and Next stage buttons. Quest
 files are reloaded when they change. The quest log is the "Quests" entry of the main menu.

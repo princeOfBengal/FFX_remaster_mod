@@ -277,7 +277,10 @@ public static partial class Cutscenes {
         reload();
     }
 
-    public static Stage? stage(string? map) => map != null && stages.TryGetValue(map, out var s) ? s : null;
+    /// <summary>A map's stage. A mod location uses its source's stage unless it has its own (one step only: a source is an event).</summary>
+    public static Stage? stage(string? map) =>
+        map == null ? null : stages.TryGetValue(map, out var s) ? s :
+        Maps.find(map) is { } v && stages.TryGetValue(v.source, out var src) ? src : null;
     public static CharacterLib? character(int chr) => characters.FirstOrDefault(c => c.chr == chr);
     public static CharacterLib? defaults => characters.FirstOrDefault(c => c.chr == null);
 
@@ -335,6 +338,11 @@ public static partial class Cutscenes {
             characters.Add(c);
             log?.Invoke($"Character {(c.chr is int id ? id.ToString() : "defaults")} {c.name}: {c.motions.Count} motions, {c.bones.Count} bones, {c.emotions.Count} emotions");
         });
+        // files deleted on disk are forgotten (entries made in game and not saved yet have no path)
+        bool gone(string path) => path != "" && !File.Exists(path);
+        foreach (var id in all.Where(e => gone(e.Value.path)).Select(e => e.Key).ToList()) { _stamps.Remove(all[id].path); all.Remove(id); log?.Invoke($"Cutscene {id}: file deleted, forgotten"); }
+        foreach (var m in stages.Where(e => gone(e.Value.path)).Select(e => e.Key).ToList()) { _stamps.Remove(stages[m].path); stages.Remove(m); }
+        foreach (var c in characters.Where(c => gone(c.path)).ToList()) { _stamps.Remove(c.path); characters.Remove(c); }
         return n;
     }
 

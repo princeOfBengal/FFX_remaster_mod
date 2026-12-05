@@ -207,14 +207,17 @@ public static unsafe class Atel {
     ///     eye). camReset/refReset do not bring that back after a cutscene; replaying these does.
     /// </summary>
     public static readonly List<(int id, Arg[] args)> map_camera = new();
-    private static int _map_camera_room = -1;
+    // the scene the recording belongs to: room and scene init (a mod location shares its host's room id, and a scene
+    // set up again records its camera again)
+    private static (int room, int scene) _map_camera_scene = (-1, -1);
+    private static (int room, int scene) scene_now => (Globals.save_data == null ? -1 : Globals.save_data->current_room_id, Maps.scenes);
 
     internal static void record_camera(int id, nint work, nint stack) {
         if (_director_depth > 0 || id >> 12 != 6) return;
         nint cam = camera_worker();
         if (cam == 0 || work != cam) return;
-        int room = Globals.save_data == null ? -1 : Globals.save_data->current_room_id;
-        if (room != _map_camera_room) { map_camera.Clear(); _map_camera_room = room; }
+        var now = scene_now;
+        if (now != _map_camera_scene) { map_camera.Clear(); _map_camera_scene = now; }
         map_camera.Add((id, read_stack(stack)));   // keep the whole sequence: filters are built from several calls
         if (map_camera.Count > 256) map_camera.RemoveRange(0, map_camera.Count - 256);
     }
@@ -223,8 +226,7 @@ public static unsafe class Atel {
     public static void restore_map_camera() {
         nint cam = camera_worker();
         if (cam == 0) return;
-        int room = Globals.save_data == null ? -1 : Globals.save_data->current_room_id;
-        if (map_camera.Count == 0 || room != _map_camera_room) { call(0x6088, cam); call(0x6087, cam); return; }
+        if (map_camera.Count == 0 || scene_now != _map_camera_scene) { call(0x6088, cam); call(0x6087, cam); return; }
         foreach (var (id, args) in map_camera.ToArray()) call(id, cam, args);
     }
 }

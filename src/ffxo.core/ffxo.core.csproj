@@ -21,5 +21,7 @@
         <!-- side quests (docs/quests.md): built quest files (not their src) and boss fights -->
         <None Include="..\..\content\quests\*.json" Link="resources\quests\%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
         <None Include="..\..\content\bosses\*.json" Link="resources\bosses\%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
+        <!-- mod locations (docs/maps.md) -->
+        <None Include="..\..\content\maps\*.json" Link="resources\maps\%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
     </ItemGroup>
 </Project>

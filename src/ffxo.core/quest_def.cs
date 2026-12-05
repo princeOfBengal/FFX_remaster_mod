@@ -24,7 +24,35 @@ public sealed class QuestDef {
 
     // ---- the quest log's view (native_settings.cs QuestLog, inspector) ----
     public string key => $"quest.{id}";
-    public int stage => Math.Clamp(ModSave.stage(key), 0, Math.Max(stages.Count - 1, 0));
+
+    /// <summary>
+    ///     The index of the quest's current stage. The save holds the stage's id (as <see cref="stage_key"/>), so
+    ///     adding or reordering stages keeps players where they are. Older saves hold an index (below 1024). A
+    ///     stage the quest no longer has reads as 0, not started (<see cref="stage_lost"/>).
+    /// </summary>
+    public int stage {
+        get {
+            int v = ModSave.stage(key);
+            if (v <= 0) return 0;
+            if (v >= STAGE_KEY_BIT) { int i = stages.FindIndex(s => stage_key(s.id) == v); return i < 0 ? 0 : i; }
+            return v < stages.Count ? v : 0;
+        }
+    }
+
+    /// <summary>The save holds a stage this quest no longer has (renamed or removed).</summary>
+    public bool stage_lost => ModSave.stage(key) is var v && v > 0 && stage == 0;
+
+    public void save_stage(int index) =>
+        ModSave.set_stage(key, index <= 0 || index >= stages.Count ? 0 : stage_key(stages[index].id));
+
+    private const int STAGE_KEY_BIT = 0x40000000;
+
+    /// <summary>A stage id as a number for the save block (which holds only ints): a hash with bit 30 set.</summary>
+    public static int stage_key(string stage_id) {
+        uint h = 2166136261;
+        foreach (char c in stage_id) { h ^= c; h *= 16777619; }
+        return (int)(h & 0x3FFFFFFF) | STAGE_KEY_BIT;
+    }
     public QuestStage? current => stages.Count == 0 ? null : stages[stage];
     public bool complete => current is { complete: true } or { failed: true };
     public bool failed => current is { failed: true };
@@ -100,6 +128,8 @@ public sealed class QuestAction {
     public int? value;
     public string? fight;                      // start this boss fight (content/bosses/<id>.json); later actions wait for a win
     public int? wait;                          // frames
+    public string? warp;                       // go to this place (a mod location id or an event name); later actions wait for it
+    public int entrance;                       // with warp: the entrance (the place's own entrance list)
     public string? log;                        // a line in the mod log (debugging)
     [JsonPropertyName("if")] public Cond? cond;
 
@@ -107,7 +137,7 @@ public sealed class QuestAction {
         cutscene != null ? $"cutscene {cutscene}" : message != null ? $"message \"{message}\"" : @goto != null ? $"goto {@goto}" :
         give != null ? $"give 0x{give:X4} x{count}" : take != null ? $"take 0x{take:X4} x{count}" : gil != null ? $"gil {gil:+#;-#;0}" :
         set != null ? $"set {set}={value ?? 1}" : clear != null ? $"clear {clear}" : add != null ? $"add {add} {value ?? 1:+#;-#;0}" :
-        fight != null ? $"fight {fight}" : wait != null ? $"wait {wait}" : log != null ? $"log {log}" : "?";
+        fight != null ? $"fight {fight}" : warp != null ? $"warp {warp} entrance {entrance}" : wait != null ? $"wait {wait}" : log != null ? $"log {log}" : "?";
 }
 
 /// <summary>

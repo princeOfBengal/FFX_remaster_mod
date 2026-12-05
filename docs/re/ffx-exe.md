@@ -366,6 +366,70 @@ it for the cutscene camera: shots move to the other side or swing around their t
 no floor (scenery) or past another actor. The quest command `walkmesh` reads it again and logs the triangles under the
 first actor.
 
+## Rooms and events (C1 mod locations) [decomp]
+
+Read in Ghidra on 2026-12-04; nothing here is checked in game yet. Used by `Maps` (ffxo.core, docs/maps.md). The
+addresses below are VAs; the module offset is VA − 0x400000.
+
+- **Room id = event id.** Each place is a room, and the room id is also the event (map script) loaded there.
+  - The current event id is the global `0x12FBC40` (Fahrenheit `Globals.event_id`, offset 0xEFBC40). About 60 places
+    in the exe read it.
+  - `SaveData` holds current_room_id at +0, last_room_id at +2 and saved_current_room_id at +0xBA.
+  - The affection room flags accept room < 0x280. FMOD gets the room through `FUN_006fa2a0(4 or 9, room)`, and
+    `FUN_006fb080` checks room < 500.
+- **Event names.** `/ffx/proj/event/header/eventid.bin` has 402 entries of 8 bytes (offset, length):
+  - `nagi0000` = 223;
+  - ids 101 and 111 are empty;
+  - developer rooms such as `test01`…, `sample01` and `camtest0` remain.
+
+  `AtelGetEventName(id)` is `FUN_00879760`. The Host0 developer override chooses rooms 393–399 (`scene1`–`scene7`)
+  through `FUN_0067ab50`, `FUN_0067aac0` and `FUN_0067aae0`.
+- **Scene set-up.** "TK:Init Scene" (`FUN_0088e070`) is called with the saved room by `FUN_0088d3d0`. It copies the
+  room into the save's room fields (`FUN_0088e800`) and calls `AtelEventSetUp(room)` (`FUN_00872ef0`).
+- **Event files.**
+  - `AtelEventSetUp` loads the event from archive group 0xC, slot `event × 0x12`, through `FUN_0088d2c0(0xC, slot)`;
+    the file must start with `EV`.
+  - It gets the file's path from `FUN_008ab7d0(0xC, slot)`, then cuts the event path (`na/nagi0000`) from that path
+    after `/event/obj/`.
+  - The text is loaded by that path: `new_<lang>pc/event/obj_ps3/<path><name>.bin` and `.ftc`.
+  - Nothing but `AtelEventSetUp` calls these two functions, so a hook on them changes only event loading.
+  - A map's files: `event/obj/na/nagi0000` (`.ebp`, `.mgrp` and the text per language) and `map/nagi/nagi00`
+    (`.dae.phyre` and the PS2 `mapout.vpa`).
+  - The field geometry path is `/ffx/proj/map/master/%s/%s/bin` (`FUN_00844d10`). The names come from `0x1303580`
+    and `0x13034c0` + index × 0x40.
+- **Transitions.** `AtelSetEventJump2(room, entrance, fade)` (`FUN_0086ff40`) starts a map change. Its
+  `FUN_0088ea60` writes the room into the save struct.
+- **Loading a save.** Fahrenheit reads its local state after the save is copied to save RAM (`TkRefreshHdd`), then
+  fires PostLoadGame. Whether the scene is set up before or after that is not yet measured. `Maps.after_load` handles
+  both cases.
+
+## Actors from C# (B4 NPC spawner experiment) [decomp]
+
+Built in `Npcs` (ffxo.core, quest command `spawn <model hex> [x y z]`). **Tried 2026-12-04: does not work yet.**
+`spawn 202E` in nagi0000 made an actor (actor slot 28, chr 0x202E, with a mesh instance). Three things went wrong:
+- it stood at y = 0.0 instead of the y = 36.8 it was given, under the floor and not seen (probably `FUN_00824650`
+  settling it on a floor triangle it does not have);
+- the map's own 0x202E man (worker 22, actor 17) moved from about (-625, 35.7, -60) to (-633.7, 40.8, -104.3) at the
+  same moment;
+- about 20 s later the game closed with no Windows error report. Fahrenheit wrote
+  `fahrenheit/crash/04122026_203117.dmp` (not analysed yet).
+
+| Function | Does |
+|---|---|
+| `FUN_00825650(model, owner)` | `Ch_Allocate` (`FUN_00824f90`), then stores the owner worker at chr +0x190 |
+| `FUN_00825a40` | The model lookup. It loads the model synchronously; a model that is not found falls back to model 1 |
+| `FUN_0082b480(chr, x, y, z)` | Sets the position |
+| `FUN_00824650(chr)` | Settles the actor after it is placed |
+| `FUN_0082b080(chr)` | Plays the default motion |
+| `FUN_00837ac0(chr, motion)` | Plays a motion |
+| `FUN_008266f0` | Disposes of the actor |
+
+- **Model ids.** NPC models are 0x2NNN, from `chr/npc/nNNN`; the man in green is 0x202E.
+- **Script calls.** The ATEL names come from FFXDataParser's ScriptCallTargetLib:
+  - 0x0001 loadModel, 0x0005 unloadActor, 0x0013 setPosition, 0x0061 setTalkRange, 0x5047 playActorMotion.
+- **Worker arrays.** The workers that run an actor's script cannot be added this way. They are grouped by size in an
+  array at event state +0x1C (0xB58, then 0x558, 0x5B8 and 0x2E8). Inserting one would shift every later index.
+
 ## Debug probes in `ffxo.core`
 - **F8**, or creating `<game>\fahrenheit\ffxo_probe.trigger` (checked every 30 frames), runs these on the game thread and logs the results:
   - the actor list;

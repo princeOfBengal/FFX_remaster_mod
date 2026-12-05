@@ -43,17 +43,56 @@ AUDIO_EXT = {".wav", ".mp3", ".wma"}
 
 
 # ---------------------------------------------------------------- loading
+def _scan(text: str, drop_comments: bool) -> str:
+    """Copies text, keeping strings intact; drops comments, or (second pass) commas right before } or ]."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == '"':                                   # a string, copied as is
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i:j + 1]); i = j + 1
+        elif drop_comments and text.startswith("//", i):
+            j = text.find("\n", i); i = n if j < 0 else j
+        elif drop_comments and text.startswith("/*", i):
+            j = text.find("*/", i + 2); i = n if j < 0 else j + 2
+        elif not drop_comments and c == ",":
+            j = i + 1
+            while j < n and text[j] in " \t\r\n":
+                j += 1
+            if j < n and text[j] in "}]":
+                i += 1                                 # a trailing comma
+            else:
+                out.append(c); i += 1
+        else:
+            out.append(c); i += 1
+    return "".join(out)
+
+
+def relaxed_json(text: str) -> str:
+    """JSON as the game reads it (comments and trailing commas allowed), as strict JSON."""
+    return _scan(_scan(text, True), False)
+
+
 def load_json(path: Path):
-    text = path.read_text(encoding="utf-8-sig")
-    text = re.sub(r"^\s*//.*$", "", text, flags=re.M)   # the game reader skips // comments too
-    return json.loads(text)
+    return json.loads(relaxed_json(path.read_text(encoding="utf-8-sig")))
 
 
 def load_stage(map_name: str | None):
     if not map_name:
         return None
     p = CONTENT / "stages" / f"{map_name}.json"
-    return load_json(p) if p.exists() else None
+    if p.exists():
+        return load_json(p)
+    # a mod location (docs/maps.md) uses its source map's stage; one step only, a source is an event
+    loc = CONTENT / "maps" / f"{map_name}.json"
+    if loc.exists():
+        src = load_json(loc).get("source")
+        sp = CONTENT / "stages" / f"{src}.json" if src else None
+        if sp and sp.exists():
+            return load_json(sp)
+    return None
 
 
 def load_characters():

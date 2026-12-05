@@ -107,6 +107,23 @@ public static unsafe partial class Cutscenes {
         catch (Exception e) { log?.Invoke($"Cutscene ended handler threw: {e}"); }
     }
 
+    /// <summary>
+    ///     A load, a new game or a return to title while a cutscene plays: forget it without calling the game's
+    ///     script functions (the map it was playing in is gone).
+    /// </summary>
+    public static void abandon(string why) {
+        var r = _run;
+        if (r == null) return;
+        _run = null;
+        Atel.motion_held.Clear();
+        Atel.held.Clear();
+        Poses.clear_all();
+        CutsceneAudio.close_all();
+        log?.Invoke($"Cutscene {r.cs.id}: abandoned ({why}) at frame {r.clock}");
+        try { ended?.Invoke(r.cs.id, why); }
+        catch (Exception e) { log?.Invoke($"Cutscene ended handler threw: {e}"); }
+    }
+
     private static ulong _frame;
 
     /// <summary>Call from PostUpdate (game thread), once per frame.</summary>

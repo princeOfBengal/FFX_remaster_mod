@@ -346,7 +346,7 @@ Map and NPC IDs here are placeholders until Phase 1 produces the real map ID tab
     - Boss fights (`bosses.cs`, `content/bosses/`): a stand-in battle formation started with `MsBattleLabelExe`, with the boss's stats, elements and name written over its monsters.
     - Natural language: the `/make-quest` skill writes the quest file from a description; `tools/quest/quest.py` builds and checks it. Example: `lost_pendant`.
     - Seen working in game (2026-12-04): `lost_pendant` start to finish (talk takeover, choice and decline, place trigger, boss fight with stat and name overrides, rewards) and `hello` in swap mode; details in docs/quests.md.
-    - Voice playback works through cutscene audio files (`content/audio/<quest>/`). Still open: the NPC spawner (new NPCs), drawing new models (workstream A).
+    - Voice playback works through cutscene audio files (`content/audio/<quest>/`). Still open: drawing new models (workstream A) and the NPC spawner. A first spawner experiment (`npcs.cs`, quest command `spawn`) is built on the game's own actor functions; tried in game 2026-12-04, it made an actor under the floor and the game closed about 20 s later (crash dump kept), and spawned people have no script of their own yet (docs/re/ffx-exe.md, "Actors from C#").
 - **B5:** first full side story (from your story outline) as a content pack, including localized text and voice.
 
 ---
@@ -364,6 +364,13 @@ Map and NPC IDs here are placeholders until Phase 1 produces the real map ID tab
 
 ### 7.2 Approach: clone first, custom second
 1. **C1, clone an existing map to a new ID.** Extend the fixed-size map tables (Fahrenheit's `cd.cs` already does this kind of table override), duplicate an existing map's data under the new ID, and add an exit to it from an existing map. This proves the registry, loading, transitions and saves without any new art.
+   - **Built 2026-12-04, tried in game the same day** (docs/maps.md): warps, a battle and loading an autosave made in a location all work, with the mod and without it (without, the player lands at the host map's entrance). The reverse engineering changed the approach. New room ids would need changes to:
+     - the fixed event-file slots and the 402-entry name table;
+     - about 60 checks of the current event id in the exe;
+     - saves, which the game without the mod could no longer load.
+   - Instead, a **mod location is a variant hosted in an existing room**: while the host room is set up, its event file slots are redirected to the source event's. The mod's save block records the location.
+   - Quests reach it with a `warp` action; `content/maps/<id>.json` defines it.
+   - Still to test: the field and sound when the source and host differ, battles and save/load inside a location.
 2. **C2, replace the walkmesh and script.** Generate both from Blender. Place NPCs, chests, a save sphere and exits from Blender entities.
 3. **C3, custom geometry.** Two options, decided after Phase 1:
    - (a) Export new geometry to Phyre format, so the game renders it with its own shaders (lower visual ceiling, but simpler and fully native).
