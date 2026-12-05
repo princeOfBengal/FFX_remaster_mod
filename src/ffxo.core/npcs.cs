@@ -28,7 +28,12 @@ public static unsafe class Npcs {
     private static d_motion? _motion;
 
     public static Action<string>? log;
-    private static readonly List<nint> _spawned = new();
+    private static readonly List<(nint chr, float y)> _spawned = new();
+
+    // Each frame the game sets an actor in floor mode 0 (+0x182) down to its floor height (+0x16C) when that is
+    // above it, unless +0x194 bit 0x80 is set (decomp: the actor pass after FUN_00835bb0). A script-made NPC gets
+    // its floor height through its worker; a spawned one never does, so +0x16C stays 0 and the actor sank to y = 0.
+    private const int FLOOR_Y = 0x16C;
 
     private static void bind() {
         _create ??= new FhCallHandle<d_create>(new FhCallLocation(0x425650, 0)).fnptr;
@@ -47,7 +52,8 @@ public static unsafe class Npcs {
         _set_pos!(chr, pos.X, pos.Y, pos.Z);
         _settle!(chr);
         _default_motion!(chr);
-        _spawned.Add(chr);
+        *(float*)(chr + FLOOR_Y) = pos.Y;
+        _spawned.Add((chr, pos.Y));
         var a = (Actor*)chr;
         log?.Invoke($"Npcs: spawned model {model:X4} as chr {a->chr_id:X4} at {pos:0.0} (actor {chr:X})");
         return a;
@@ -58,7 +64,7 @@ public static unsafe class Npcs {
     public static void despawn_all() {
         bind();
         int removed = 0;
-        foreach (nint chr in _spawned) {
+        foreach (var (chr, _) in _spawned) {
             // only an actor that is still ours: in use, and owned by no worker (a slot the game reused has an owner)
             if (!GameAddrs.actor_in_use((Actor*)chr) || *(ushort*)(chr + 0x190) != 0xFFFF) continue;
             _dispose!(chr);
@@ -73,4 +79,10 @@ public static unsafe class Npcs {
     ///     (Maps), a load and a return to title.
     /// </summary>
     public static void map_changed() => _spawned.Clear();
+
+    /// <summary>Every frame: keep each spawned actor's floor height where it was placed (see <see cref="FLOOR_Y"/>).</summary>
+    public static void update() {
+        foreach (var (chr, y) in _spawned)
+            if (GameAddrs.actor_in_use((Actor*)chr) && *(ushort*)(chr + 0x190) == 0xFFFF) *(float*)(chr + FLOOR_Y) = y;
+    }
 }

@@ -1,7 +1,6 @@
 # Mod locations
 
-Status: built 2026-12-04, **tried in game 2026-12-04/05** (results under "Test plan"; leaving through an exit is
-still to check). Plan workstream C, milestone C1 ("clone an existing map").
+Status: built 2026-12-04, **every step of the test plan passed in game 2026-12-04/05** (results under "Test plan"). Plan workstream C, milestone C1 ("clone an existing map").
 Code: [src/ffxo.core/maps.cs](../src/ffxo.core/maps.cs). Reverse-engineering notes: [docs/re/ffx-exe.md](re/ffx-exe.md),
 "Rooms and events".
 
@@ -135,7 +134,9 @@ Demo locations:
   empty load order, it puts the player in the Calm Lands (nagi0000) at its entrance 0, on the floor. Tidus walks, the
   camera follows and random battles happen. The game appears to place the player by the saved entrance, not the saved
   coordinates (only entrance 0 was tried), so a location's position should not strand anyone in the host map.
-- **Not checked yet:** 7.
+- **7 passes** (2026-12-05). From `agency_copy`'s entrance 0, stepping Tidus back over the south exit (around z = -1910)
+  ran the source script's exit: `scene 329 set up` (a plain scene, the location is over), then "left map 223
+  (agency_copy) for 329" and "entered map 329 (mcfr1400)".
 - **Known limit of the reload path:** putting the leader back with setPosition (0x0013) moves Tidus but leaves the
   camera where it was, even while he walks. That path only runs if a load ever sets the scene up before PostLoadGame;
   if it does, it needs a camera fix.

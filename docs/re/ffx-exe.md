@@ -405,14 +405,27 @@ addresses below are VAs; the module offset is VA − 0x400000.
 
 ## Actors from C# (B4 NPC spawner experiment) [decomp]
 
-Built in `Npcs` (ffxo.core, quest command `spawn <model hex> [x y z]`). **Tried 2026-12-04: does not work yet.**
-`spawn 202E` in nagi0000 made an actor (actor slot 28, chr 0x202E, with a mesh instance). Three things went wrong:
-- it stood at y = 0.0 instead of the y = 36.8 it was given, under the floor and not seen (probably `FUN_00824650`
-  settling it on a floor triangle it does not have);
-- the map's own 0x202E man (worker 22, actor 17) moved from about (-625, 35.7, -60) to (-633.7, 40.8, -104.3) at the
-  same moment;
-- about 20 s later the game closed with no Windows error report. Fahrenheit wrote
-  `fahrenheit/crash/04122026_203117.dmp` (not analysed yet).
+Built in `Npcs` (ffxo.core, quest command `spawn <model hex> [x y z]`). **Works (2026-12-05), as a figure without a script.**
+`spawn 202E` in nagi0000 made an actor (actor slot 28, chr 0x202E, with a mesh instance), but it stood at y = 0.0
+instead of the y = 36.8 it was given, under the floor and out of sight.
+- **Why it sank [decomp]:** every frame the actor pass (after `FUN_00835bb0`/`FUN_00835d30`) treats an actor in floor
+  mode 0 (`chr+0x182`) without bit 0x80 in `chr+0x194` like this: when its floor height `chr+0x16C` is above it
+  (smaller y), y becomes that floor height. Mode 1 always sets y to the floor height. NPCs placed by a script get `+0x16C`
+  through their worker; a spawned actor never does, so it stays 0. `Npcs` now writes `+0x16C` = the spawn height on
+  spawn and every frame. Checked 2026-12-05: `spawn 202E` stands at y = 36.8 beside Tidus, drawn and idle; the game ran
+  on; `despawn` removed it ("removed 1 of 1") and left the map's own man in green.
+- `FUN_0082b480` (set position) also copies the position to `+0x1C..+0x28`, sets `+0x194 |= 0x2000000` and resets the
+  floor triangle `+0x824` to 0xFFFF. `FUN_00824650` ("settle") is `FUN_00835730` (`+0x194 |= 0x10` unless bit 0 is set)
+  plus `FUN_00824670` (re-poses the mesh segments when `+0x194 & 0x200000`); neither touches the height.
+  `Ch_Allocate` (`FUN_00824f90`) takes the first actor slot with byte +2 clear, zeroes 0x880 bytes, sets defaults, and
+  calls set position (0,0,0) and settle itself. The script's loadModel is `FUN_00872210`, which adds per-model tweaks
+  for chr 3, 7, 0x10A0, 0x1075 and 0x1153.
+- **The crash was not the spawner.** The game closed about 20 s after the spawn, and Fahrenheit's dump
+  (`fahrenheit/crash/04122026_203117.dmp`) shows an access violation in JIT-compiled mod code: the whole-memory
+  `PMesh` scan of the F8 probe (`PoseProbe.find_meshes`), started a moment earlier, read a page another thread had just
+  freed. The scans now read copies made with `ReadProcessMemory`, which fails instead of faulting.
+- The map's own 0x202E man (worker 22, actor 17) moved at the same moment. He wanders on his own, so this is probably
+  unrelated.
 
 | Function | Does |
 |---|---|

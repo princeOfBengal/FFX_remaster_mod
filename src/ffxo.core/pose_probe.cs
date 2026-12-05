@@ -60,7 +60,7 @@ public static unsafe class PoseProbe {
     [System.Runtime.InteropServices.DllImport("kernel32.dll")]
     private static extern nint GetCurrentProcess();
 
-    private const int CHUNK = 1 << 20, OVERLAP = 0x100;
+    private const int CHUNK = 1 << 20, OVERLAP = 0x200;   // OVERLAP: at least the largest record a scan reads
     private static byte* _chunk_buf;
 
     /// <summary>
@@ -79,6 +79,25 @@ public static unsafe class PoseProbe {
             }
         });
     }
+
+    /// <summary>
+    ///     Every 4-byte-aligned address of writable memory where a <paramref name="record"/>-byte object could start,
+    ///     with a COPY of the bytes there (<see cref="for_each_data_chunk"/>): reading the copy cannot fault when another
+    ///     thread frees the memory mid-scan. A raw scan of live memory did, and closed the game (2026-12-04).
+    /// </summary>
+    private static void for_each_copy(int record, Func<ulong, nint, bool> visit) {
+        for_each_data_chunk((va, buf, len) => {
+            int last = Math.Min(len - record, CHUNK);   // the next chunk (CHUNK on, OVERLAP back) covers the rest
+            for (int off = 0; off < last; off += 4)
+                if (!visit(va + (ulong)off, buf + off)) return;
+        });
+    }
+
+    /// <summary>Copies <paramref name="n"/> bytes at <paramref name="address"/>; false instead of a fault if they are gone.</summary>
+    public static bool peek(ulong address, void* dst, int n) =>
+        address >= 0x10000 && ReadProcessMemory(GetCurrentProcess(), (nuint)address, (byte*)dst, (nuint)n, out nuint got) && got == (nuint)n;
+
+    private static bool peek32(ulong address, out uint v) { uint t; bool ok = peek(address, &t, 4); v = t; return ok; }
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll")]
     private static extern nuint VirtualQuery(nuint address, out MBI buffer, nuint length);
@@ -121,19 +140,16 @@ public static unsafe class PoseProbe {
     public static List<(nint inst, int joints, int segments)> find_all_instances() {
         var regions = new Regions();
         var found = new List<(nint, int, int)>();
-        for_each_data_region((lo, size) => {
-            byte* p = (byte*)(nuint)lo, end = p + (long)size - 0x84;
-            for (; p < end; p += 4) {
-                uint joints = *(uint*)(p + 8);
-                if (joints < 4 || joints > 1024) continue;
-                uint mesh = *(uint*)p, pose = *(uint*)(p + 0xC);
-                if (!regions.ok(mesh, 0x38) || !regions.ok(pose, (int)joints * 64)) continue;
-                uint segs = *(uint*)(nuint)mesh;
-                if (segs == 0 || segs > 256) continue;
-                if (*(uint*)(nuint)(mesh + 0x18) != joints || *(uint*)(nuint)(mesh + 0x28) != joints) continue;
-                if (!regions.ok(*(uint*)(nuint)(mesh + 4), 4)) continue;
-                found.Add(((nint)p, (int)joints, (int)segs));
-            }
+        uint* m = stackalloc uint[11];
+        for_each_copy(0x84, (va, c) => {
+            uint joints = *(uint*)(c + 8);
+            if (joints < 4 || joints > 1024) return true;
+            uint mesh = *(uint*)c, pose = *(uint*)(c + 0xC);
+            if (!regions.ok(mesh, 0x38) || !regions.ok(pose, (int)joints * 64) || !peek(mesh, m, 44)) return true;
+            uint segs = m[0];
+            if (segs == 0 || segs > 256 || m[6] != joints || m[10] != joints || !regions.ok(m[1], 4)) return true;
+            found.Add(((nint)va, (int)joints, (int)segs));
+            return true;
         });
         return found;
     }
@@ -146,23 +162,22 @@ public static unsafe class PoseProbe {
     public static List<(nint mesh, int joints, int segments)> find_meshes() {
         var regions = new Regions();
         var found = new List<(nint, int, int)>();
-        for_each_data_region((lo, size) => {
-            byte* p = (byte*)(nuint)lo, end = p + (long)size - 0x38;
-            for (; p < end; p += 4) {
-                // runtime PArray counts carry a flag in bit 31 (the engine reads `count & 0x7FFFFFFF`)
-                uint j = *(uint*)(p + 0x18) & 0x7FFFFFFF;
-                if (j < 2 || j > 1024 || (*(uint*)(p + 0x20) & 0x7FFFFFFF) != j || (*(uint*)(p + 0x28) & 0x7FFFFFFF) != j) continue;
-                uint segs = *(uint*)p & 0x7FFFFFFF;
-                if (segs == 0 || segs > 256) continue;
-                uint segp = *(uint*)(p + 4), posep = *(uint*)(p + 0x1C), namep = *(uint*)(p + 0x24), parp = *(uint*)(p + 0x2C);
-                if (((segp | posep | namep | parp) & 3) != 0) continue;
-                if (!regions.ok(segp, (int)segs * 0x6C) || !regions.ok(posep, (int)j * 64) || !regions.ok(parp, (int)j * 4)) continue;
-                int* parents = (int*)(nuint)parp;
-                if (parents[0] != -1) continue;                       // the root comes first
-                bool ok = true;
-                for (int k = 1; k < j && ok; k++) ok = parents[k] >= -1 && parents[k] < k;
-                if (ok) found.Add(((nint)p, (int)j, (int)segs));
-            }
+        int[] parents = new int[1024];
+        for_each_copy(0x38, (va, p) => {
+            // runtime PArray counts carry a flag in bit 31 (the engine reads `count & 0x7FFFFFFF`)
+            uint j = *(uint*)(p + 0x18) & 0x7FFFFFFF;
+            if (j < 2 || j > 1024 || (*(uint*)(p + 0x20) & 0x7FFFFFFF) != j || (*(uint*)(p + 0x28) & 0x7FFFFFFF) != j) return true;
+            uint segs = *(uint*)p & 0x7FFFFFFF;
+            if (segs == 0 || segs > 256) return true;
+            uint segp = *(uint*)(p + 4), posep = *(uint*)(p + 0x1C), namep = *(uint*)(p + 0x24), parp = *(uint*)(p + 0x2C);
+            if (((segp | posep | namep | parp) & 3) != 0) return true;
+            if (!regions.ok(segp, (int)segs * 0x6C) || !regions.ok(posep, (int)j * 64) || !regions.ok(parp, (int)j * 4)) return true;
+            fixed (int* par = parents) if (!peek(parp, par, (int)j * 4)) return true;
+            if (parents[0] != -1) return true;                       // the root comes first
+            bool ok = true;
+            for (int k = 1; k < j && ok; k++) ok = parents[k] >= -1 && parents[k] < k;
+            if (ok) found.Add(((nint)va, (int)j, (int)segs));
+            return true;
         });
         return found;
     }
@@ -173,20 +188,19 @@ public static unsafe class PoseProbe {
     /// </summary>
     public static List<nint> find_cameras() {
         var found = new List<nint>();
-        for_each_data_region((lo, size) => {
-            byte* p = (byte*)(nuint)lo, end = p + (long)size - 0x158;
-            for (; p < end; p += 4) {
+        for_each_copy(0x158, (va, p) => {
+            {
                 float aspect = *(float*)(p + 336);
-                if (!(aspect >= 1f && aspect <= 3f)) continue;
+                if (!(aspect >= 1f && aspect <= 3f)) return true;
                 float fov = *(float*)(p + 340), near = *(float*)(p + 180), far = *(float*)(p + 184);
-                if (!(fov >= 0.05f && fov <= 3f) || !(near > 0f && near <= 100f) || !(far > near && far < 1e7f)) continue;
+                if (!(fov >= 0.05f && fov <= 3f) || !(near > 0f && near <= 100f) || !(far > near && far < 1e7f)) return true;
                 // m_projectionMatrix (+48, column-major) must be the perspective matrix those values describe
                 float* pm = (float*)(p + 48);
                 float ys = 1f / MathF.Tan(fov * 0.5f), xs = ys / aspect;
                 bool persp = MathF.Abs(pm[5] - ys) < 0.02f * ys && MathF.Abs(pm[0] - xs) < 0.02f * xs
                           && MathF.Abs(MathF.Abs(pm[11]) - 1f) < 1e-3f && MathF.Abs(pm[15]) < 1e-3f;
-                if (!persp) continue;
-                found.Add((nint)p);
+                if (persp) found.Add((nint)va);
+                return true;
             }
         });
         return found;
@@ -235,12 +249,9 @@ public static unsafe class PoseProbe {
     public static List<nint> find_instances(int joints) {
         Mem.reset();
         var found = new List<nint>();
-        for_each_data_region((lo, size) => {
-            byte* p = (byte*)(nuint)lo, end = p + (long)size - 0x84;
-            for (; p < end; p += 4) {
-                if (*(uint*)(p + 8) != (uint)joints) continue;
-                if (is_mesh_instance((nint)p, out _, out _, out _, out _)) found.Add((nint)p);
-            }
+        for_each_copy(0x84, (va, p) => {
+            if (*(uint*)(p + 8) == (uint)joints && is_mesh_instance((nint)va, out _, out _, out _, out _)) found.Add((nint)va);
+            return true;
         });
         return found;
     }

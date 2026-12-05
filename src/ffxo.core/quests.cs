@@ -467,6 +467,7 @@ public static unsafe class Quests {
         _frame++;
         if (_frame == 2) { Bosses.reload(); Maps.reload(); reload(); }
         Maps.update();
+        Npcs.update();
         check_after_talk();
         if (_enter_check_at != 0 && _frame >= _enter_check_at) check_enter();
         step_jobs();
