@@ -1,0 +1,153 @@
+; calm_newnpc: one new person in the Calm Lands travel agency map (nagi0000), beside entrance 4.
+; Our own code (docs/maps.md, "New workers"): the game's workers in nagi0000 are kept (four renumbered). Call names come from
+; tools/maps/atel_calls.txt; the shape of each function follows the map's own people (set-up, idle, talk).
+; Worker numbers in jsr are the game file's (the assembler renumbers them): the new person becomes worker 72, right
+; after the map's own people, and the first worker of each later group moves to its group's end.
+
+worker new kind 1
+function 0                      ; set-up: model, place, facing, interaction
+    pushii 8273                 ; the model, for the map's shared set-up for people (worker 149)
+    popi0
+    jsr 149                     ; talk range, touch radius, turning rates
+    pushii -1
+    callpopa linkWorkerToChr
+    pushf 1.0
+    callpopa 0x0017
+    pushf 16.0
+    callpopa 0x006c             ; movement speed
+    pushf -640.0
+    pushf 35.57
+    pushf -75.0
+    callpopa setPosition
+    pushii -1
+    call getWorkerIndex
+    callpopa 0x0077             ; stop motion
+    pushf 0.75
+    callpopa setRotationYaw
+    pushii 24580
+    pushii 0
+    callpopa loadModelMotionGroup
+    pushii 8273
+    callpopa loadModel
+    pushii 1
+    callpopa 0x502a
+    pushii -1
+    callpopa setActorWeight
+    pushi 1610878980            ; turning motions of this model
+    pushi 1610878979
+    pushi 1610878982
+    pushi 1610878981
+    callpopa 0x00c5
+    pushii 0
+    callpopa enableFieldInteraction
+    pushii 1
+    callpopa enableFieldInteraction
+    ret
+function 1                      ; idle
+    callpopa halt
+function 2                      ; talk: face the player, one line, turn back
+    callpopa 0x005e             ; player control off
+    callpopa saveRotation
+    pushii 0
+    call getWorkerX
+    pushii 0
+    call getWorkerY
+    pushii 0
+    call getWorkerZ
+    call 0x00f4                 ; yaw towards that point
+    callpopa setRotationTarget1
+    call 0x00c6
+    popi3
+    pushi3
+    call 0x00c7
+    callpopa playCharMotion
+    pushf 0.0
+    pushi3
+    pushii 15
+    pushii 30
+    call computeRotationDuration
+    callpopa setRotationTiming
+    pushii 0
+    pushii 4099
+    pushii 0
+    callpopa startRotation
+    callpopa waitForRotation
+    callpopa resetMotion
+    pushii -1
+    call getWorkerIndex
+    pushii 1
+    callpopa 0x507e             ; talking on
+    pushii 0
+    pushii 256
+    pushii 448
+    pushii 4
+    callpopa positionMessage
+    pushii 0
+    pushii 1
+    callpopa setMessageBoxTransparent
+    pushii 0
+    pushii 247                  ; a line of the map's own text (worker 11's first line), until new text is possible
+    callpopa displayFieldString
+    pushii 0
+    pushii 28674
+    callpopa setTextFlags
+    pushii 0
+    pushii 0
+    callpopa 0x006a             ; show the message
+wait_text:
+    pushii 0
+    call 0x008f                 ; can the text advance?
+    pushii 1
+    eq
+    popxncjmp not_yet
+    jmp text_done
+not_yet:
+    pushii 1
+    callpopa wait
+    jmp wait_text
+text_done:
+    pushii 0
+    callpopa 0x007c             ; wait for the player
+    pushii 0
+    callpopa 0x006b             ; close the message
+    pushii 0
+    pushii 1
+    callpopa 0x0084
+    pushii -1
+    call getWorkerIndex
+    pushii 0
+    callpopa 0x507e             ; talking off
+    callpopa 0x005d             ; player control on
+    pushii 8
+    callpopa 0x505c
+    callpopa resetMotion2
+    call SavedRotation1
+    callpopa setRotationTarget1
+    call 0x00c6
+    popi3
+    pushi3
+    call 0x00c7
+    callpopa playCharMotion
+    pushf 0.0
+    pushi3
+    pushii 15
+    pushii 30
+    call computeRotationDuration
+    callpopa setRotationTiming
+    pushii 0
+    pushii 4099
+    pushii 0
+    callpopa startRotation
+    callpopa waitForRotation
+    callpopa resetMotion
+    ret
+function 3                      ; scout
+    ret
+function 4
+    ret
+function 5                      ; touch
+    ret
+function 6
+    ret
+function 7
+    ret

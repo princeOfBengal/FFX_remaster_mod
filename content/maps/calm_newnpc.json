@@ -1,0 +1,6 @@
+{
+  "display": "Calm Lands (a new person)",
+  "source": "nagi0000",
+  "script": "new_person.atel",
+  "note": "C2 test: the Calm Lands travel agency map with one worker added to its script: a person of our own (model 8273, the map's model for worker 11) standing at (-640, 35.57, -75) beside entrance 4, who faces the player and says one of the map's own lines (string 247) when talked to. new_person.atel is our own code and is committed; the build comes from the game's file and stays out of git. Build: tools/maps/location.py build calm_newnpc."
+}

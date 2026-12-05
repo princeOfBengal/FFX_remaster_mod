@@ -220,7 +220,8 @@ director, each person, each trigger; each has numbered **functions**, such as it
 
 A worker whose new code fits in its old place stays there; a longer one, and constant or jump tables that grow, go to
 the end of the script chunk. Nothing else in the file moves, because some of the structures after the code hold
-offsets whose layout is not known yet. Not possible yet: new workers, new variables, changed map entrances.
+offsets whose layout is not known yet. New workers: see "New workers" below. Not possible yet: new variables,
+changed map entrances.
 
 Like the floor, the listing and the build come from the game's file and stay out of git (`*.from_game.atel`,
 `build/`). New content written from scratch (a worker of the mod's own) could be committed; a released mod will need a
@@ -254,9 +255,89 @@ moves to the end of the chunk, and the two new floats move the float table: the 
   in either map (her shop is reached some other way), so her own talk was not tested.
 - **4 passes.** Back in `nagi0000` she is behind the counter at (−679.7, 35.6, −38.5) again.
 
+## New workers (C2, third part)
+
+Status: built 2026-12-05; **the second design passed every step of the test plan in game the same day** (the first
+crashed; results below). Code: [tools/maps/ebp.py](../tools/maps/ebp.py).
+
+A listing can add workers: `worker new kind 1` starts one, written like any other worker. Only kind 1 (a person or an
+object, the kind with a model) can be added so far. Worker kinds, from FFXDataParser and a survey of all 396 events:
+
+| kind | what | functions |
+|---|---|---|
+| 0 | subroutine, reached by `jsr` | one |
+| 1 | person or object (has a model) | 0 set-up, 1 idle/main, 2 talk, 3 scout, 4 ?, 5 touch (8 in all) |
+| 2, 3 | the player's edge and zone triggers | 2 talk, 3 scout, 4 cross (map exits: `callpopa 0x0011`), 5 touch, 6 enter, 7 leave |
+| 4 | scenario (a director; nagi0000's 21 kind-4 workers run its story scenes) | |
+| 5, 6 | edge and zone triggers | 5: 2 cross; 6: 2 enter, 3 leave |
+
+**Where new workers go.** In every event the workers come in kind groups: 1, 4, 2/3, 5/6, 0. The game relies on it:
+it finds each worker's runtime structure by number from the group sizes (kind 1 0xB58 bytes, kind 4 0x558, 2/3
+0x5B8, 5/6 0x2E8, subroutines 0x30), and some loops walk "the kind-1 workers" as numbers 0 up to their count
+([docs/re/ffx-exe.md](re/ffx-exe.md), "Event scripts"). So a new person is numbered right after the last kind-1
+worker, and each later group starts one place further on. To change as few numbers as possible, only the **first
+worker of each later group moves, to the group's end**; the rest keep their numbers. In `nagi0000` with one new
+person: the new person is 72, and 72 → 93 (the story scenario), 93 → 107 (a zone trigger), 107 → 149 (an edge
+trigger), 149 → 150 (the shared set-up subroutine).
+
+**Renumbering.** Every reference to a moved worker is rewritten: the header's main worker, `jsr` operands, and the
+worker argument of `req` and its variants, `reqwait`, and calls whose parameter is a worker (getWorkerX,
+waitForWorker, …; from FFXDataParser's call list) when its value is a constant. The assembler follows the stack
+through straight-line code to find the instruction that produced each argument (stack effects from FFXDataParser's
+`ScriptOpcode.java`). Over all 396 events it finds a producer for every worker argument: 152,403 constant numbers of
+people (never moved), 27,093 "self" (−1), 21,306 constants naming a scenario, trigger or subroutine (rewritten when
+moved), 26,227 results of getWorkerIndex (right by construction), and 8,677 computed at run time (`add`, variables).
+Those are left as they are and the build reports how many (126 in `nagi0000`; the ones read there are position
+queries on people, whose numbers do not change). Not covered: a worker number given to a call whose parameter
+FFXDataParser does not mark as a worker.
+
+The worker table (inline at 0x38) grows over the first worker headers, which move to the end of the chunk. A new
+worker shares worker 0's variable, constant and shared-data tables and has no private data. Worker numbers in a
+listing are always the game file's own; `location.py build` prints the new numbers and the renumbered workers.
+
+Checks: the round trip is still byte-identical on all 396 events (11,574 workers). Adding two new people to every
+event (one calling the event's last subroutine) builds and reads back: counts, the kind order, the new workers'
+tables and code, and every other worker's code equal to the game's with only the renumbering applied; the result
+lists and assembles back byte-identical: 396 of 396.
+
+**Test location `calm_newnpc`:** [content/maps/calm_newnpc/new_person.atel](../content/maps/calm_newnpc/new_person.atel),
+our own code (committed): one new person in `nagi0000`, model 8273 (the map's model for worker 11) at (−640, 35.57,
+−75) beside entrance 4. Set-up as the map's people do it (the shared set-up subroutine, then model, place and
+facing); idle halts; talking turns them to the player, shows string 247 of the map's text (worker 11's first line,
+until new text is possible) and turns them back.
+
+### Test plan (needs the game)
+
+1. **Served.** `warp calm_newnpc 4`: the log shows `calm_newnpc serves its own …nagi0000.ebp`, then the scene set-up.
+2. **Standing.** `where 72`: about (−640.0, 35.6, −75.0), chr 8273, and on screen a person stands by the party.
+3. **Talking.** Walk up and press the action button: they turn to Tidus and say the line; after closing it they turn
+   back and the player can move.
+4. **The rest of the map.** `where 11` (the other chr 8273 person) and the man in green as usual; the save sphere
+   (worker 68) opens its menu.
+5. **Back.** `warp nagi0000 4`: no extra person; `where 72` is the scenario again (no actor).
+
+### Results, 2026-12-05 (save 87, lab game)
+
+- **First design: crashed.** With the new person numbered 149 (after the triggers, before the subroutine), the file
+  was served and the person's set-up ran (setPosition at (−640, 35.57, −75), the facing, both interaction calls),
+  then the game crashed during the scene set-up: an access violation in `FUN_008691d0` with worker 149 in hand. The
+  decomp showed the by-number layout above: worker 149 had been given a trigger-sized structure. Hence the second
+  design.
+- **1 passes.** The log shows `calm_newnpc serves its own …nagi0000.ebp`, then `scene 223 set up as calm_newnpc`.
+- **2 passes.** `where 72` gives chr 8273 at (−640.0, 36.6, −75.0): a man in an orange vest stands beside Tidus.
+- **3 passes.** Walking into him stops Tidus (he blocks the way). Facing him and pressing the action button: he turns
+  to Tidus and says string 247 ("I have a message from Cid." and its following pages); after the last page he turns
+  back and the minimap and control return. `talk 72` does the same.
+- **4 passes.** Worker 11 stands at (−765.6, 35.7, −47.6) as in the plain map, the man in green walks his route, and
+  `talk 68` opens the save sphere's menu (Save, Board airship, Play blitzball). The renumbered workers were checked
+  in the build: the two triggers now call the scenario as 93. Their own triggers are story-gated (`v0` ≤ 2385 or
+  < 2410), so they could not fire in this save.
+- **5 passes.** Back in `nagi0000` there is no extra person and `where 72` has no actor (the scenario).
+
 ## Next (C2)
 
 - **Blender entities.** People, chests, a save sphere and exits placed in Blender, written as workers of a location's
-  script (needs new workers, and learning how the game's own workers do each of these).
+  script. People can be added now (kind 1); the save sphere is kind 1 too (`nagi0000` worker 68); chests not yet checked. Exits are kind 2/3 triggers and
+  need adding to a later group (the same rotation, plus the header's 2/3 count). New text for new people's lines.
 - **Unused host rooms.** The exe still has unused developer rooms (`test01`…`test39`, `sample01`, `camtest0`) that
   could host locations without sharing a real map's room.

@@ -61,16 +61,24 @@ def build(loc: str) -> int:
         ev = ebp.parse(path, d)
         text_file = own / m["script"]
         try:
-            data = ebp.assemble(ev, text_file.read_text(encoding="utf-8"))
+            res = ebp.build(ev, text_file.read_text(encoding="utf-8"))
         except ValueError as e:
             print(f"location {loc}: {text_file.name}: {e}")
             return 1
+        data = res.data
         out = out_root / path
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(data)
-        workers = sorted(ebp.parse_text(text_file.read_text(encoding="utf-8")))
-        print(f"{out.relative_to(ROOT)}: script of {source} with workers {', '.join(map(str, workers))} from "
-              f"{text_file.name} ({len(data) - len(d):+} bytes)")
+        blocks = ebp.parse_text(text_file.read_text(encoding="utf-8"))
+        kept = sorted(b.worker for b in blocks if b.worker is not None)
+        parts = ([f"workers {', '.join(map(str, kept))} rebuilt"] if kept else []) +                 ([f"{len(res.added)} new worker{'s' * (len(res.added) > 1)} ({', '.join(map(str, res.added))})"]
+                 if res.added else [])
+        print(f"{out.relative_to(ROOT)}: script of {source} with {' and '.join(parts)} from {text_file.name} "
+              f"({len(data) - len(d):+} bytes)")
+        moved = {o: n for o, n in res.new_of.items() if o != n}
+        if moved:
+            print(f"  renumbered: {', '.join(f'{o}->{n}' for o, n in moved.items())}; "
+                  f"{len(res.run_refs)} worker references computed at run time are left as they are")
         made += 1
     if not made:
         print(f"location {loc}: nothing to build (no \"walkmesh\" or \"script\")")

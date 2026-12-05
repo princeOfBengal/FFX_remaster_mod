@@ -433,6 +433,23 @@ workers list as text and assemble back byte for byte).
   table).
 - `FUN_0086bd90` takes the field map number ("TK:MapNo") from the first short of map entrance 0 (nagi0000: 425),
   unless the meta struct's `+0x3C` table gives one per country.
+- **Workers come in kind groups, and the game relies on it.** In every event the workers are ordered kind 1 (people
+  and objects), 4 (scenario), 2/3 (the player's edge and zone triggers), 5/6 (other triggers), then 0 (subroutines).
+  The runtime block at `DAT_01325ba0` (per event slot, stride 0x238; the current one at `[DAT_01326b28]`) copies the
+  counts: `+0x0C` actors (header 0x36), `+0x10` workers (0x34), `+0x14` kinds 2+3, `+0x16` kind 4, `+0x18` kinds 5+6
+  (`FUN_0086ee10`). `FUN_0086a830(worker)` finds a worker's runtime structure **by number, from the group sizes**:
+  kind 1 0xB58 bytes each (their count = actors − the three others), then kind 4 0x558, kinds 2/3 0x5B8, kinds 5/6
+  0x2E8, subroutines 0x30, from the base at `+0x1C`. The same layout is inlined in `FUN_008630c0` and
+  `FUN_0086a470`; `FUN_0086a290` sizes the memory to match. `FUN_0086c510` (actors − the three counts) is the kind-1
+  count, and loops such as `FUN_008cfd70` and `FUN_007975c0` walk workers 0 to that count and read person-only
+  fields (`+0xAA`, `+0xB14`, `+0xAF4`). So a kind-1 worker numbered after the triggers gets a trigger-sized
+  structure: tried 2026-12-05, the game crashed in `FUN_008691d0` (ending a request of worker 149) during the scene
+  set-up, writing through a garbage request-list pointer. New people must be numbered right after the last kind-1
+  worker ([docs/maps.md](../maps.md), "New workers").
+- **Requests** (decomp of `FUN_0086ea00`): `req` and its variants (0x36–0x38, 0x45–0x53) pop level, worker, function;
+  the request node goes into the worker's queue (structure `+0x80`), taken from a free list at `+0x88`; the running
+  one is at `+0x90`. `reqwait` (0x77) pops worker, function. Stack effects of every opcode: FFXDataParser
+  `atel/model/ScriptOpcode.java`, read 2026-12-05.
 
 ## Rooms and events (C1 mod locations) [decomp]
 

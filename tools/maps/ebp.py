@@ -16,18 +16,28 @@ Commands:
 (--vbf). Only the standard library is used. The call names come from tools/maps/atel_calls.txt (FFXDataParser, MIT).
 
 The text: one block per worker ("worker 12"), in which "function 3" marks where function 3 starts and "j5:" where
-jump 5 of the worker lands. Instructions are indented. Operands:
+jump 5 of the worker lands. "worker new kind 1" starts a worker to add (a person or object; other kinds not yet).
+Instructions are indented. Operands:
   pushii -5            16-bit immediate                 pushi 100000      a 32-bit constant (pooled; "@7" pins the slot)
   pushf 1.5            a float constant (pooled)         pushv v12         variable 12 of the script (also popv, ...)
   jmp j5 / cjmp name   a jump label (new names are fine) callpopa setPosition  a call target, by name or "0x0013"
   jsr 4, system 0x12   plain numbers                     op_XX [n]         any opcode by number
   zeros 7              that many 0x00 bytes (padding)
 Lines starting with ";" are comments. Variables, the map's entrances and the other tables are kept as in the game file.
+Worker numbers in the text (blocks, jsr) are always the game file's own.
 
 Layout when assembling: a worker whose new code fits in its old place is written there (the rest padded with zeros);
 otherwise its code goes to the end of the script chunk. Function and jump tables, and the shared int and float
 constant tables, are rewritten in place when they do not grow and moved to the end of the chunk when they do. Nothing
 else moves (later structures hold offsets that are not all understood), and the chunks after the script shift.
+New workers (kind 1) are numbered right after the last kind-1 worker: the game lays out its per-worker structures by
+number in kind groups (1, 4, 2/3, 5/6, 0), so each later group starts that many places further on. In each later group
+only its first workers move, to the group's end; every reference to a moved worker is renumbered: the header's main
+worker, jsr operands, and worker arguments of req-family opcodes, reqwait and calls whose parameter is a worker, when
+the value is a constant (found by following the stack; see worker_refs). References computed at run time are left as
+they are and reported. The worker table grows over the first worker headers, which move to the end of the chunk; the
+worker and actor counts grow. A new worker shares worker 0's variable, constant and shared-data tables and has no
+private data.
 """
 from __future__ import annotations
 
@@ -106,6 +116,10 @@ for _i in range(4):
 for _i in range(10):
     NAMES[0x5D + _i] = f"popf{_i}"
     NAMES[0x6B + _i] = f"pushf{_i}"
+for _i, _n in enumerate(["preq", "preqsw", "preqew"]):
+    NAMES[0x39 + _i] = _n
+for _i, _n in enumerate(f"{a}{b}" for b in ("", "sw", "ew") for a in ("freq", "treq", "breq", "bfreq", "btreq")):
+    NAMES[0x45 + _i] = _n
 OPCODES = {v: k for k, v in NAMES.items()}
 VAR_OPS = {0x9F, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA7}
 JUMP_OPS = {0xB0, 0xB1, 0xB2, 0xD5, 0xD6, 0xD7}
@@ -133,6 +147,114 @@ def load_calls() -> tuple[dict[int, str], dict[str, list[int]]]:
 
 
 CALL_NAME, CALL_ID = load_calls()
+
+
+# ================================================================ stack effects and worker references
+# Values each opcode pops and pushes (FFXDataParser's ScriptOpcode.java, MIT): calls pop their target's parameters.
+EFFECT: dict[int, tuple[int, int]] = {
+    0x00: (0, 0), 0x19: (1, 1), 0x1A: (1, 1), 0x1B: (0, 0), 0x1C: (1, 1), 0x1D: (0, 0), 0x1E: (0, 0),
+    0x25: (1, 0), 0x26: (0, 1), 0x28: (0, 1), 0x29: (0, 1), 0x2A: (1, 0), 0x2B: (1, 2), 0x2C: (1, 0),
+    0x34: (0, 0), 0x3C: (0, 0), 0x3D: (1, 0), 0x3E: (0, 0), 0x3F: (1, 0), 0x40: (0, 0), 0x54: (0, 0),
+    0x77: (2, 0), 0x78: (2, 0), 0x79: (3, 0), 0x9F: (0, 1), 0xA0: (1, 0), 0xA1: (1, 0), 0xA2: (1, 1),
+    0xA3: (2, 0), 0xA4: (2, 0), 0xA7: (1, 1), 0xAD: (0, 1), 0xAE: (0, 1), 0xAF: (0, 1), 0xB0: (0, 0),
+    0xB1: (1, 0), 0xB2: (1, 0), 0xB3: (0, 0), 0xD5: (1, 0), 0xD6: (1, 0), 0xD7: (1, 0), 0xF6: (0, 0)}
+for _o in range(0x01, 0x19):
+    EFFECT[_o] = (2, 1)
+for _o in list(range(0x36, 0x3C)) + list(range(0x45, 0x54)):
+    EFFECT[_o] = (3, 1)
+for _o in range(0x59, 0x67):
+    EFFECT[_o] = (1, 0)
+for _o in range(0x67, 0x75):
+    EFFECT[_o] = (0, 1)
+REQ_OPS = set(range(0x36, 0x39)) | set(range(0x45, 0x54))   # (level, worker, function); 0x39..0x3B name party members
+
+
+def load_params() -> tuple[dict[int, int], dict[int, list[int]]]:
+    """Each call target's parameter count, and which parameters are worker numbers (atel_calls.txt)."""
+    count: dict[int, int] = {}
+    worker: dict[int, list[int]] = {}
+    f = HERE / "atel_calls.txt"
+    if f.exists():
+        for line in f.read_text(encoding="utf-8").splitlines():
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split()
+            ps = parts[3].split(",") if len(parts) > 3 else []
+            cid = int(parts[0], 16)
+            count[cid] = len(ps)
+            ws = [i for i, x in enumerate(ps)
+                  if x.partition(":")[2] == "worker" or x.lower().startswith("worker") or x.lower().startswith("targetworker")]
+            if ws:
+                worker[cid] = ws
+    return count, worker
+
+
+CALL_PARAMS, CALL_WORKER_PARAMS = load_params()
+
+
+def worker_refs(code: bytes, start: int, end: int, targets: set[int]) -> list[tuple[int, str, tuple]]:
+    """The worker-number arguments in code[start:end]: (address of the instruction that takes it, what takes it,
+    where the value comes from). The source is ("const", address of its pushii, value) or ("run", how it is
+    computed at run time). Values are followed through the stack within straight-line code; at a jump target, or after
+    an instruction of unknown effect, the stack is forgotten (a value from before is "run")."""
+    out = []
+    stack: list[tuple] = []
+    p = start
+    while p < end:
+        if p in targets:
+            stack = []
+        op = code[p]
+        arg = U16(code, p + 1) if has_arg(op) else None
+        if op in CALL_OPS:
+            n = CALL_PARAMS.get(arg)
+            pops, pushes = (None, None) if n is None else (n, 1 if op == 0xB5 else 0)
+        else:
+            pops, pushes = EFFECT.get(op, (None, None))
+        if pops is None:
+            stack = []
+        else:
+            have = stack[len(stack) - min(pops, len(stack)):] if pops else []
+            inputs = [("run", "unknown")] * (pops - len(have)) + have
+            del stack[len(stack) - len(have):]
+            takes: list[tuple[int, str]] = []
+            if op in REQ_OPS:
+                takes = [(1, NAMES[op])]
+            elif op == 0x77:
+                takes = [(0, "reqwait")]
+            elif op in CALL_OPS and arg in CALL_WORKER_PARAMS:
+                takes = [(i, CALL_NAME.get(arg, f"{arg:#06x}")) for i in CALL_WORKER_PARAMS[arg]]
+            for i, what in takes:
+                out.append((p, what, inputs[i]))
+            if op == 0x2B:
+                stack += [inputs[0], inputs[0]]
+            elif op == 0xAE:
+                stack.append(("const", p, arg - 0x10000 if arg & 0x8000 else arg))
+            elif pushes:
+                stack.append(("run", CALL_NAME.get(arg, f"call {arg:#06x}") if op == 0xB5 else NAMES.get(op, f"op_{op:02X}")))
+        p += 3 if has_arg(op) else 1
+    return out
+
+
+def remap_workers(code: bytearray, start: int, end: int, targets: set[int], new_of: dict[int, int]) -> list[tuple]:
+    """Renumbers the workers named in code[start:end] (constant worker arguments and jsr) by new_of; the worker
+    references computed at run time, which are left as they are."""
+    run = []
+    done: set[int] = set()
+    for at, what, src in worker_refs(bytes(code), start, end, targets):
+        if src[0] == "const":
+            v = src[2]
+            if v in new_of and src[1] not in done:
+                struct.pack_into("<H", code, src[1] + 1, new_of[v])
+                done.add(src[1])
+        elif src[1] != "getWorkerIndex":   # getWorkerIndex gives the number the game uses, so it stays right
+            run.append((at, what, src[1]))
+    p = start
+    while p < end:
+        op = code[p]
+        if op == 0xB3 and U16(code, p + 1) in new_of:
+            struct.pack_into("<H", code, p + 1, new_of[U16(code, p + 1)])
+        p += 3 if has_arg(op) else 1
+    return run
 
 
 # ================================================================ format
@@ -175,7 +297,8 @@ class Event:
 
     @property
     def code(self) -> bytes:
-        return self.s[self.code_start:self.code_start + self.code_len]
+        """From the code start to the end of the chunk (a rebuilt script may have code after its tables)."""
+        return self.s[self.code_start:]
 
 
 def parse(path: str, d: bytes) -> Event:
@@ -204,12 +327,16 @@ def parse(path: str, d: bytes) -> Event:
             ev.ints = [U32(s, io + 4 * i) for i in range(nint)]
             ev.floats = [U32(s, flo + 4 * i) for i in range(nflt)]
             ev.vars = [struct.unpack_from("<II", s, vo + 8 * i) for i in range(nvar)]
-    # each worker's code runs from its first entry point to the next worker's (code is laid out in worker order)
+    # each worker's code runs from its first entry point to the next worker's (code is laid out in worker order), the
+    # last one's to the end of the code; in a rebuilt script, code after that ends where the next table starts
     starts = sorted((min(w.funcs + w.jumps), w.index) for w in ev.workers if w.funcs or w.jumps)
+    tables = sorted({U32(s, w.head + o) - ev.code_start for w in ev.workers for o in (W_OFF_FUNCS, W_OFF_JUMPS)}
+                    | {len(s) - ev.code_start, ev.code_len})
     for k, (a, wi) in enumerate(starts):
         w = ev.workers[wi]
         w.start = 0 if k == 0 else a
-        w.end = starts[k + 1][0] if k + 1 < len(starts) else ev.code_len
+        nxt = starts[k + 1][0] if k + 1 < len(starts) else len(s) - ev.code_start
+        w.end = min([nxt] + [t for t in tables if t > a])
     return ev
 
 
@@ -315,24 +442,79 @@ class Assembled:
     nslots: int
 
 
-def parse_text(text: str) -> dict[int, list[tuple[int, str]]]:
-    blocks: dict[int, list[tuple[int, str]]] = {}
+@dataclass
+class Block:
+    worker: int | None        # its number in the game's file; None for a new worker
+    kind: int                 # for a new worker
+    lines: list[tuple[int, str]]
+    name: str = ""            # how messages name it
+
+NEW_KINDS = {1}               # kinds that can be added so far (docs/maps.md, "New workers")
+
+
+def parse_text(text: str) -> list[Block]:
+    blocks: list[Block] = []
+    seen: set[int] = set()
     cur = None
+    new = 0
     for no, raw in enumerate(text.splitlines(), 1):
         line = raw.split(";", 1)[0].strip()
         if not line:
             continue
         m = re.fullmatch(r"worker\s+(\d+)", line)
         if m:
-            cur = int(m.group(1))
-            if cur in blocks:
-                raise ValueError(f"line {no}: worker {cur} appears twice")
-            blocks[cur] = []
+            wi = int(m.group(1))
+            if wi in seen:
+                raise ValueError(f"line {no}: worker {wi} appears twice")
+            seen.add(wi)
+            cur = Block(wi, -1, [], f"worker {wi}")
+            blocks.append(cur)
             continue
+        m = re.fullmatch(r"worker\s+new\s+kind\s+(\d+)", line)
+        if m:
+            kind = int(m.group(1))
+            if kind not in NEW_KINDS:
+                raise ValueError(f"line {no}: only workers of kind {sorted(NEW_KINDS)} can be added so far")
+            new += 1
+            cur = Block(None, kind, [], f"new worker {new} (line {no})")
+            blocks.append(cur)
+            continue
+        if re.match(r"worker\b", line):
+            raise ValueError(f"line {no}: expected 'worker N' or 'worker new kind K'")
         if cur is None:
             raise ValueError(f"line {no}: code before the first 'worker' line")
-        blocks[cur].append((no, line))
+        cur.lines.append((no, line))
     return blocks
+
+
+# The game lays out its per-worker structures by number, in groups: people and objects (kind 1), the scenario
+# (kind 4), the player's triggers (2, 3), the other triggers (5, 6), then the subroutines (kind 0) (FUN_0086a830).
+GROUPS = [(1,), (4,), (2, 3), (5, 6), (0,)]
+
+
+def group_of(kind: int) -> int:
+    return next(g for g, ks in enumerate(GROUPS) if kind in ks)
+
+
+def numbering(kinds: list[int], added: int) -> dict[int, int]:
+    """Where each worker goes when `added` kind-1 workers are put after the last kind-1 worker: each later group
+    starts `added` places further on, and in it only the first `added` workers move (to its end); the others keep
+    their numbers, so as few references as possible change."""
+    new_of = {i: i for i in range(len(kinds))}
+    if not added:
+        return new_of
+    s = 0
+    for g in range(len(GROUPS)):
+        m = sum(1 for k in kinds if group_of(k) == g)
+        if g > 0:
+            places = range(s + added, s + added + m)
+            stay = {i for i in range(s, s + m) if i in places}
+            free = [i for i in places if i not in stay]
+            movers = [i for i in range(s, s + m) if i not in stay]
+            for old, new in zip(movers, free):
+                new_of[old] = new
+        s += m
+    return new_of
 
 
 def num(s: str) -> int:
@@ -434,43 +616,116 @@ def assemble_worker(ev: Event, w: Worker, lines: list[tuple[int, str]], ints: li
     return Assembled(bytes(out), funcs, labels, slots, nslots)
 
 
+W_SIZE = 0x34                 # a worker header
+W_PRIVATE_LEN, W_PRIVATE = 0x10, 0x2C
+SHARED = [(0x02, 6), (0x14, 12), (0x30, 4)]   # counts and offsets of the variable, int and float tables; shared data
+
+
+@dataclass
+class Built:
+    data: bytes
+    new_of: dict[int, int]            # each game worker's number in the new file
+    added: list[int]                  # the new workers' numbers
+    run_refs: list[tuple[int, int, str, str]]   # worker references computed at run time: worker, address, what, how
+
+
+def targets_of(w: Worker) -> set[int]:
+    return set(w.funcs) | set(w.jumps)
+
+
 def assemble(ev: Event, text: str) -> bytes:
+    return build(ev, text).data
+
+
+def build(ev: Event, text: str) -> Built:
     blocks = parse_text(text)
     ints, floats = list(ev.ints), list(ev.floats)
-    built: dict[int, Assembled] = {}
-    for wi, lines in blocks.items():
-        if wi >= len(ev.workers):
-            raise ValueError(f"worker {wi}: the script has {len(ev.workers)} workers (adding workers is not supported yet)")
-        try:
-            built[wi] = assemble_worker(ev, ev.workers[wi], lines, ints, floats)
-        except ValueError as e:
-            raise ValueError(f"worker {wi}: {e}") from None
-
     s = bytearray(ev.s)
-    tail = bytearray()
-    placed: dict[int, tuple[int, bytes, list[int], list[int]]] = {}   # worker -> code address, code, functions, jumps
-    base = (len(s) + 15) & ~15
+    nw, na = U16(s, 0x34), U16(s, 0x36)
+    kinds = [w.type for w in ev.workers]
+    if [group_of(k) for k in kinds] != sorted(group_of(k) for k in kinds):
+        raise ValueError("the workers are not in the game's kind order (1, 4, 2/3, 5/6, 0)")
+    n1 = kinds.count(1)
+    new = [b for b in blocks if b.worker is None]
+    k = len(new)
+    new_of = numbering(kinds, k)
+    added = list(range(n1, n1 + k))
+    for b in blocks:
+        if b.worker is not None and b.worker >= nw:
+            raise ValueError(f"worker {b.worker}: the script has {nw} workers (add one with 'worker new kind 1')")
+    built: list[tuple[Block, int, Worker, Assembled]] = []   # block, number in the new file, worker it replaces, code
+    run_refs: list[tuple[int, int, str, str]] = []
+    nxt = iter(added)
+    for b in blocks:
+        if b.worker is None:
+            wi = next(nxt)
+            w = Worker(wi, -1, b.kind, [], [])
+        else:
+            wi, w = new_of[b.worker], ev.workers[b.worker]
+        try:
+            a = assemble_worker(ev, w, b.lines, ints, floats)
+        except ValueError as e:
+            raise ValueError(f"{b.name}: {e}") from None
+        code = bytearray(a.code)
+        run = remap_workers(code, 0, len(code), set(a.funcs.values()) | set(a.labels.values()), new_of) if k else []
+        run_refs += [(wi, at, what, how) for at, what, how in run]
+        a.code = bytes(code)
+        built.append((b, wi, w, a))
 
     def put_tail(b: bytes) -> int:
-        """Appends b (16-aligned) after the chunk; its chunk offset."""
-        tail.extend(bytes((-len(tail)) % 16))
-        at = base + len(tail)
-        tail.extend(b)
+        """Appends b (16-aligned) to the chunk; its chunk offset."""
+        s.extend(bytes((-len(s)) % 16))
+        at = len(s)
+        s.extend(b)
         return at
 
-    def all_workers(off: int, value: int, fmt: str) -> None:
+    heads = [w.head for w in ev.workers]
+    if k:
+        # the worker table (inline at 0x38) grows: the headers in the way move to the end of the chunk
+        need = 0x38 + 4 * (nw + k)
+        for i in sorted(range(nw), key=lambda i: heads[i]):
+            if heads[i] >= need:
+                break
+            if heads[i] < 0x38 + 4 * nw:
+                raise ValueError(f"worker {i}'s header overlaps the worker table")
+            heads[i] = put_tail(bytes(s[heads[i]:heads[i] + W_SIZE]))
+        gap = [w.head for w in ev.workers if 0x38 + 4 * nw <= w.head < need]
+        if gap and min(gap) - (0x38 + 4 * nw) >= 16:
+            raise ValueError("something other than worker headers follows the worker table")
+        # renumber the references in the workers kept as they are
+        edited = {b.worker for b in blocks if b.worker is not None}
         for w in ev.workers:
-            struct.pack_into(fmt, s, w.head + off, value)
+            if w.index not in edited:
+                run = remap_workers(s, ev.code_start + w.start, ev.code_start + w.end,
+                                    {ev.code_start + t for t in targets_of(w)}, new_of)
+                run_refs += [(new_of[w.index], at - ev.code_start, what, how) for at, what, how in run]
+        # new headers: the shared tables of worker 0, no private data; functions and jumps filled in below
+        tmpl = bytes(s[heads[0]:heads[0] + W_SIZE])
+        table = [0] * (nw + k)
+        for i in range(nw):
+            table[new_of[i]] = heads[i]
+        for wi, b in zip(added, new):
+            h = bytearray(tmpl)
+            struct.pack_into("<H", h, 0, b.kind)
+            struct.pack_into("<2H", h, W_COUNT_FUNCS, 0, 0)
+            struct.pack_into("<I", h, W_PRIVATE_LEN, 0)
+            struct.pack_into("<I", h, W_PRIVATE, 0)
+            table[wi] = put_tail(bytes(h))
+        heads = table
+        struct.pack_into(f"<{len(heads)}I", s, 0x38, *heads)
+        struct.pack_into("<2H", s, 0x34, nw + k, na + k)
+        if U16(s, 0x18) < nw:   # the main worker (0xFFFF: none)
+            struct.pack_into("<H", s, 0x18, new_of[U16(s, 0x18)])
 
-    for wi, a in built.items():
-        w = ev.workers[wi]
+    placed: dict[int, tuple[int, bytes, list[int], list[int]]] = {}   # worker -> code address, code, functions, jumps
+    for b, wi, w, a in built:
         code = a.code
         nfun = max([len(w.funcs)] + [i + 1 for i in a.funcs])
         missing = [i for i in range(nfun) if i not in a.funcs]
         if missing:
-            raise ValueError(f"worker {wi}: functions {missing} are missing (every function needs its 'function N' line)")
+            raise ValueError(f"{b.name}: functions {missing} are missing (every function needs its 'function N' line)")
         # place the code
-        if len(code) <= w.end - w.start:
+        if w.head >= 0 and len(code) <= w.end - w.start:
             at_code = w.start
             pad = bytes(w.end - w.start - len(code))
             s[ev.code_start + w.start: ev.code_start + w.end] = bytes(code) + pad
@@ -482,46 +737,66 @@ def assemble(ev: Event, text: str) -> bytes:
             if name in a.labels:
                 jumps[i] = at_code + a.labels[name]
         placed[wi] = (at_code, code, funcs, jumps)
-        for (count_off, table_off, old, new) in ((W_COUNT_FUNCS, W_OFF_FUNCS, w.funcs, funcs),
+        h = heads[wi]
+        for (count_off, table_off, old, tab) in ((W_COUNT_FUNCS, W_OFF_FUNCS, w.funcs, funcs),
                                                  (W_COUNT_JUMPS, W_OFF_JUMPS, w.jumps, jumps)):
-            blob = struct.pack(f"<{len(new)}I", *new)
-            if len(new) <= len(old):
-                struct.pack_into(f"<{len(new)}I", s, U32(s, w.head + table_off), *new)
+            if w.head >= 0 and len(tab) <= len(old):
+                struct.pack_into(f"<{len(tab)}I", s, U32(s, h + table_off), *tab)
             else:
-                struct.pack_into("<I", s, w.head + table_off, put_tail(blob))
-                struct.pack_into("<H", s, w.head + count_off, len(new))
+                struct.pack_into("<I", s, h + table_off, put_tail(struct.pack(f"<{len(tab)}I", *tab)))
+                struct.pack_into("<H", s, h + count_off, len(tab))
 
-    for table, old, count_off, table_off in ((ints, ev.ints, W_COUNT_INTS, W_OFF_INTS),
-                                             (floats, ev.floats, W_COUNT_FLOATS, W_OFF_FLOATS)):
-        if len(table) > len(old):
-            all_workers(table_off, put_tail(struct.pack(f"<{len(table)}I", *table)), "<I")
-            all_workers(count_off, len(table), "<H")
+    for tab, old, count_off, table_off in ((ints, ev.ints, W_COUNT_INTS, W_OFF_INTS),
+                                           (floats, ev.floats, W_COUNT_FLOATS, W_OFF_FLOATS)):
+        if len(tab) > len(old):
+            at = put_tail(struct.pack(f"<{len(tab)}I", *tab))
+            for h in heads:
+                struct.pack_into("<I", s, h + table_off, at)
+                struct.pack_into("<H", s, h + count_off, len(tab))
 
-    if tail:
-        tail.extend(bytes((-len(tail)) % 16))
-        s = s + bytes(base - len(s)) + tail
+    if len(s) > len(ev.s):
+        s.extend(bytes((-len(s)) % 16))
     out = rebuild_file(ev, bytes(s))
-    check(out, placed, ints, floats)
-    return out
+    check(out, ev, placed, ints, floats, new_of, added, {b.worker for b in blocks if b.worker is not None})
+    return Built(out, new_of, added, sorted(run_refs))
 
 
-def check(out: bytes, placed: dict[int, tuple[int, bytes, list[int], list[int]]], ints: list[int], floats: list[int]) -> None:
-    """Reads the new file back: every rebuilt worker's tables and code, and the constants, must be where intended."""
-    chunks = [U32(out, 4 + 4 * i) for i in range(15)]
-    s = out[chunks[0]:]
-    cs = U32(s, 0x30)
+def check(out: bytes, ev: Event, placed: dict[int, tuple[int, bytes, list[int], list[int]]], ints: list[int],
+          floats: list[int], new_of: dict[int, int], added: list[int], edited: set[int]) -> None:
+    """Reads the new file back: every rebuilt worker's tables and code, the constants and the worker counts must be
+    as intended, the kinds in the game's order, and every other worker as in the game's file (apart from renumbered
+    worker references)."""
+    ev2 = parse(ev.path, out)
+    k = len(added)
+    if len(ev2.workers) != len(ev.workers) + k or U16(ev2.s, 0x36) != U16(ev.s, 0x36) + k:
+        raise ValueError("the written worker counts do not read back as intended")
+    kinds2 = [w.type for w in ev2.workers]
+    if [group_of(x) for x in kinds2] != sorted(group_of(x) for x in kinds2):
+        raise ValueError("the written workers are not in the game's kind order")
+    if any(kinds2[i] != 1 for i in added):
+        raise ValueError("the new workers are not where intended")
     for wi, (at, code, funcs, jumps) in placed.items():
-        h = U32(s, 0x38 + 4 * wi)
-        nfun, njmp = struct.unpack_from("<2H", s, h + W_COUNT_FUNCS)
-        fo, jo = U32(s, h + W_OFF_FUNCS), U32(s, h + W_OFF_JUMPS)
-        got_f = [U32(s, fo + 4 * i) for i in range(nfun)]
-        got_j = [U32(s, jo + 4 * i) for i in range(njmp)]
-        if got_f != funcs or got_j[:len(jumps)] != jumps or s[cs + at: cs + at + len(code)] != code:
+        w = ev2.workers[wi]
+        if w.funcs != funcs or w.jumps[:len(jumps)] != jumps or ev2.code[at:at + len(code)] != code:
             raise ValueError(f"worker {wi}: the written file does not read back as assembled")
-    h0 = U32(s, 0x38)
-    ni, nf = struct.unpack_from("<2H", s, h0 + W_COUNT_INTS)
-    if [U32(s, U32(s, h0 + W_OFF_INTS) + 4 * i) for i in range(ni)] != ints or             [U32(s, U32(s, h0 + W_OFF_FLOATS) + 4 * i) for i in range(nf)] != floats:
+    for w in ev.workers:
+        if w.index in edited:
+            continue
+        w2 = ev2.workers[new_of[w.index]]
+        old = bytearray(ev.code[w.start:w.end])
+        if k:
+            remap_workers(old, 0, len(old), {t - w.start for t in targets_of(w)}, new_of)
+        if (w2.type, w2.funcs, w2.jumps) != (w.type, w.funcs, w.jumps) or ev2.code[w.start:w.end] != old:
+            raise ValueError(f"worker {w.index} (now {new_of[w.index]}): changed in the written file")
+    if ev2.ints != ints or ev2.floats != floats:
         raise ValueError("the written constant tables do not read back as assembled")
+    h0 = ev2.workers[0].head
+    for w in ev2.workers:
+        if any(ev2.s[w.head + o: w.head + o + n] != ev2.s[h0 + o: h0 + o + n] for o, n in SHARED):
+            raise ValueError(f"worker {w.index}: its shared tables differ from worker 0's")
+    main = U16(ev.s, 0x18)
+    if U16(ev2.s, 0x18) != new_of.get(main, main):
+        raise ValueError("the main worker was not renumbered")
 
 
 def rebuild_file(ev: Event, s: bytes) -> bytes:
@@ -595,8 +870,9 @@ def cmd_roundtrip(args) -> None:
             out = assemble(ev, text)
             # assemble() only writes what changed; check each worker's code and tables too
             ints, floats = list(ev.ints), list(ev.floats)
-            for wi, lines in parse_text(text).items():
-                a = assemble_worker(ev, w := ev.workers[wi], lines, ints, floats)
+            for b in parse_text(text):
+                wi = b.worker
+                a = assemble_worker(ev, w := ev.workers[wi], b.lines, ints, floats)
                 if a.code != ev.code[w.start:w.end]:
                     raise ValueError(f"worker {wi}: code differs")
                 if [w.start + a.funcs[i] for i in range(len(w.funcs))] != w.funcs:
