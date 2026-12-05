@@ -38,9 +38,21 @@ used, so both have it.
 
      {"kind": "save_sphere", "name": "sphere", "pos": [-630, 37, -70], "entrance": 4}
 
+kind "chest": a treasure chest, made from the source event's own (a kind-1 worker with model 20482: its set-up, talk,
+opening motions and sounds), with our place and facing and our contents. The game keeps a chest's "opened" flag in a
+bit of a map save variable; ours asks the mod instead (call 0xF000 with the chest's number), which keeps it in its
+own save block by location and name (src/ffxo.core/map_chests.cs). It gives treasure 0x7000 + its number, which the
+mod fills with the contents; build/chests.json tells the mod which. Contents: one of
+     "item": id, "count": 1..255     an item (0x2000 Potion, ...; JSON numbers are decimal: 8192)
+     "gil": 100..25500               gil, in hundreds (the treasure table stores gil / 100)
+     "key_item": id                  a key item (0xA000 ...)
+
+     {"kind": "chest", "name": "chest", "pos": [-630, 37, -70], "yaw": 1.57, "item": 8192, "count": 2}
+
   python tools/maps/entities.py models <event>     the models the event's people use, with what is taken from them
   python tools/maps/entities.py entrances <event>  the event's entrances (yaw, position)
   python tools/maps/entities.py sphere <event>     the event's save sphere, as a new one would be made from it
+  python tools/maps/entities.py chest <event>      the event's chest, as a new one would be made from it
 """
 from __future__ import annotations
 
@@ -55,7 +67,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import ebp  # noqa: E402
 
-KINDS = {"person", "exit", "save_sphere"}
+KINDS = {"person", "exit", "save_sphere", "chest"}
 SPHERE_MODEL = 20481
 
 
@@ -117,6 +129,22 @@ def load(path: Path) -> list[dict]:
                 raise ValueError(f"{where}: entrance must be a number from 0")
             if not isinstance(e.get("glow", False), bool):
                 raise ValueError(f"{where}: glow must be true or false")
+        elif e["kind"] == "chest":
+            point("pos")
+            if not isinstance(e.get("yaw", 0.0), (int, float)):
+                raise ValueError(f"{where}: yaw must be a number")
+            what = [key for key in ("item", "key_item", "gil") if key in e]
+            if len(what) != 1:
+                raise ValueError(f"{where}: give one of item (with count), key_item or gil")
+            v = e[what[0]]
+            if what[0] == "gil" and not (isinstance(v, int) and 100 <= v <= 25500 and v % 100 == 0):
+                raise ValueError(f"{where}: gil must be 100..25500, in hundreds (the treasure table stores gil / 100)")
+            if what[0] != "gil" and not (isinstance(v, int) and 0 <= v <= 0xFFFF):
+                raise ValueError(f"{where}: {what[0]} must be an id (such as 0x2000 for a Potion; JSON takes it in decimal)")
+            if not isinstance(e.get("count", 1), int) or not 1 <= e.get("count", 1) <= 255 or ("count" in e and what[0] != "item"):
+                raise ValueError(f"{where}: count must be 1..255, with item")
+            if not isinstance(e.get("name"), str) or not e["name"]:
+                raise ValueError(f"{where}: a chest needs a name (its opened flag is kept by location and name)")
         else:
             point("from")
             point("to")
@@ -344,6 +372,102 @@ function 2
 """ + talk + "".join(f"function {i}\n    ret\n" for i in range(3, 8)))
 
 
+CHEST_MODEL = 20482
+MOD_TREASURE = 0x7000     # obtainTreasure numbers from here are the location's own chests (src/ffxo.core/triggers.cs)
+CHEST_OPENED = 0xF000     # the mod's call (group 0xF, src/ffxo.core/mod_calls.cs): 1 if the location's chest K is opened
+_TEST = re.compile(r"    pushii (\d+)\n    pushar (v\d+)\n    pushii (\d+)\n    and\n")
+_SET = re.compile(r"    pushii (\d+)\n    repush\n    pushar (v\d+)\n    pushii (\d+)\n    or\n    popar (v\d+)\n")
+_OBTAIN = re.compile(r"    pushii (\d+)\n    pushii (\d+)\n    callpopa obtainTreasure\n")
+_PLACE = re.compile(r"    pushf [^\n]+\n    pushf [^\n]+\n    pushf [^\n]+\n    callpopa setPosition\n")
+_YAW = re.compile(r"    pushf [^\n]+\n    callpopa setRotationYaw\n")
+
+
+@dataclass
+class Chest:
+    worker: int                        # the event's chest it is taken from
+    text: str                          # its listing (functions and labels, without the "worker" line)
+    flag: tuple[str, str, str]         # its "opened" flag: (index, variable, bit), "v21[0] bit 1" = ("0", "v21", "1")
+    treasure: int                      # what it gives (a number of the treasure table, takara.bin)
+    private: int                       # bytes of private data (its private variables: v358 in nagi0000, for reqchg)
+
+
+def chest(ev: ebp.Event) -> Chest:
+    """The event's first chest of the shape a new one is made from: a kind-1 worker with model 20482 whose "opened" flag
+    is one bit of one variable, only set (or + store) and tested (and + jump), tested in its set-up, and whose set-up
+    places and turns it with plain numbers. Other tests (which party member opens it, ...) are kept."""
+    for w in ev.workers:
+        if w.type != 1:
+            continue
+        try:
+            lines = ebp.disasm_worker(ev, w)
+        except ValueError:
+            continue
+        t = "\n".join(lines[1:]) + "\n"
+        if f"    pushii {CHEST_MODEL}\n    callpopa loadModel\n" not in t or "function 0" not in lines:
+            continue
+        sets, obtains = set(_SET.findall(t)), _OBTAIN.findall(t)
+        if len(sets) != 1 or not obtains or len({o[1] for o in obtains}) != 1:
+            continue
+        idx, var, bit, var2 = sets.pop()
+        flag = (idx, var, bit)
+        f0 = "\n".join(_function(lines, 0)) + "\n"
+        if var2 != var or flag not in _TEST.findall(f0) or not (_PLACE.search(f0) and _YAW.search(f0)):
+            continue
+        if len(_PLACE.findall(t)) != 1 or len(_YAW.findall(t)) != 1:
+            continue
+        if re.search(rf"\b{var}\b", _unflag(t, flag, "")):     # the flag's variable used in some other way
+            continue
+        return Chest(w.index, t, flag, int(obtains[0][1]), ebp.U32(ev.s, w.head + ebp.W_PRIVATE_LEN))
+    raise ValueError(f"{Path(ev.path).stem} has no chest to make one from (a kind-1 worker with model {CHEST_MODEL} "
+                     f"whose opened flag is one variable bit, tested in its set-up, and which is placed and turned with "
+                     f"plain numbers; 45 of the 107 events with chests have one, docs/maps.md \"Chests from Blender\")")
+
+
+def _unflag(t: str, flag: tuple[str, str, str], test: str) -> str:
+    """The listing with the flag's tests replaced by test (code that pushes whether it is opened) and its sets removed
+    (each is stack-neutral: index, repush, load, or, store)."""
+    t = _TEST.sub(lambda m: test if m.groups() == flag else m.group(0), t)
+    return _SET.sub(lambda m: "" if m.groups()[:3] == flag else m.group(0), t)
+
+
+def chest_entry(e: dict) -> int:
+    """The chest's contents as a treasure-table entry (4 bytes, as a little-endian number): type, amount, 16-bit id.
+    Type 2: an item (amount = count), 0x0A: a key item, 0: gil (amount × 100)."""
+    if "item" in e:
+        return 2 | e.get("count", 1) << 8 | e["item"] << 16
+    if "key_item" in e:
+        return 0x0A | 1 << 8 | e["key_item"] << 16
+    return 0 | (e["gil"] // 100) << 8
+
+
+def contents(e: dict) -> str:
+    if "item" in e:
+        return f"item 0x{e['item']:04X} x{e.get('count', 1)}"
+    if "key_item" in e:
+        return f"key item 0x{e['key_item']:04X}"
+    return f"{e['gil']} gil"
+
+
+def chests(ents: list[dict]) -> list[dict]:
+    """The location's chests, numbered as their workers ask the mod about them (for build/chests.json)."""
+    return [{"id": k, "name": e["name"], "entry": chest_entry(e), "contents": contents(e)}
+            for k, e in enumerate(x for x in ents if x["kind"] == "chest")]
+
+
+def chest_(e: dict, ev: ebp.Event, k: int) -> str:
+    """The listing of a new kind-1 worker for chest entity number k: the event's own chest with our place and facing,
+    the mod asked whether it is opened (call 0xF000), and treasure MOD_TREASURE + k, which the mod fills with its
+    contents and marks opened (it keeps the flag in its own save block, by location and chest name)."""
+    c = chest(ev)
+    x, y, z = e["pos"]
+    t = _unflag(c.text, c.flag, f"    pushii {k}\n    call 0x{CHEST_OPENED:04x}\n")
+    t = _OBTAIN.sub(lambda m: f"    pushii {m.group(1)}\n    pushii {MOD_TREASURE + k}\n    callpopa obtainTreasure\n", t)
+    t = _PLACE.sub(f"    pushf {f(x)}\n    pushf {f(y)}\n    pushf {f(z)}\n    callpopa setPosition\n", t)
+    t = _YAW.sub(f"    pushf {f(e.get('yaw', 0.0))}\n    callpopa setRotationYaw\n", t)
+    return (f"worker new kind 1{f' private {c.private}' if c.private else ''}    ; entity \"{e.get('name', '')}\": chest (as the game's worker {c.worker}, whose flag "
+            f"was {c.flag[1]}[{c.flag[0]}] bit {c.flag[2]} and treasure {c.treasure}), {contents(e)}, mod chest {k}\n" + t)
+
+
 def exit_(e: dict) -> str:
     """The listing of a new kind-2 worker for an exit entity (shaped like the game's plainest exits)."""
     target = e["target"].lower()
@@ -396,7 +520,12 @@ def listing(ents: list[dict], ev: ebp.Event, first_line: int) -> tuple[str, list
     """The listing of every entity's worker, and the new lines they say (numbered from first_line)."""
     models = people_models(ev)
     text, lines = "", []
+    k = 0
     for e in ents:
+        if e["kind"] == "chest":
+            text += chest_(e, ev, k) + "\n"
+            k += 1
+            continue
         if e["kind"] == "exit":
             text += exit_(e) + "\n"
             continue
@@ -419,6 +548,7 @@ def main() -> None:
     p = sub.add_parser("models"); p.add_argument("event")
     p = sub.add_parser("entrances"); p.add_argument("event")
     p = sub.add_parser("sphere"); p.add_argument("event")
+    p = sub.add_parser("chest"); p.add_argument("event")
     args = ap.parse_args()
     ebp._vbf_path = args.vbf
     path, d = ebp.load(args.event)
@@ -426,6 +556,10 @@ def main() -> None:
     if args.cmd == "sphere":
         e = {"kind": "save_sphere", "name": "example", "pos": list(ebp.entrances(ev)[0][1:])}
         sys.stdout.write(sphere_(e, ev))
+        return
+    if args.cmd == "chest":
+        e = {"kind": "chest", "name": "example", "pos": list(ebp.entrances(ev)[0][1:]), "yaw": 0.0, "item": 0x2000}
+        sys.stdout.write(chest_(e, ev, 0))
         return
     if args.cmd == "entrances":
         print(f"{args.event} (room {ebp.event_ids().get(args.event.lower(), '?')}):")

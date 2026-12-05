@@ -1,6 +1,18 @@
 {
   "entities": [
     {
+      "kind": "chest",
+      "name": "chest",
+      "pos": [
+        -626.519,
+        35.72,
+        -55.652
+      ],
+      "yaw": -0.9472,
+      "item": 8192,
+      "count": 2
+    },
+    {
       "kind": "person",
       "name": "merchant",
       "model": 8280,

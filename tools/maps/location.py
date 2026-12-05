@@ -9,7 +9,8 @@ content/maps/<location>.json may name, beside it in content/maps/<location>/:
   "script":   an .atel listing   -> the source event's .ebp with the workers in the listing rebuilt (tools/maps/ebp.py)
   "entities": an entities.json   -> new workers for the entities (people placed in Blender) and their new lines
                                     (tools/maps/entities.py) and the event's English lines file with their lines
-                                    added (tools/maps/text.py); with "script", both go in
+                                    added (tools/maps/text.py); with "script", both go in; and build/chests.json,
+                                    the chests' contents, read by the mod (src/ffxo.core/map_chests.cs)
 The map is "map" if given, else the source event's (nagi0000 -> nagi00). The output goes to
 content/maps/<location>/build/<archive path>, which the mod serves while the location is the current scene. It is made
 from the game's own files (read from FFX_Data.vbf), so it stays out of git; the folder is emptied before each build.
@@ -93,6 +94,12 @@ def build(loc: str) -> int:
         out = out_root / path
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(data)
+        box = entities.chests(ents) if "entities" in m else []
+        if box:
+            cout = out_root / "chests.json"
+            cout.write_text(json.dumps(box, indent=1) + "\n", encoding="utf-8")
+            print(f"{cout.relative_to(ROOT)}: {len(box)} chest{'s' * (len(box) > 1)} "
+                  f"({', '.join(c['name'] + ': ' + c['contents'] for c in box)})")
         if lines:
             tout = out_root / text_path
             tout.parent.mkdir(parents=True, exist_ok=True)

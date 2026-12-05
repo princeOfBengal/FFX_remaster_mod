@@ -29,6 +29,12 @@ player crosses. Move, turn or stretch the object as a whole (or move those two v
   ffxo_glow     = 0                  1: take the idle glow from the game's sphere (a map's glow follows one sphere)
 Its location is where the sphere stands. It is made from the source map's own save sphere (tools/maps/entities.py).
 
+  ffxo_kind     = "chest"
+  ffxo_contents = "item 0x2000 2"    what it gives: "item <id> [count]", "gil <amount>" (hundreds, up to 25500) or
+                                     "key_item <id>" (ids in hex or decimal; 0x2000 is a Potion)
+A box with a nose towards its front (+Y, as a person's). It is made from the source map's own chest; the mod keeps
+whether it was opened by location and name, so renaming a chest makes it closed again.
+
 Add more of any kind by duplicating one (Shift+D) and editing its properties.
 
 Axes: the scene is Z up, in game units; Blender (X, Y, Z) = game (x, -z, -y) (the game's y grows downwards), the same
@@ -96,6 +102,45 @@ def person_mesh(name: str) -> bpy.types.Mesh:
     me.from_pydata(v, [], f)
     me.update()
     return me
+
+
+def chest_mesh(name: str) -> bpy.types.Mesh:
+    """A box 16 wide, 10 deep and 10 tall resting on its origin, with a nose towards +Y (its front)."""
+    me = bpy.data.meshes.get(name)
+    if me:
+        return me
+    w, d, h = 8.0, 5.0, 10.0
+    v = [(-w, -d, 0), (w, -d, 0), (w, d, 0), (-w, d, 0), (-w, -d, h), (w, -d, h), (w, d, h), (-w, d, h),
+         (-1, d, h * 0.5), (1, d, h * 0.5), (0, d + 4, h * 0.6), (0, d, h * 0.7)]
+    f = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7),
+         (8, 9, 10), (9, 11, 10), (11, 8, 10)]
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(v, [], f)
+    me.update()
+    return me
+
+
+def contents_text(e: dict) -> str:
+    """A chest entity's contents as ffxo_contents."""
+    if "item" in e:
+        return f"item 0x{e['item']:04X} {e.get('count', 1)}"
+    if "key_item" in e:
+        return f"key_item 0x{e['key_item']:04X}"
+    return f"gil {e.get('gil', 100)}"
+
+
+def contents_fields(name: str, text: str) -> dict:
+    """ffxo_contents as the entity's fields."""
+    p = text.split()
+    try:
+        if p and p[0] == "item" and len(p) in (2, 3):
+            return {"item": int(p[1], 0), **({"count": int(p[2], 0)} if len(p) == 3 else {})}
+        if p and p[0] in ("gil", "key_item") and len(p) == 2:
+            return {p[0]: int(p[1], 0)}
+    except ValueError:
+        pass
+    raise SystemExit(f"FFXO export: chest {name}: ffxo_contents {text!r} is not 'item <id> [count]', 'gil <amount>' "
+                     f"or 'key_item <id>'")
 
 
 def gate_mesh(name: str, a, b) -> bpy.types.Mesh:
@@ -242,6 +287,11 @@ def scene(loc: str) -> Path:
             o["ffxo_entrance"] = e.get("entrance", -1)
             o["ffxo_glow"] = int(bool(e.get("glow", False)))
             continue
+        if e["kind"] == "chest":
+            o = add_marker(e["name"], own, e["pos"], e.get("yaw", 0.0), chest_mesh("ffxo chest"))
+            o["ffxo_kind"] = "chest"
+            o["ffxo_contents"] = contents_text(e)
+            continue
         o = add_marker(e.get("name", "person"), own, e["pos"], e.get("yaw", 0.0), pm)
         o["ffxo_kind"] = e["kind"]
         o["ffxo_model"] = e["model"]
@@ -288,6 +338,10 @@ def export(loc: str) -> Path:
             out_ents.append(e)
             continue
         r = o.matrix_world.to_euler().z
+        if kind == "chest":
+            out_ents.append({"kind": "chest", "name": o.name, "pos": [round(x, 3), round(y, 3), round(z, 3)],
+                             "yaw": round(r_to_yaw(r), 4), **contents_fields(o.name, str(o.get("ffxo_contents", "")))})
+            continue
         e = {"kind": str(kind), "name": o.name, "model": int(o.get("ffxo_model", 0)),
              "pos": [round(x, 3), round(y, 3), round(z, 3)], "yaw": round(r_to_yaw(r), 4)}
         lines = [s for s in str(o.get("ffxo_lines", "")).split("\n") if s.strip()]

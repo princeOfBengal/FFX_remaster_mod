@@ -172,7 +172,9 @@ public static unsafe class Triggers {
 
     private static uint h_treasure(int treasure_id) {
         _n_treasure ??= new FhCallHandle<d_treasure>(new FhCallLocation(TREASURE, 0)).chain_from(_h_treasure!).fnptr;
-        uint result = _n_treasure!(treasure_id);
+        // a mod location's chest (treasure 0x7000 + its number): its contents through the game's code, see map_chests.cs
+        if (!Maps.chest_treasure(treasure_id, id => _n_treasure!(id), out uint result))
+            result = _n_treasure!(treasure_id);
         fire(TriggerKind.TreasureOpened, treasure_id);
         return result;
     }

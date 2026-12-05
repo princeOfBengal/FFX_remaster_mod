@@ -552,23 +552,90 @@ Retest with the glow left on the game's sphere (same day, same save):
 - So one map has one working orb. A second needs a second emitter in the map's effect list (not yet known), or the
   location hides the game's sphere and the new one takes the glow (`"glow": true`, the first test's case).
 
-## Chests (findings for the next part)
+## Chests from Blender (C2, seventh part)
 
-- A chest is a kind-1 worker with model 20482 (234 of the 313 workers that call `obtainTreasure`). Set-up: the shared
-  subroutine, the model, place and facing; if its "opened" flag is set, the open pose and its talk swapped (`reqchg`)
-  for an empty function. Talk: control off, `0x015e(1)`, `req` worker 0's open-chest function, the lid's motion, a
-  sound, `obtainTreasure(1, treasure)`, worker 0's after-function, the swap, the "opened" flag set, control on.
-- The "opened" flag is a bit of a **map save variable** (`nagi0000` chest 59: `v21` bit 1; `bsil0300`: `v1` bit 8).
-  A new chest needs a bit no game chest uses, and stored with the save: not yet known where (a free bit of a map's
-  own variable, or a variable pointing at unused save memory).
-- `obtainTreasure`'s number indexes the treasure table (`battle/kernel/takara.bin`); the mod already hooks
-  `MsFieldItemGet(treasure)` (+0x398FD0, triggers.cs). Contents of our own need new table entries or the hook to
-  step in.
+Status: built and tried in game 2026-12-05 (results below). Code: [tools/maps/entities.py](../tools/maps/entities.py) (kind
+`chest`), [tools/maps/location.py](../tools/maps/location.py) (`build/chests.json`),
+[src/ffxo.core/map_chests.cs](../src/ffxo.core/map_chests.cs) (the mod's call and the contents),
+[tools/blender/ffxo_entities.py](../tools/blender/ffxo_entities.py).
+
+**The game's chests.** A chest is a kind-1 worker with model 20482 (251 workers in 107 events). `nagi0000` worker 59:
+- set-up (function 0): the shared subroutine, the model, `setPosition`, `setRotationYaw`; then if its "opened" flag is
+  set (`v21[0] & 1`), the open pose (`setMotionMoves`) and its talk swapped (`reqchg` to function 6, an empty one).
+  Function 8 (the model loaded again) does the same test.
+- talk (function 2): control off, `0x015e(1)`, `req` worker 0's open-chest function, the lid's motion, a sound,
+  `obtainTreasure(1, 115)`, worker 0's after-function, the swap, the flag set (`v21[0] |= 1`), control on. Two
+  branches on another variable (`v18`), one per opening motion; each gives the treasure and sets the flag.
+- The flag is a bit of a **map save variable** (`v21`: save u8 at 0x95; `bsil0300`: `v1` bit 8). The script's "save"
+  variables start at `SaveData` +0x1EC (story progress: script 0xA00, Fahrenheit's `SaveData.story_progress` 0xBEC,
+  used by 310 events). The script variables of all events cover save 0x0–0x19FF with gaps, but the gaps lie in parts
+  of `SaveData` that Fahrenheit does not describe, so a borrowed bit could be the exe's own data.
+- `obtainTreasure(window, n)` (Std 0x015B; init `0x85A8A0`) calls `MsFieldItemGet(n)` (`0x798FD0`), which decodes entry
+  n of the loaded treasure table (`battle/kernel/takara.bin`, 498 entries; the loaded file at `[0x1135FF4]`) into a
+  struct at `0x2310EA0` (gil +0xCC, item +0xD0 flag / +0xD4 id / +0xE4 count, key item +0xD1 / +0xEC, equipment
+  +0xD2 / +0xEE); `obtainTreasure` then adds it and shows the game's "Obtained …" message. An entry is 4 bytes: type,
+  amount, u16 id. Type 2: an item (amount = count; entry 1 is 2 Potions, `02 02 00 20`); 5: equipment (id indexes a
+  second table); 0x0A: a key item; any other: gil, amount × 100 (entry 115, `nagi0000`'s chest: 10,000 gil).
+
+**A new chest** keeps its flag in the mod's own save block instead (`ModSave`, `chest.<location>.<name>`): nothing of
+the game's save memory is borrowed, a save made with chests still loads without the mod, and a chest stays opened as
+long as its name stays the same (renaming makes it closed again).
+- **The mod's call group.** Call targets are `0xGIII` (group, index); FUN_00877880(group, table) fills the 16-group
+  table at VA 0x1328558, and the game leaves groups 2, 3, 0xA, 0xE and 0xF on a default table. No game script calls
+  them (all 396 events). The mod registers group **0xF** (its own table, 0x1000 entries; it hooks FUN_00877880 so a
+  re-registration keeps it): **call 0xF000(K)** returns 1 if chest K of the current location was opened. An entry is
+  init, exec, float-return, int-return (Fahrenheit `AtelCallTarget`); ours has only the int return (as most of the
+  game's simple calls), which pops its argument from the `AtelStack`.
+- **The worker** is the source event's own chest, made at build time (`entities.py chest <event>` prints it): the
+  whole worker, with the flag's tests replaced by `pushii K; call 0xF000` and its sets removed (each is
+  stack-neutral), `obtainTreasure`'s number replaced by **0x7000 + K**, and our place and facing. Other tests (`v18`)
+  stay. It asks for the source worker's private data (16 zero bytes in `nagi0000`): its `reqchg` reads a private
+  variable (`v358`), so `ebp.py` now gives a new worker private data when its header says `worker new kind 1 private 16`.
+- **The contents.** `location.py` writes `build/chests.json` (number, name, the contents as a treasure entry). When
+  `MsFieldItemGet` is asked for 0x7000 + K in a location that has chest K, the mod's treasure hook puts the chest's
+  entry in place of entry 0 of the loaded table, lets the game decode entry 0, puts entry 0 back and sets the flag. So
+  the game's own message, inventory and sound code run for our contents.
+- **Which events.** A chest is made from the event's first chest of the plain shape: the flag one bit of one variable,
+  only tested and set, tested in its set-up; placed and turned with plain numbers. 45 of the 107 events with chests
+  have one; in the others the first chest is placed or turned from variables (31), keeps its flag another way (29:
+  set in several bits or none, or not tested in its set-up), gives several treasures (1) or other (1). Each of the
+  45 builds with a new chest.
+
+In Blender: a box with a nose (its front) in "ffxo entities" with `ffxo_kind` = `chest` and `ffxo_contents` =
+`item 0x2000 2`, `gil 1000` or `key_item 0xA000`.
+
+**Test location `calm_people`** gets a chest placed in Blender 10 units behind entrance 4 and 25 to the side (the
+floor found by a ray cast), at (−626.5, 35.7, −55.7), its front towards the entrance, with 2 Potions. Entities are
+numbered in name order: 72 (the chest), 73 (merchant), 74 (save sphere), 75 (traveller), 111 (the exit).
+
+### Test plan (needs the game)
+
+1. **Standing, closed.** `warp calm_people 4`: `where 72` (chr of model 20482) at the place above, closed; the log
+   says `chest 0 (chest) of calm_people: not opened` (the mod's call answered).
+2. **Opening.** Note the Potion count; walk up and press the action button (or `talk 72`): the lid opens, "Obtained
+   Potion x2" (the game's message), the count is 2 higher; the log says `chest 0 (chest) of calm_people opened`.
+3. **Stays open.** Leave and come back (`warp calm_people 4` again): the chest stands open, and talking to it gives
+   nothing. The game's chest flag (`v21` bit 1, the Calm Lands chest) is unchanged.
+(Saving is not part of the test: the flag is a `ModSave` value, and the mod's save block is written and read with
+each game save, milestone B1.)
+
+### Results, 2026-12-05 (save 87, lab game)
+
+- **1 passes.** `warp calm_people 4`: the location serves its script, text and `chests.json`; `where 72` gives a chr
+  of model 20482 at (−626.5, 35.7, −55.7), standing closed by the rope; the log says `chest 0 (chest) of
+  calm_people: not opened`, so the game ran the mod's call 0xF000 from the chest's set-up.
+- **2 passes.** `talk 72`: the lid opens with the game's motion and sound, the game's message "Obtained Potion x2!"
+  shows; the log says `chest 0 (chest) of calm_people opened: item 0x2000 x2`, then `opened treasure 28672` and
+  `gained item 0x2000 x2` (the inventory watcher). After the message, control comes back and the chest stands open.
+- **3 passes.** `warp calm_people 4` again: `chest 0 (chest) of calm_people: opened`, the chest stands open, and
+  `talk 72` gives nothing (no message, no item; control stays). The new chest's script has no reads or writes of the
+  game's chest flag (`v21`), so the Calm Lands chest is untouched.
+- Nothing was saved; the user's saves are as they were.
 
 ## Next (C2)
 
-- **Blender entities.** People (kind 1, lines of their own, English only), exits (kind 2) and save spheres can be
-  placed in Blender now. Still to do: chests (findings above: a save bit and treasure contents of their own), and
-  exits that lead into another mod location (the game's `0x0011` takes a room, so that would need the mod to step in).
+- **Blender entities.** People (kind 1, lines of their own, English only), exits (kind 2), save spheres and chests
+  can be placed in Blender now. Still to do: exits that lead into another mod location (the game's `0x0011` takes a
+  room, so that would need the mod to step in); chests of the other shapes and equipment contents.
 - **Unused host rooms.** The exe still has unused developer rooms (`test01`…`test39`, `sample01`, `camtest0`) that
   could host locations without sharing a real map's room.

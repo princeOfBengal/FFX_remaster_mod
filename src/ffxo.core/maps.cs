@@ -16,6 +16,8 @@ public sealed class MapDef {
     [System.Text.Json.Serialization.JsonIgnore] public string path = "";
     /// <summary>The location's own copies of game files, by archive path (map_files.cs).</summary>
     [System.Text.Json.Serialization.JsonIgnore] public Dictionary<string, string> files = new();
+    /// <summary>The location's chests (build/chests.json; map_chests.cs).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public List<ChestDef> chests = new();
     [System.Text.Json.Serialization.JsonIgnore] public int source_id = -1, host_id = -1;
 
     /// <summary>A stable number for the mod save block (which holds only ints).</summary>
@@ -90,7 +92,8 @@ public static unsafe partial class Maps {
         bool ok = new FhCallHandle<d_setup>(new FhCallLocation(EVENT_SETUP, 0)).hook(owner, _h_setup)
                && new FhCallHandle<d_file>(new FhCallLocation(EVENT_FILE, 0)).hook(owner, _h_file)
                && new FhCallHandle<d_file>(new FhCallLocation(EVENT_PATH, 0)).hook(owner, _h_path)
-               && install_files(owner);
+               && install_files(owner)
+               && install_chests(owner);
         installed = ok;
         return ok;
     }
@@ -125,6 +128,7 @@ public static unsafe partial class Maps {
                 log?.Invoke($"Map {m.id}: skipped, source and host must be events, not other locations"); continue;
             }
             scan_files(m);
+            load_chests(m);
             all[m.id] = m;
         }
         resolve();

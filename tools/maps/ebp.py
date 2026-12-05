@@ -37,8 +37,8 @@ only its first workers move, to the group's end; every reference to a moved work
 worker, jsr operands, and worker arguments of req-family opcodes, reqwait and calls whose parameter is a worker, when
 the value is a constant (found by following the stack; see worker_refs). References computed at run time are left as
 they are and reported. The worker table grows over the first worker headers, which move to the end of the chunk; the
-worker and actor counts grow. A new worker shares worker 0's variable, constant and shared-data tables and has no
-private data.
+worker and actor counts grow. A new worker shares worker 0's variable, constant and shared-data tables; it has private
+data (zeros) only if its header asks for it: "worker new kind 1 private 16".
 """
 from __future__ import annotations
 
@@ -477,6 +477,7 @@ class Block:
     kind: int                 # for a new worker
     lines: list[tuple[int, str]]
     name: str = ""            # how messages name it
+    private: int = 0          # for a new worker: bytes of private data (zeros), for its private variables
 
 NEW_KINDS = {1, 2}            # kinds that can be added so far (docs/maps.md, "New workers")
 
@@ -499,17 +500,17 @@ def parse_text(text: str) -> list[Block]:
             cur = Block(wi, -1, [], f"worker {wi}")
             blocks.append(cur)
             continue
-        m = re.fullmatch(r"worker\s+new\s+kind\s+(\d+)", line)
+        m = re.fullmatch(r"worker\s+new\s+kind\s+(\d+)(?:\s+private\s+(\d+))?", line)
         if m:
             kind = int(m.group(1))
             if kind not in NEW_KINDS:
                 raise ValueError(f"line {no}: only workers of kind {sorted(NEW_KINDS)} can be added so far")
             new += 1
-            cur = Block(None, kind, [], f"new worker {new} (line {no})")
+            cur = Block(None, kind, [], f"new worker {new} (line {no})", int(m.group(2) or 0))
             blocks.append(cur)
             continue
         if re.match(r"worker\b", line):
-            raise ValueError(f"line {no}: expected 'worker N' or 'worker new kind K'")
+            raise ValueError(f"line {no}: expected 'worker N' or 'worker new kind K [private N]'")
         if cur is None:
             raise ValueError(f"line {no}: code before the first 'worker' line")
         cur.lines.append((no, line))
@@ -739,7 +740,8 @@ def build(ev: Event, text: str) -> Built:
                 run = remap_workers(s, ev.code_start + w.start, ev.code_start + w.end,
                                     {ev.code_start + t for t in targets_of(w)}, new_of)
                 run_refs += [(new_of[w.index], at - ev.code_start, what, how) for at, what, how in run]
-        # new headers: the shared tables of worker 0, no private data; functions and jumps filled in below
+        # new headers: the shared tables of worker 0, private data only if asked for (zeros); functions and jumps
+        # filled in below
         tmpl = bytes(s[heads[0]:heads[0] + W_SIZE])
         table = [0] * (nw + k)
         for i in range(nw):
@@ -748,8 +750,8 @@ def build(ev: Event, text: str) -> Built:
             h = bytearray(tmpl)
             struct.pack_into("<H", h, 0, b.kind)
             struct.pack_into("<2H", h, W_COUNT_FUNCS, 0, 0)
-            struct.pack_into("<I", h, W_PRIVATE_LEN, 0)
-            struct.pack_into("<I", h, W_PRIVATE, 0)
+            struct.pack_into("<I", h, W_PRIVATE_LEN, b.private)
+            struct.pack_into("<I", h, W_PRIVATE, put_tail(bytes(b.private)) if b.private else 0)
             table[wi] = put_tail(bytes(h))
         heads = table
         struct.pack_into(f"<{len(heads)}I", s, 0x38, *heads)
