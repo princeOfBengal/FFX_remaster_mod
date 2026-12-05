@@ -479,10 +479,96 @@ plain), leading to `nagi0100` (Calm Lands, the central part; room 279) entrance 
 - **4 passes.** `warp calm_people 1` (beside the game's exit to `nagi0700`, worker 99, not renumbered) and walking
   into the passage: `scene 307 set up`, `left map 223 (calm_people) for 307`.
 
+## Save spheres from Blender (C2, sixth part)
+
+Status: built and tried in game 2026-12-05 (results below, with a retest after the idle glow was left on the game's
+sphere). Code: [tools/maps/entities.py](../tools/maps/entities.py) (kind
+`save_sphere`), [tools/blender/ffxo_entities.py](../tools/blender/ffxo_entities.py).
+
+**The game's save spheres.** A save sphere is a kind-1 worker with model 20481. 105 workers in 97 events; about 100
+share one 1,193-line form, and the smallest (`bvyt0900` worker 20, 178 lines) shows the core:
+- set-up (function 0): the map's shared set-up subroutine (`jsr`), `loadModel 20481`, `setThickness 6`,
+  `setActorWeight -1`, `0x0060(0)`, the idle glow (`bindGfxToTarget(g, 0)`, `0x8002(g, 1)`; the effect number is the
+  map's own), then `setPosition` (from a shared array the map fills, `v170` in `nagi0000`);
+- talk (function 2): player control off, `0x016f(entrance)` (the entrance a save made here records), a sound, the
+  activation glow, `req` worker 0's heal function (`nagi0000` worker 0 function 26: `fillPartyMemberHp`/`Mp` for
+  every party member, then a motion), a first-time message (a bit of a map variable, `v2` bit 1 here), the map's own
+  "save?" choice (`displayFieldChoice`, lines 332/333 in `nagi0000`), on "yes" a fade and
+  `showModularMenu(0x40200000)` (the save menu), the glow off, worker 0's function 27, control on.
+- `nagi0000`'s sphere has more: a story check after its set-up swaps its talk (`reqchg`) for variants with the airship
+  and blitzball (functions 6–10); the plain one is still function 2.
+
+**A new save sphere** is made at build time from the source event's own (the first kind-1 worker with model 20481
+whose function 2 opens the save menu; nothing of the game's is stored): its function 0 up to the arguments of
+`setPosition`, then our place and `enableFieldInteraction` 0 and 1; its function 2 as it is, but recording our
+entrance (the entity's `entrance`, else the one nearest the sphere); functions 3–7 empty. Its `deactivate`/`activate`
+of worker 80 are renumbered by the build like any constant worker argument. `python tools/maps/entities.py sphere
+<event>` prints the listing for that event; it works for the 96 events whose sphere it reads (in the archive, with
+the plain talk), and each builds, with and without the glow.
+
+**One glow per map.** A map's effects are a list the field loads (`FUN_0072a7f0`, list at `0xD2C258`: a count at +4,
+then 0x50-byte emitters from +0x20, each with a 16-bit effect number at +0x44). `bindGfxToTarget(g, target)` (call
+group 8, handler `0x91B070` → `FUN_00862800` → `FUN_0072A530`) marks the first emitter numbered `g` as following the
+caller's model; there is one such emitter per effect, so an effect follows one actor, the last to bind it. In game, our
+sphere bound the idle glow (effect 1 in `nagi0000`) after the game's sphere did, and the game's sphere lost its glow.
+Every save sphere starts its glow the same way (`bindGfxToTarget(g, 0)`, `0x8002(g, 1)`; `g` is 1 in 83 of the 96
+events, else 2, 3, 7, 11, 15, 20, 61, 90 or 104). So a new sphere leaves those two calls out and has no idle glow,
+unless the entity says `"glow": true` (for a location that hides the game's sphere: the new one takes the glow). The
+flash when a sphere is used (`unbindGfx`, `bindGfxToTarget`, `0x8002` in the talk) is bound by each sphere as it is
+used, so both have it. The glow is also the sphere's orb: model 20481 is only the ring and the base, so a sphere
+without the glow is an empty pedestal (the retest below). A second glow would need a new emitter in the map's effect list (where that list is read from,
+and its emitter format, are not yet known).
+
+In Blender: an octahedron in "ffxo entities" with `ffxo_kind` = `save_sphere`, `ffxo_entrance` (−1: the nearest) and
+`ffxo_glow` (1: take the glow).
+
+**Test location `calm_people`** gets a save sphere at (−654.3, 40.1, −94.1), placed in Blender 25 units behind entrance
+4 and 20 to the side (the floor found by a ray cast), recording entrance 4. Entities are numbered in name order, so
+the workers are now 72 (merchant), 73 (the sphere), 74 (traveller) and 110 (the exit).
+
+### Test plan (needs the game)
+
+1. **Standing.** `warp calm_people 4`: `where 73` (chr of model 20481) at the place above; it glows; the game's own
+   sphere (worker 68) still stands by the agency and glows (with the change after the results: ours does not).
+2. **Saving.** Walk up to it and press the action button (or `talk 73`): the party is healed, the "save?" choice
+   shows, "yes" opens the save menu. Back out of the menu without saving (the user's numbered saves stay as they are).
+3. **The game's sphere** (`talk 68`) still opens its own menu; the traveller (`talk 74`) and the exit still work.
+
+### Results, 2026-12-05 (save 87, lab game)
+
+- **1: stands, but takes the glow.** `warp calm_people 4`: `where 73` gives a chr of model 20481 at
+  (−654.3, 40.1, −94.1); it stands on the floor and glows. The game's sphere (worker 68) stands but has **lost its
+  glow** (see "One glow per map" above).
+- **2 passes.** `talk 73`: the "Save / Cancel" choice shows; "Save" opens the save menu (the save area list); Esc backs
+  out to the field with control. Nothing was saved.
+- **3 passes.** `talk 68` opens the game's own menu (Save / Board airship / Play blitzball / Cancel; cancelled), and
+  the traveller (`talk 74`) says his lines.
+
+Retest with the glow left on the game's sphere (same day, same save):
+- The game's sphere has its glowing orb again. Ours (worker 73, same place) shows only the ring and the base: **the
+  orb is the glow**, so a new sphere in a map that keeps the game's sphere looks like an empty pedestal.
+- `talk 73`: "Save / Cancel", Cancel: back to the field with control; the game's orb still glows after ours was used.
+- `talk 68`: the game's menu (Save / Board airship / Play blitzball / Cancel), Cancel: back to the field.
+- So one map has one working orb. A second needs a second emitter in the map's effect list (not yet known), or the
+  location hides the game's sphere and the new one takes the glow (`"glow": true`, the first test's case).
+
+## Chests (findings for the next part)
+
+- A chest is a kind-1 worker with model 20482 (234 of the 313 workers that call `obtainTreasure`). Set-up: the shared
+  subroutine, the model, place and facing; if its "opened" flag is set, the open pose and its talk swapped (`reqchg`)
+  for an empty function. Talk: control off, `0x015e(1)`, `req` worker 0's open-chest function, the lid's motion, a
+  sound, `obtainTreasure(1, treasure)`, worker 0's after-function, the swap, the "opened" flag set, control on.
+- The "opened" flag is a bit of a **map save variable** (`nagi0000` chest 59: `v21` bit 1; `bsil0300`: `v1` bit 8).
+  A new chest needs a bit no game chest uses, and stored with the save: not yet known where (a free bit of a map's
+  own variable, or a variable pointing at unused save memory).
+- `obtainTreasure`'s number indexes the treasure table (`battle/kernel/takara.bin`); the mod already hooks
+  `MsFieldItemGet(treasure)` (+0x398FD0, triggers.cs). Contents of our own need new table entries or the hook to
+  step in.
+
 ## Next (C2)
 
-- **Blender entities.** People (kind 1, lines of their own, English only) and exits (kind 2) can be placed in Blender
-  now. Still to do: a save sphere (kind 1, `nagi0000` worker 68), chests (not yet checked), and exits that lead into
-  another mod location (the game's `0x0011` takes a room, so that would need the mod to step in).
+- **Blender entities.** People (kind 1, lines of their own, English only), exits (kind 2) and save spheres can be
+  placed in Blender now. Still to do: chests (findings above: a save bit and treasure contents of their own), and
+  exits that lead into another mod location (the game's `0x0011` takes a room, so that would need the mod to step in).
 - **Unused host rooms.** The exe still has unused developer rooms (`test01`…`test39`, `sample01`, `camtest0`) that
   could host locations without sharing a real map's room.

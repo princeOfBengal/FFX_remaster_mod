@@ -27,8 +27,20 @@ kind "exit": a line on the floor that takes the player to another map when they 
   target     the event (map) it leads to, by name; entrance: one of that map's entrances (where the player arrives;
              tools/blender/ffxo_entities.py shows the source map's own, and `entities.py entrances <event>` lists any)
 
+kind "save_sphere": a save sphere, made from the source event's own (the kind-1 worker with model 20481): its set-up up
+to where it is placed, then our place; and its plain talk (the party healed, the map's own "Save?" choice, the save
+menu), with the entrance it records as ours. Loading a save made there puts the player at that entrance of the map
+(the mod puts a location's party back where it was); it defaults to the entrance nearest the sphere.
+The sphere's idle glow is one of the map's effects, and an effect follows one actor only (the last to bind it). So a
+new sphere leaves the glow on the game's sphere and has none of its own (the glow is the orb: without it the sphere is
+an empty pedestal), unless "glow": true, which moves the glow to the new sphere (for a location that hides the game's). The flash when a sphere is used is bound by each sphere as it is
+used, so both have it.
+
+     {"kind": "save_sphere", "name": "sphere", "pos": [-630, 37, -70], "entrance": 4}
+
   python tools/maps/entities.py models <event>     the models the event's people use, with what is taken from them
   python tools/maps/entities.py entrances <event>  the event's entrances (yaw, position)
+  python tools/maps/entities.py sphere <event>     the event's save sphere, as a new one would be made from it
 """
 from __future__ import annotations
 
@@ -43,7 +55,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import ebp  # noqa: E402
 
-KINDS = {"person", "exit"}
+KINDS = {"person", "exit", "save_sphere"}
+SPHERE_MODEL = 20481
 
 
 @dataclass
@@ -98,6 +111,12 @@ def load(path: Path) -> list[dict]:
                 raise ValueError(f"{where}: model must be a number")
             if not isinstance(e.get("lines", []), list) or not all(isinstance(s, str) for s in e.get("lines", [])):
                 raise ValueError(f"{where}: lines must be a list of strings")
+        elif e["kind"] == "save_sphere":
+            point("pos")
+            if "entrance" in e and (not isinstance(e["entrance"], int) or e["entrance"] < 0):
+                raise ValueError(f"{where}: entrance must be a number from 0")
+            if not isinstance(e.get("glow", False), bool):
+                raise ValueError(f"{where}: glow must be true or false")
         else:
             point("from")
             point("to")
@@ -244,6 +263,87 @@ function 2
     return out
 
 
+@dataclass
+class Sphere:
+    worker: int                        # the event's save sphere it is taken from
+    setup: list[str]                   # its function 0 up to (not with) the arguments of setPosition
+    talk: list[str]                    # its function 2 (the plain save talk)
+    entrance: int                      # the entrance its talk records (0x016f)
+
+
+def _function(lines: list[str], n: int) -> list[str]:
+    """The lines of function n (from a disasm_worker listing; functions that share code end at the next one)."""
+    i = lines.index(f"function {n}") + 1
+    j = next((k for k in range(i, len(lines)) if lines[k].startswith("function ")), len(lines))
+    return lines[i:j]
+
+
+def save_sphere(ev: ebp.Event) -> Sphere:
+    """The parts of the event's own save sphere a new one is made of."""
+    for w in ev.workers:
+        if w.type != 1:
+            continue
+        lines = ebp.disasm_worker(ev, w)
+        if "function 0" not in lines or "function 2" not in lines:
+            continue
+        f0, f2 = _function(lines, 0), _function(lines, 2)
+        t0 = "\n".join(f0) + "\n"
+        if f"    pushii {SPHERE_MODEL}\n    callpopa loadModel\n" not in t0:
+            continue
+        t2 = "\n".join(f2) + "\n"
+        if "callpopa showModularMenu" not in t2 or "callpopa displayFieldChoice" not in t2:
+            continue
+        at = next(i for i, s in enumerate(f0) if s.strip().startswith("callpopa setPosition"))
+        args_from = max(i for i in range(at) if re.match(r"\s+(call|callpopa|jsr|ret)\b", f0[i])) + 1
+        setup = f0[:args_from]
+        used = {m.group(1) for s in setup for m in [re.search(r"jmp (\S+)|cjmp (\S+)", s)] if m and m.group(1)}
+        if any(re.fullmatch(r"\w+:", s) for s in setup) or used:
+            raise ValueError(f"the save sphere (worker {w.index}) jumps in its set-up before it is placed")
+        ent = re.findall(r"pushii (\d+)\n    callpopa 0x016f", t2)
+        if len(ent) != 1 or not f2 or f2[-1].strip() != "ret":
+            raise ValueError(f"the save sphere's talk (worker {w.index}, function 2) is not of the plain shape")
+        return Sphere(w.index, setup, f2, int(ent[0]))
+    raise ValueError(f"{Path(ev.path).stem} has no save sphere to make one from (a kind-1 worker with model "
+                     f"{SPHERE_MODEL} whose talk opens the save menu)")
+
+
+def sphere_(e: dict, ev: ebp.Event) -> str:
+    """The listing of a new kind-1 worker for a save sphere entity."""
+    sp = save_sphere(ev)
+    x, y, z = e["pos"]
+    ents = ebp.entrances(ev)
+    if "entrance" in e:
+        ent = e["entrance"]
+        if ent >= len(ents):
+            raise ValueError(f"entity {e.get('name')}: {Path(ev.path).stem} has {len(ents)} entrances, not {ent}")
+    else:
+        ent = min(range(len(ents)), key=lambda i: (ents[i][1] - x) ** 2 + (ents[i][3] - z) ** 2)
+    talk = "\n".join(sp.talk) + "\n"
+    talk = re.sub(r"pushii \d+\n    callpopa 0x016f", f"pushii {ent}\n    callpopa 0x016f", talk)
+    setup = "\n".join(sp.setup) + "\n"
+    if not e.get("glow", False):
+        # the idle glow: bindGfxToTarget(g, 0) then 0x8002(g, 1), as every save sphere of the game has it
+        glow = r"    pushii (\d+)\n    pushii 0\n    callpopa bindGfxToTarget\n    pushii \1\n    pushii 1\n    callpopa 0x8002[^\n]*\n"
+        setup, n = re.subn(glow, "", setup)
+        if n != 1 or re.search(r"Gfx|callpopa 0x80", setup):
+            raise ValueError(f"the save sphere's set-up (worker {sp.worker}) does not start its glow as expected")
+    return (f"worker new kind 1    ; entity \"{e.get('name', '')}\": save sphere (as the game's worker {sp.worker}), "
+            f"records entrance {ent}{', with the idle glow' if e.get('glow') else ''}\nfunction 0\n" + setup.rstrip("\n") + f"""
+    pushf {f(x)}
+    pushf {f(y)}
+    pushf {f(z)}
+    callpopa setPosition
+    pushii 0
+    callpopa enableFieldInteraction
+    pushii 1
+    callpopa enableFieldInteraction
+    ret
+function 1
+    callpopa halt
+function 2
+""" + talk + "".join(f"function {i}\n    ret\n" for i in range(3, 8)))
+
+
 def exit_(e: dict) -> str:
     """The listing of a new kind-2 worker for an exit entity (shaped like the game's plainest exits)."""
     target = e["target"].lower()
@@ -298,7 +398,10 @@ def listing(ents: list[dict], ev: ebp.Event, first_line: int) -> tuple[str, list
     text, lines = "", []
     for e in ents:
         if e["kind"] == "exit":
-            text += exit_(e) + chr(10)
+            text += exit_(e) + "\n"
+            continue
+        if e["kind"] == "save_sphere":
+            text += sphere_(e, ev) + "\n"
             continue
         m = models.get(e["model"])
         if m is None:
@@ -315,10 +418,15 @@ def main() -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("models"); p.add_argument("event")
     p = sub.add_parser("entrances"); p.add_argument("event")
+    p = sub.add_parser("sphere"); p.add_argument("event")
     args = ap.parse_args()
     ebp._vbf_path = args.vbf
     path, d = ebp.load(args.event)
     ev = ebp.parse(path, d)
+    if args.cmd == "sphere":
+        e = {"kind": "save_sphere", "name": "example", "pos": list(ebp.entrances(ev)[0][1:])}
+        sys.stdout.write(sphere_(e, ev))
+        return
     if args.cmd == "entrances":
         print(f"{args.event} (room {ebp.event_ids().get(args.event.lower(), '?')}):")
         for i, (yaw, x, y, z) in enumerate(ebp.entrances(ev)):

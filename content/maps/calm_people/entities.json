@@ -15,6 +15,15 @@
       ]
     },
     {
+      "kind": "save_sphere",
+      "name": "save sphere",
+      "pos": [
+        -654.289,
+        40.092,
+        -94.108
+      ]
+    },
+    {
       "kind": "exit",
       "name": "to central",
       "from": [

@@ -24,7 +24,12 @@ Its location is where it stands (the feet); it faces its local +Y (the nose of t
 A gate: the edge between its vertices 0 and 1 (the bottom of the gate `scene` makes, in world space) is the line the
 player crosses. Move, turn or stretch the object as a whole (or move those two vertices in Edit Mode).
 
-Add more of either by duplicating one (Shift+D) and editing its properties.
+  ffxo_kind     = "save_sphere"
+  ffxo_entrance = -1                 the entrance a save made there records (-1: the one nearest the sphere)
+  ffxo_glow     = 0                  1: take the idle glow from the game's sphere (a map's glow follows one sphere)
+Its location is where the sphere stands. It is made from the source map's own save sphere (tools/maps/entities.py).
+
+Add more of any kind by duplicating one (Shift+D) and editing its properties.
 
 Axes: the scene is Z up, in game units; Blender (X, Y, Z) = game (x, -z, -y) (the game's y grows downwards), the same
 as importing the floor OBJ from tools/maps/vpa.py with "Y up". A game yaw a faces (cos a, 0, sin a); a marker turned by
@@ -99,6 +104,19 @@ def gate_mesh(name: str, a, b) -> bpy.types.Mesh:
     up = lambda v: (v[0], v[1], v[2] + GATE_HEIGHT)
     me = bpy.data.meshes.new(name)
     me.from_pydata([a, b, up(b), up(a)], [], [(0, 1, 2, 3)])
+    me.update()
+    return me
+
+
+def sphere_mesh(name: str) -> bpy.types.Mesh:
+    """An octahedron 12 units across, resting on its origin (a save sphere's place)."""
+    me = bpy.data.meshes.get(name)
+    if me:
+        return me
+    r = 6.0
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([(r, 0, r), (0, r, r), (-r, 0, r), (0, -r, r), (0, 0, 2 * r), (0, 0, 0)], [],
+                   [(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4), (1, 0, 5), (2, 1, 5), (3, 2, 5), (0, 3, 5)])
     me.update()
     return me
 
@@ -218,6 +236,12 @@ def scene(loc: str) -> Path:
             o["ffxo_target"] = e["target"]
             o["ffxo_entrance"] = e.get("entrance", 0)
             continue
+        if e["kind"] == "save_sphere":
+            o = add_marker(e.get("name", "save sphere"), own, e["pos"], 0.0, sphere_mesh("ffxo save sphere"))
+            o["ffxo_kind"] = "save_sphere"
+            o["ffxo_entrance"] = e.get("entrance", -1)
+            o["ffxo_glow"] = int(bool(e.get("glow", False)))
+            continue
         o = add_marker(e.get("name", "person"), own, e["pos"], e.get("yaw", 0.0), pm)
         o["ffxo_kind"] = e["kind"]
         o["ffxo_model"] = e["model"]
@@ -255,6 +279,14 @@ def export(loc: str) -> Path:
                              "target": str(o.get("ffxo_target", "")), "entrance": int(o.get("ffxo_entrance", 0))})
             continue
         x, y, z = to_game(*o.matrix_world.translation)
+        if kind == "save_sphere":
+            e = {"kind": "save_sphere", "name": o.name, "pos": [round(x, 3), round(y, 3), round(z, 3)]}
+            if int(o.get("ffxo_entrance", -1)) >= 0:
+                e["entrance"] = int(o["ffxo_entrance"])
+            if int(o.get("ffxo_glow", 0)):
+                e["glow"] = True
+            out_ents.append(e)
+            continue
         r = o.matrix_world.to_euler().z
         e = {"kind": str(kind), "name": o.name, "model": int(o.get("ffxo_model", 0)),
              "pos": [round(x, 3), round(y, 3), round(z, 3)], "yaw": round(r_to_yaw(r), 4)}
