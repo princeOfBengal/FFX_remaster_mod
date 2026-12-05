@@ -556,7 +556,7 @@ Retest with the glow left on the game's sphere (same day, same save):
 
 Status: built and tried in game 2026-12-05 (results below). Code: [tools/maps/entities.py](../tools/maps/entities.py) (kind
 `chest`), [tools/maps/location.py](../tools/maps/location.py) (`build/chests.json`),
-[src/ffxo.core/map_chests.cs](../src/ffxo.core/map_chests.cs) (the mod's call and the contents),
+[src/ffxo.core/map_chests.cs](../src/ffxo.core/map_chests.cs) (the contents and the flag), [map_calls.cs](../src/ffxo.core/map_calls.cs) (the mod's call group),
 [tools/blender/ffxo_entities.py](../tools/blender/ffxo_entities.py).
 
 **The game's chests.** A chest is a kind-1 worker with model 20482 (251 workers in 107 events). `nagi0000` worker 59:
@@ -632,10 +632,61 @@ each game save, milestone B1.)
   game's chest flag (`v21`), so the Calm Lands chest is untouched.
 - Nothing was saved; the user's saves are as they were.
 
+## Exits into mod locations (C2, eighth part)
+
+Status: built and tried in game 2026-12-05, all three cases work (results below). Code: [tools/maps/entities.py](../tools/maps/entities.py) (`exit_`,
+`exit_target`, `location_key`), [src/ffxo.core/map_calls.cs](../src/ffxo.core/map_calls.cs) (call 0xF001).
+
+**The problem.** An exit calls `0x0011(room, entrance)`, and a location is hosted in an existing room: the game only
+knows rooms. Which location a room is set up as is the mod's choice at the scene init (`Maps.h_setup`): a location
+asked for by `warp` or by loading a save made there, else the current location again if the same room is set up again
+(after a battle), else the plain room. So an exit could not lead into a location, and an exit from a location to its
+own host room (`calm_people` → `nagi0000`, both room 223) would have kept the location.
+
+**An exit now tells the mod where it leads** before it jumps: its fade-out function starts with
+`pushi key; callpopa 0xF001`, the mod's second call (group 0xF; the group moved to its own file,
+[map_calls.cs](../src/ffxo.core/map_calls.cs)). `key` is the target location's `MapDef.key` (FNV-1a over its id, 31
+bits, odd: the number the mod's save block already records the current location by; `entities.py` computes the same,
+and `calm_people`'s, 794315809, matches the one in a save made there), or 0 for a game map. With a key the mod asks
+for that location at the next scene init, as `warp` does; with 0 it asks for the plain room. Then `0x0011` goes to the
+location's host room (its `host`, else its source's room) at one of the source event's entrances, which the build
+checks. In `entities.json` (and as `ffxo_target` in Blender) an exit's `target` is an event name or a location id
+(content/maps/<id>.json; a location cannot have an event's name).
+
+**Test location `calm_people`** gets two more gates placed in Blender (on floor found by ray casts by entrance 4):
+- "to besaid", behind entrance 4 to one side, from (−584.6, 34.6, −62.5) to (−600.9, 35.4, −74.2): into the location
+  `besaid_in_calm` (Besaid village's files set up in the Calm Lands room 223, the same room), entrance 0;
+- "to agency", ahead of it to the other side, from (−702.6, 35.7, −61.1) to (−718.9, 35.4, −72.8): into `nagi0000`
+  entrance 4, the plain room behind `calm_people` itself.
+Workers: 111 "to agency", 112 "to besaid", 113 "to central" (kind 2, in name order).
+
+### Test plan (needs the game)
+
+1. **Into a location.** `warp calm_people 4`, walk over "to besaid": the log says `an exit leads to besaid_in_calm`
+   and `scene 223 set up as besaid_in_calm`; Besaid village shows, the party at its entrance 0.
+2. **Into the plain host room.** `warp calm_people 4`, walk over "to agency": `an exit leads to a game map`, `scene 223
+   set up` (plain); the agency without our people, chest and sphere.
+3. **To another game map** still works: "to central" leads to `nagi0100` (`scene 279 set up`).
+
+### Results (2026-12-05, save 87, nothing saved)
+
+1. **Into a location: works.** Over "to besaid": `an exit leads to besaid_in_calm (room 223)`, `scene 223 set up as
+   besaid_in_calm`; Besaid village in the Calm Lands room, the party at its entrance 0.
+2. **Into the plain host room: works.** Over "to agency" (worker 111): `an exit leads to a game map`, `scene 223 set
+   up` with no location; the party at `nagi0000` entrance 4, and the agency without the merchant, the traveller and the
+   chest that `calm_people` adds (80 actor slots instead of 84). Before 0xF001 the mod would have kept `calm_people`
+   here, since the same room was set up again.
+3. **To another game map: works.** Over "to central": `an exit leads to a game map`, `scene 279 set up` (`nagi0100`).
+
+**Testing note.** `um win drive "hold <vk> <ms>"` (the time is in milliseconds) can leave a movement key held in the
+game when an exit fires during the hold: the key-up comes during the fade and the game misses it, so the party runs
+on by itself through the next scene's exits. Clear it after each walk by tapping all four arrows
+(`hold 0x25 40` … `hold 0x28 40`).
+
 ## Next (C2)
 
 - **Blender entities.** People (kind 1, lines of their own, English only), exits (kind 2), save spheres and chests
-  can be placed in Blender now. Still to do: exits that lead into another mod location (the game's `0x0011` takes a
-  room, so that would need the mod to step in); chests of the other shapes and equipment contents.
+  can be placed in Blender now, and an exit can lead into another mod location. Still to do: chests of the other
+  shapes and equipment contents; new lines in languages other than English.
 - **Unused host rooms.** The exe still has unused developer rooms (`test01`…`test39`, `sample01`, `camtest0`) that
   could host locations without sharing a real map's room.

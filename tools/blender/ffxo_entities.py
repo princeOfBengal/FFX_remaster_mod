@@ -19,7 +19,7 @@ An entity is any object in "ffxo entities" with the custom property ffxo_kind:
 Its location is where it stands (the feet); it faces its local +Y (the nose of the marker `scene` makes).
 
   ffxo_kind     = "exit"
-  ffxo_target   = "nagi0100"         the map it leads to (an event name)
+  ffxo_target   = "nagi0100"         the map it leads to: an event name, or a mod location's id (content/maps/<id>.json)
   ffxo_entrance = 0                  where the player arrives there (tools/maps/entities.py entrances <event>)
 A gate: the edge between its vertices 0 and 1 (the bottom of the gate `scene` makes, in world space) is the line the
 player crosses. Move, turn or stretch the object as a whole (or move those two vertices in Edit Mode).

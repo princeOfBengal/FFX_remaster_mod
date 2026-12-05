@@ -37,6 +37,38 @@
     },
     {
       "kind": "exit",
+      "name": "to agency",
+      "from": [
+        -702.644,
+        35.711,
+        -61.141
+      ],
+      "to": [
+        -718.879,
+        35.36,
+        -72.82
+      ],
+      "target": "nagi0000",
+      "entrance": 4
+    },
+    {
+      "kind": "exit",
+      "name": "to besaid",
+      "from": [
+        -584.647,
+        34.564,
+        -62.485
+      ],
+      "to": [
+        -600.882,
+        35.45,
+        -74.165
+      ],
+      "target": "besaid_in_calm",
+      "entrance": 0
+    },
+    {
+      "kind": "exit",
       "name": "to central",
       "from": [
         -614.197,

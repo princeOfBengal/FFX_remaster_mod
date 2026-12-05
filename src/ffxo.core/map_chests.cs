@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace FFXO.Core;
@@ -17,10 +16,8 @@ public sealed class ChestDef {
 ///     chests keep theirs in the mod's save block instead (<see cref="ModSave"/>, <c>chest.&lt;location&gt;.&lt;name&gt;</c>),
 ///     so no game save memory is borrowed:
 ///     <list type="bullet">
-///       <item>The mod registers its own ATEL call group 0xF (unused by the game: FUN_00877880(group, table) sets each
-///       of the 16 group tables at VA 0x1328558, and the game leaves 2, 3, 0xA, 0xE and 0xF on a default table). Call
-///       0xF000 (int, one argument K) returns 1 if chest K of the current location was opened. The chest's script
-///       tests it where the game's tested its flag.</item>
+///       <item>Call 0xF000(K), in the mod's own call group (map_calls.cs), returns 1 if chest K of the current
+///       location was opened. The chest's script tests it where the game's tested its flag.</item>
 ///       <item>The chest gives treasure 0x7000 + K through the game's own <c>obtainTreasure</c>; the treasure hook
 ///       (<see cref="Triggers"/>, MsFieldItemGet) puts the chest's entry in place of entry 0 of the loaded treasure
 ///       table for that one call (so the game's own message and inventory code run), puts entry 0 back, and sets
@@ -28,43 +25,8 @@ public sealed class ChestDef {
 ///     </list>
 /// </summary>
 public static unsafe partial class Maps {
-    public const int CHEST_GROUP = 0xF, MOD_TREASURE = 0x7000;
-    private const nint GROUP_TABLES = 0xF28558;   // VA 0x1328558: the 16 call-group tables
-    private const nint REGISTER_GROUP = 0x477880; // FUN_00877880(group, table): table 0 = the default
+    public const int MOD_TREASURE = 0x7000;
     private const nint TAKARA = 0xD35FF4;         // VA 0x1135FF4: the loaded takara.bin
-
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void d_register(int group, nint table);
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int d_reti(nint work, nint storage, nint stack);
-    private static d_register? _h_register, _n_register;
-    private static readonly d_reti _chest_opened = chest_opened;   // kept alive: the game holds a pointer to it
-    private static nint _table;                                      // our group's table: 0x1000 entries of 16 bytes
-
-    internal static bool install_chests(FhModule owner) {
-        _table = (nint)NativeMemory.AllocZeroed(0x1000 * 16);
-        ((nint*)_table)[3] = Marshal.GetFunctionPointerForDelegate(_chest_opened);   // 0xF000: reti
-        _h_register = h_register;
-        bool ok = new FhCallHandle<d_register>(new FhCallLocation(REGISTER_GROUP, 0)).hook(owner, _h_register);
-        FhUtil.ptr_at<nint>(GROUP_TABLES)[CHEST_GROUP] = _table;     // in case the game registered its groups already
-        return ok;
-    }
-
-    private static void h_register(int group, nint table) {
-        _n_register ??= new FhCallHandle<d_register>(new FhCallLocation(REGISTER_GROUP, 0)).chain_from(_h_register!).fnptr;
-        _n_register!(group, table);
-        if (group == CHEST_GROUP) FhUtil.ptr_at<nint>(GROUP_TABLES)[CHEST_GROUP] = _table;
-    }
-
-    /// <summary>Pops an int argument off an AtelStack (int size; 20 values at +4; 20 type bytes at +0x54: 1 int, 2 float).</summary>
-    private static int pop_int(nint stack) {
-        int n = *(int*)stack;
-        if (n <= 0) return 0;
-        int i = n - 1;
-        byte type = *(byte*)(stack + 0x54 + i);
-        int v = type == 2 ? (int)*(float*)(stack + 4 + 4 * i) : *(int*)(stack + 4 + 4 * i);
-        *(byte*)(stack + 0x54 + i) = 0xCD;
-        *(int*)stack = i;
-        return v;
-    }
 
     private static string chest_key(MapDef m, ChestDef c) => $"chest.{m.id}.{c.name}";
 

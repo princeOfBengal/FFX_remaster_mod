@@ -19,12 +19,15 @@ taken from that person's set-up (read from the game's file at build time, so not
 
 kind "exit": a line on the floor that takes the player to another map when they walk over it, as the game's exits do
 (a kind-2 edge trigger: its set-up places the edge, crossing it fades out and calls 0x0011 with the room and entrance).
+Before that it tells the mod where it leads (the mod's call 0xF001): a mod location, or a game map as the game has it.
 
      {"kind": "exit", "name": "to central", "from": [-600, 36, -80], "to": [-600, 36, -40],
       "target": "nagi0100", "entrance": 0}
 
   from, to   the edge's ends (game units, on the floor)
-  target     the event (map) it leads to, by name; entrance: one of that map's entrances (where the player arrives;
+  target     the event (map) it leads to, by name, or a mod location (content/maps/<id>.json): the game is sent to
+             the location's host room and the mod sets it up as that location
+  entrance   one of that map's entrances (where the player arrives; for a location, one of its source event's;
              tools/blender/ffxo_entities.py shows the source map's own, and `entities.py entrances <event>` lists any)
 
 kind "save_sphere": a save sphere, made from the source event's own (the kind-1 worker with model 20481): its set-up up
@@ -41,7 +44,7 @@ used, so both have it.
 kind "chest": a treasure chest, made from the source event's own (a kind-1 worker with model 20482: its set-up, talk,
 opening motions and sounds), with our place and facing and our contents. The game keeps a chest's "opened" flag in a
 bit of a map save variable; ours asks the mod instead (call 0xF000 with the chest's number), which keeps it in its
-own save block by location and name (src/ffxo.core/map_chests.cs). It gives treasure 0x7000 + its number, which the
+own save block by location and name (src/ffxo.core/map_chests.cs, map_calls.cs). It gives treasure 0x7000 + its number, which the
 mod fills with the contents; build/chests.json tells the mod which. Contents: one of
      "item": id, "count": 1..255     an item (0x2000 Potion, ...; JSON numbers are decimal: 8192)
      "gil": 100..25500               gil, in hundreds (the treasure table stores gil / 100)
@@ -374,7 +377,7 @@ function 2
 
 CHEST_MODEL = 20482
 MOD_TREASURE = 0x7000     # obtainTreasure numbers from here are the location's own chests (src/ffxo.core/triggers.cs)
-CHEST_OPENED = 0xF000     # the mod's call (group 0xF, src/ffxo.core/mod_calls.cs): 1 if the location's chest K is opened
+CHEST_OPENED = 0xF000     # the mod's call (group 0xF, src/ffxo.core/map_calls.cs): 1 if the location's chest K is opened
 _TEST = re.compile(r"    pushii (\d+)\n    pushar (v\d+)\n    pushii (\d+)\n    and\n")
 _SET = re.compile(r"    pushii (\d+)\n    repush\n    pushar (v\d+)\n    pushii (\d+)\n    or\n    popar (v\d+)\n")
 _OBTAIN = re.compile(r"    pushii (\d+)\n    pushii (\d+)\n    callpopa obtainTreasure\n")
@@ -468,19 +471,48 @@ def chest_(e: dict, ev: ebp.Event, k: int) -> str:
             f"was {c.flag[1]}[{c.flag[0]}] bit {c.flag[2]} and treasure {c.treasure}), {contents(e)}, mod chest {k}\n" + t)
 
 
-def exit_(e: dict) -> str:
-    """The listing of a new kind-2 worker for an exit entity (shaped like the game's plainest exits)."""
-    target = e["target"].lower()
-    room = ebp.event_ids().get(target)
+MAPS = HERE.parent.parent / "content" / "maps"
+GO_TO = 0xF001            # the mod's call (src/ffxo.core/map_calls.cs): the next scene is this location (its key), 0: plain
+
+
+def location_key(loc: str) -> int:
+    """A location's key, as the mod computes it (MapDef.key: FNV-1a over the id, 31 bits, odd)."""
+    h = 2166136261
+    b = loc.encode("utf-16-le")            # C# chars: UTF-16 code units
+    for i in range(0, len(b), 2):
+        h = ((h ^ int.from_bytes(b[i:i + 2], "little")) * 16777619) & 0xFFFFFFFF
+    return (h & 0x7FFFFFFF) | 1
+
+
+def exit_target(target: str) -> tuple[str, int, str, int]:
+    """Where an exit leads: (what, room, event whose entrances count, key). An event name: that room, plain (key 0).
+    A mod location (content/maps/<id>.json): its host room (its source's, unless it names a host), as that location."""
+    loc = MAPS / f"{target}.json"
+    if loc.exists():
+        m = json.loads(loc.read_text(encoding="utf-8"))
+        host = (m.get("host") or m.get("source") or "").lower()
+        room = ebp.event_ids().get(host)
+        if room is None:
+            raise ValueError(f"location {target}: no event named {host!r} to host it")
+        return f"location {target} (in room {host})", room, m["source"].lower(), location_key(target)
+    room = ebp.event_ids().get(target.lower())
     if room is None:
-        raise ValueError(f"entity {e.get('name')}: no event named {target!r}")
-    tpath, tdata = ebp.load(target)
+        raise ValueError(f"no event or mod location named {target!r}")
+    return target.lower(), room, target.lower(), 0
+
+
+def exit_(e: dict) -> str:
+    """The listing of a new kind-2 worker for an exit entity (shaped like the game's plainest exits, and telling the
+    mod first where it leads: call 0xF001 with the target location's key, or 0 for a game map, so the next scene is set
+    up as that location or as the plain room)."""
+    what, room, source, key = exit_target(e["target"])
+    tpath, tdata = ebp.load(source)
     n = len(ebp.entrances(ebp.parse(tpath, tdata)))
     ent = e.get("entrance", 0)
     if ent >= n:
-        raise ValueError(f"entity {e.get('name')}: {target} has {n} entrances (0..{n - 1}), not {ent}")
+        raise ValueError(f"entity {e.get('name')}: {e['target']} has {n} entrances (0..{n - 1}), not {ent}")
     (x1, y1, z1), (x2, y2, z2) = e["from"], e["to"]
-    return f"""worker new kind 2    ; entity "{e.get('name', '')}": exit to {target} (room {room}), entrance {ent}
+    return f"""worker new kind 2    ; entity "{e.get('name', '')}": exit to {what} (room {room}), entrance {ent}
 function 0
     pushf {f(x1)}
     pushf {f(y1)}
@@ -501,6 +533,8 @@ function 2
 function 3
     ret
 function 4
+    pushi {key}
+    callpopa 0x{GO_TO:04x}
     pushii 15
     callpopa setRoomFadeoutTime
     pushii 0

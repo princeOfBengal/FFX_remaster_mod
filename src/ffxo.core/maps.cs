@@ -93,7 +93,7 @@ public static unsafe partial class Maps {
                && new FhCallHandle<d_file>(new FhCallLocation(EVENT_FILE, 0)).hook(owner, _h_file)
                && new FhCallHandle<d_file>(new FhCallLocation(EVENT_PATH, 0)).hook(owner, _h_path)
                && install_files(owner)
-               && install_chests(owner);
+               && install_calls(owner);
         installed = ok;
         return ok;
     }
