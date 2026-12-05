@@ -409,7 +409,8 @@ workers list as text and assemble back byte for byte).
 
 - **File:** "EV01", then a table of u32 chunk offsets from `+4`, ended by the file length and 0xFFFFFFFF (5 or 6
   entries). Chunk 0 is the script; `+8` (Japanese text), `+0xC` and `+0x14` (English text) are read by
-  `AtelEventSetUp` through this table. The game reads the whole file into one buffer (`FUN_0088d2c0`), checks "EV" and
+  `AtelEventSetUp` through this table. The HD game does not show chunk 4: it shows the
+  event text table file (see "Event text table" above; confirmed in game 2026-12-05). The game reads the whole file into one buffer (`FUN_0088d2c0`), checks "EV" and
   finds the script at `file + [file+4]`, so a script chunk that grows only needs the later table entries moved.
 - **Script chunk header** (offsets relative to the chunk): `+0x00` code length, `+0x04` map entrances (0x20 bytes
   each, up to `+0x08`), `+0x08` creator tag, `+0x0C` script name, `+0x10` "jumps end", `+0x14`/`+0x16`/`+0x1C` worker

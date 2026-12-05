@@ -1,0 +1,6 @@
+{
+  "display": "Calm Lands (people from Blender)",
+  "source": "nagi0000",
+  "entities": "entities.json",
+  "note": "C2 test: people placed in Blender (tools/blender/ffxo_entities.py) by the Calm Lands agency, each with lines of their own. entities.json is ours and committed; calm_people.blend (it holds the game's floor) and the build stay out of git. Build: tools/maps/location.py build calm_people."
+}

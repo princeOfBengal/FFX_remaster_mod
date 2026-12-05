@@ -1,0 +1,33 @@
+{
+  "entities": [
+    {
+      "kind": "person",
+      "name": "merchant",
+      "model": 8280,
+      "pos": [
+        -660.0,
+        39.026,
+        -82.0
+      ],
+      "yaw": 1.2192,
+      "lines": [
+        "{LF}Potions? Sorry, the counter's over there."
+      ]
+    },
+    {
+      "kind": "person",
+      "name": "traveller",
+      "model": 8273,
+      "pos": [
+        -640.0,
+        36.599,
+        -75.0
+      ],
+      "yaw": 2.3484,
+      "lines": [
+        "{LF}Welcome to the Calm Lands, traveller.{BREAK}{LF}Mind the fiends past the agency.",
+        "{LF}I was put here from Blender, you know."
+      ]
+    }
+  ]
+}

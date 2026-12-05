@@ -7,6 +7,9 @@
 content/maps/<location>.json may name, beside it in content/maps/<location>/:
   "walkmesh": an OBJ floor      -> the map's mapout.vpa with that floor (tools/maps/vpa.py)
   "script":   an .atel listing   -> the source event's .ebp with the workers in the listing rebuilt (tools/maps/ebp.py)
+  "entities": an entities.json   -> new workers for the entities (people placed in Blender) and their new lines
+                                    (tools/maps/entities.py) and the event's English lines file with their lines
+                                    added (tools/maps/text.py); with "script", both go in
 The map is "map" if given, else the source event's (nagi0000 -> nagi00). The output goes to
 content/maps/<location>/build/<archive path>, which the mod serves while the location is the current scene. It is made
 from the game's own files (read from FFX_Data.vbf), so it stays out of git; the folder is emptied before each build.
@@ -22,10 +25,16 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import ebp  # noqa: E402
+import entities  # noqa: E402
+import text  # noqa: E402
 import vpa  # noqa: E402
 
 ROOT = HERE.parent.parent
 MAPS = ROOT / "content" / "maps"
+
+
+def count_s(n: int) -> str:
+    return f"{n} line{'s' * (n != 1)}"
 
 
 def build(loc: str) -> int:
@@ -56,24 +65,47 @@ def build(loc: str) -> int:
         print(f"{out.relative_to(ROOT)}: floor of {map_name} from {obj.name}: {len(g.verts)} vertices, "
               f"{len(g.tris)} triangles, {open_edges} open edges")
         made += 1
-    if "script" in m:
+    if "script" in m or "entities" in m:
         path, d = ebp.load(source)
         ev = ebp.parse(path, d)
-        text_file = own / m["script"]
+        listing, names = "", []
+        if "script" in m:
+            listing += (own / m["script"]).read_text(encoding="utf-8") + "\n"
+            names.append(m["script"])
+        lines: list[str] = []
         try:
-            res = ebp.build(ev, text_file.read_text(encoding="utf-8"))
+            if "entities" in m:
+                ents = entities.load(own / m["entities"])
+                text_path, text_data = text.load(source)
+                first = text.count(text_data)
+                gen, lines = entities.listing(ents, ev, first)
+                listing += gen
+                names.append(f"{m['entities']} ({len(ents)} entities)")
+            res = ebp.build(ev, listing)
+            data = res.data
+            if lines:
+                new_text, got = text.add_lines(text_data, lines)
+                if got != first:
+                    raise ValueError(f"the new lines start at {got}, not {first}")
         except ValueError as e:
-            print(f"location {loc}: {text_file.name}: {e}")
+            print(f"location {loc}: {' + '.join(names)}: {e}")
             return 1
-        data = res.data
         out = out_root / path
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(data)
-        blocks = ebp.parse_text(text_file.read_text(encoding="utf-8"))
+        if lines:
+            tout = out_root / text_path
+            tout.parent.mkdir(parents=True, exist_ok=True)
+            tout.write_bytes(new_text)
+            print(f"{tout.relative_to(ROOT)}: {len(lines)} lines added to the {count_s(first)} of {source}")
+        blocks = ebp.parse_text(listing)
         kept = sorted(b.worker for b in blocks if b.worker is not None)
-        parts = ([f"workers {', '.join(map(str, kept))} rebuilt"] if kept else []) +                 ([f"{len(res.added)} new worker{'s' * (len(res.added) > 1)} ({', '.join(map(str, res.added))})"]
-                 if res.added else [])
-        print(f"{out.relative_to(ROOT)}: script of {source} with {' and '.join(parts)} from {text_file.name} "
+        parts = [f"workers {', '.join(map(str, kept))} rebuilt"] if kept else []
+        if res.added:
+            parts.append(f"{len(res.added)} new worker{'s' * (len(res.added) > 1)} ({', '.join(map(str, res.added))})")
+        if lines:
+            parts.append(f"{len(lines)} new line{'s' * (len(lines) > 1)} ({first}..{first + len(lines) - 1})")
+        print(f"{out.relative_to(ROOT)}: script of {source} with {', '.join(parts)} from {' + '.join(names)} "
               f"({len(data) - len(d):+} bytes)")
         moved = {o: n for o, n in res.new_of.items() if o != n}
         if moved:
@@ -81,22 +113,25 @@ def build(loc: str) -> int:
                   f"{len(res.run_refs)} worker references computed at run time are left as they are")
         made += 1
     if not made:
-        print(f"location {loc}: nothing to build (no \"walkmesh\" or \"script\")")
+        print(f"location {loc}: nothing to build (no \"walkmesh\", \"script\" or \"entities\")")
     return 0
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--vbf", type=Path, default=vpa.DEFAULT_VBF, help="the game's FFX_Data.vbf")
+    ap.add_argument("--fhdedit", type=Path, help=f"Fahrenheit's fhdedit.exe (default {text.FHDEDIT})")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("build")
     p.add_argument("location", nargs="?")
     p.add_argument("--all", action="store_true", help="every location that names a walkmesh or script")
     args = ap.parse_args()
     vpa._vbf_path = ebp._vbf_path = args.vbf
+    if args.fhdedit:
+        text.FHDEDIT = args.fhdedit
     if args.all:
         locs = [f.stem for f in sorted(MAPS.glob("*.json"))
-                if {"walkmesh", "script"} & json.loads(f.read_text(encoding="utf-8")).keys()]
+                if {"walkmesh", "script", "entities"} & json.loads(f.read_text(encoding="utf-8")).keys()]
     elif args.location:
         locs = [args.location]
     else:

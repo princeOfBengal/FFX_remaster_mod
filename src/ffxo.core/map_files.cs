@@ -64,7 +64,7 @@ public static unsafe partial class Maps {
                 log?.Invoke($"Maps: {m.id}: could not open {file} (error {Marshal.GetLastWin32Error()}); the game's file is used");
             }
             else if (trace_files && (key.Contains("/map/", StringComparison.Ordinal) || key.Contains("/event/", StringComparison.Ordinal)))
-                log?.Invoke($"Maps: game opens {key} (scene {scenes}{(m != null ? $", in {m.id}" : "")})");
+                log?.Invoke($"Maps: game opens {key} (scene {scenes}{(m != null ? $", in {m.id}" : "")}, read_only {read_only})");
         }
         return _n_open!(self, path, read_only, p3, p4, p5);
     }

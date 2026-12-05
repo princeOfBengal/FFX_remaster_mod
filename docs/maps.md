@@ -334,10 +334,91 @@ until new text is possible) and turns them back.
   < 2410), so they could not fire in this save.
 - **5 passes.** Back in `nagi0000` there is no extra person and `where 72` has no actor (the scenario).
 
+## Entities from Blender (C2, fourth part)
+
+Status: built and tested in game 2026-12-05 (results below). Code: [tools/blender/ffxo_entities.py](../tools/blender/ffxo_entities.py),
+[tools/maps/entities.py](../tools/maps/entities.py), [tools/maps/text.py](../tools/maps/text.py).
+
+People are placed in Blender and become new workers of the location's script, saying lines of their own.
+
+**Placing people:**
+1. `blender -b -P tools/blender/ffxo_entities.py -- scene <id>` makes `content/maps/<id>/<id>.blend`: the map's
+   floor ("ffxo floor"; the location's own floor OBJ if it has one), a wire marker for each of the source event's
+   people at their set-up place ("ffxo reference", named `<worker> chr <model>`), and the entities ("ffxo entities";
+   a starter person if there are none). Z is up, in game units: Blender (X, Y, Z) = game (x, −z, −y).
+2. In Blender, move and turn the people (a marker's nose, local +Y, is where it faces), duplicate them (Shift+D), and
+   set their custom properties: `ffxo_kind` = `person`, `ffxo_model` (a model one of the event's people uses:
+   `python tools/maps/entities.py models nagi0000`), `ffxo_lines` (one message box per line of the text, in
+   Fahrenheit's notation: `{LF}` new line, `{BREAK}` next page; start each with `{LF}` as the game's field lines do).
+3. `blender -b content/maps/<id>/<id>.blend -P tools/blender/ffxo_entities.py -- export <id>` writes
+   `content/maps/<id>/entities.json` (positions, yaw in the game's terms, model, lines). Name it in the location:
+   `"entities": "entities.json"`, then `python tools/maps/location.py build <id>`.
+
+The `.blend` holds the game's floor, so it stays out of git (`content/maps/*/*.blend`); `entities.json` is ours.
+
+**What a person is** ([tools/maps/entities.py](../tools/maps/entities.py)): a new kind-1 worker written from our
+own template, in the shape of the map's people. Its set-up runs the map's shared set-up subroutine, links its
+character, places and turns it, loads the model with its motion group, and registers its turning motions; the model's
+motion group, turning motions and set-up subroutine are read from the game's person who uses that model (at build
+time, so nothing of the game's is stored). Idle: halt. Talk: player control off, turn to the player, each line in its
+own message box, turn back, control on.
+
+**New text** ([tools/maps/text.py](../tools/maps/text.py)): the HD game shows a map's lines from a file of their
+own per language, beside the script: `ffx_ps2/ffx/master/new_uspc/event/obj_ps3/<xx>/<event>/<event>.bin` for
+English (seen with the file trace, `files on`). The script's EV01 table holds a copy of the lines too (chunk 4,
+`+0x14`), but the game does not show those: a line added only there leaves an empty, invisible message box that waits
+for ever, with control off. A text file is an index of two identical 4-byte entries per line (u16 offset; 0x80 if
+the line has page breaks; the number of choices), then the encoded lines. New lines are encoded by Fahrenheit's
+`fhdedit` (run as a program, with the English macro dictionary from `FFX_Data.vbf`) and added after the game's: the
+index grows by their entries and every old offset moves by that much; the game's lines are not re-encoded (fhdedit's
+compile of the whole file is not byte-identical: it drops the 0x80 bytes). The build writes the location's own copy
+of the English file, decodes it and checks that the old lines are unchanged and the new ones read as written.
+`text.py list <event>` lists the lines with their numbers (as `displayFieldString` takes them).
+
+Only the English file gets the new lines. Every language's file of `nagi0000` has the same 361 lines, so the numbers
+would match, but the game played in another language would show nothing for a new line and wait (as above).
+
+Checks: the scene's reference people all stand on the floor (ray cast, within 0.1 unit), so the axes are right; a
+person turned towards a point exports the yaw the game gives that direction (atan2).
+
+**Test location `calm_people`:** [content/maps/calm_people/entities.json](../content/maps/calm_people/entities.json),
+made with the steps above: a "merchant" (model 8280) at (−660, 39.0, −82) and a "traveller" (model 8273) at (−640,
+36.6, −75), both facing entrance 4 (the agency). The build: new workers 72 (merchant) and 73 (traveller), new lines
+361 (merchant) and 362–363 (traveller).
+
+### Test plan (needs the game)
+
+1. **Standing.** `warp calm_people 4`; `where 72`, `where 73`: about the positions above, chr 8280 and 8273; on
+   screen both stand by the agency facing the party.
+2. **Own lines.** Talk to each: the merchant says "Potions? Sorry, the counter's over there."; the traveller says
+   the two-page welcome, then "I was put here from Blender, you know.", turning to Tidus and back.
+3. **The map's own text.** `talk 11`: worker 11's line is still the game's (the old lines were not disturbed).
+4. **The rest of the map** as before: the save sphere (`talk 68`) and the man in green.
+
+### Results, 2026-12-05 (save 87, lab game)
+
+- **First try: no text.** Both people stood where they were placed and `talk 72` ran the merchant's talk up to
+  `displayFieldString(0, 361)`, but no message box showed and the game waited with control off. The file trace showed
+  the game reads the lines from `new_uspc/…/nagi0000.bin`, not the script's chunk 4, where the build had put them.
+  The build now adds them to the English file instead (above).
+- **1 passes.** `where 72`: chr 8280 at (−660.0, 39.0, −82.0); `where 73`: chr 8273 at (−640.0, 36.6, −75.0). On
+  screen a woman in blue stands in front of Tidus and a man in an orange vest beside him, neither there in the plain
+  map.
+- **2 passes.** The log shows `calm_people serves its own …new_uspc/event/obj_ps3/na/nagi0000/nagi0000.bin`. `talk 72`:
+  "Potions? Sorry, the counter's over there." `talk 73`: "Welcome to the Calm Lands, traveller.", "Mind the fiends
+  past the agency." (the `{BREAK}` page), then "I was put here from Blender, you know."; after each, the minimap and
+  control return.
+- **3 passes.** `talk 11` shows the game's own line ("When Sin fell on Bevelle, …").
+- **4 passes.** The action button by the save sphere opens its menu (Save, Board airship, Play blitzball); the man in
+  green walks his route. (Save was chosen by a stray key press and backed out of; nothing was saved.)
+- **Rebuilding while the game runs.** After the build first added the English file, `maps` and warps back into
+  `calm_people` still left the game reading its own `.bin`; after a restart the location's copy was served. Not
+  explained yet; restart the game after a build adds a new file to a location.
+
 ## Next (C2)
 
 - **Blender entities.** People, chests, a save sphere and exits placed in Blender, written as workers of a location's
-  script. People can be added now (kind 1); the save sphere is kind 1 too (`nagi0000` worker 68); chests not yet checked. Exits are kind 2/3 triggers and
-  need adding to a later group (the same rotation, plus the header's 2/3 count). New text for new people's lines.
+  script. People can be placed in Blender now (kind 1, with lines of their own, English only); the save sphere is kind 1 too (`nagi0000` worker 68); chests not yet checked. Exits are kind 2/3 triggers and
+  need adding to a later group (the same rotation, plus the header's 2/3 count).
 - **Unused host rooms.** The exe still has unused developer rooms (`test01`…`test39`, `sample01`, `camtest0`) that
   could host locations without sharing a real map's room.

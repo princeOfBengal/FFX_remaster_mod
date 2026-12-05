@@ -24,3 +24,5 @@ __pycache__/
 content/maps/*/build/
 content/maps/*/*.from_game.obj
 content/maps/*/*.from_game.atel
+content/maps/*/*.blend
+content/maps/*/*.blend1

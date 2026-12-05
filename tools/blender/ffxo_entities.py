@@ -1,0 +1,201 @@
+"""Place a mod location's entities in Blender (plan milestone C2, docs/maps.md "Entities from Blender").
+
+    blender -b -P tools/blender/ffxo_entities.py -- scene  <location>   make content/maps/<location>/<location>.blend
+    blender -b <file.blend> -P tools/blender/ffxo_entities.py -- export <location>   write its entities.json
+
+In Blender's own Python console or Text Editor the same works with `sys.argv` set, or by calling scene()/export().
+
+`scene` builds a reference scene from the game's files: the location's floor (the map's walkmesh, or the location's
+own floor OBJ if it has one) in the collection "ffxo floor", a marker for each of the source event's people in
+"ffxo reference" (named "<worker> chr <model>"), and the location's entities (if entities.json exists) in
+"ffxo entities". The .blend holds the game's floor, so it stays out of git (content/maps/*/*.blend).
+
+An entity is any object in "ffxo entities" with the custom property ffxo_kind:
+  ffxo_kind  = "person"
+  ffxo_model = 8273                  a model one of the source event's people uses (tools/maps/entities.py models)
+  ffxo_lines = "{LF}Hello.\n{LF}..."  one message box per line of the text (Fahrenheit text notation)
+Its location is where it stands (the feet); it faces its local +Y (the nose of the marker `scene` makes). Add more by
+duplicating a marker (Shift+D) and editing its properties.
+
+Axes: the scene is Z up, in game units; Blender (X, Y, Z) = game (x, -z, -y) (the game's y grows downwards), the same
+as importing the floor OBJ from tools/maps/vpa.py with "Y up". A game yaw a faces (cos a, 0, sin a); a marker turned by
+r about Z faces game yaw -r - pi/2.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+import sys
+from pathlib import Path
+
+import bpy
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(ROOT / "tools" / "maps"))
+import ebp  # noqa: E402
+import entities as ents_mod  # noqa: E402
+import vpa  # noqa: E402
+
+MAPS = ROOT / "content" / "maps"
+FLOOR, REFERENCE, ENTITIES = "ffxo floor", "ffxo reference", "ffxo entities"
+PERSON_HEIGHT = 16.0          # marker size, game units
+
+
+def to_blender(x: float, y: float, z: float) -> tuple[float, float, float]:
+    return (x, -z, -y)
+
+
+def to_game(bx: float, by: float, bz: float) -> tuple[float, float, float]:
+    return (bx, -bz, -by)
+
+
+def yaw_to_r(a: float) -> float:
+    return -a - math.pi / 2
+
+
+def r_to_yaw(r: float) -> float:
+    a = -r - math.pi / 2
+    return math.atan2(math.sin(a), math.cos(a))
+
+
+def collection(name: str, color: str = "NONE") -> bpy.types.Collection:
+    c = bpy.data.collections.get(name) or bpy.data.collections.new(name)
+    if c.name not in bpy.context.scene.collection.children:
+        bpy.context.scene.collection.children.link(c)
+    c.color_tag = color
+    return c
+
+
+def person_mesh(name: str) -> bpy.types.Mesh:
+    """A box PERSON_HEIGHT tall standing on its origin, with a nose towards +Y (its front)."""
+    me = bpy.data.meshes.get(name)
+    if me:
+        return me
+    w, h = 3.0, PERSON_HEIGHT
+    v = [(-w, -w, 0), (w, -w, 0), (w, w, 0), (-w, w, 0), (-w, -w, h), (w, -w, h), (w, w, h), (-w, w, h),
+         (-1, w, h * 0.75), (1, w, h * 0.75), (0, w + 4, h * 0.8), (0, w, h * 0.9)]
+    f = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7),
+         (8, 9, 10), (9, 11, 10), (11, 8, 10)]
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(v, [], f)
+    me.update()
+    return me
+
+
+def floor_object(loc: str, m: dict) -> bpy.types.Object:
+    map_name = m.get("map") or m["source"][:6]
+    path, d = vpa.load(map_name)
+    f = vpa.read_floor(d)
+    if "walkmesh" in m and (MAPS / loc / m["walkmesh"]).exists():
+        f = vpa.from_obj((MAPS / loc / m["walkmesh"]).read_text(encoding="utf-8"), f)
+    # vpa keeps the game's own coordinates (the OBJ export negates y for "Y up"); faces up (+Z)
+    verts = [to_blender(x / f.scale, y / f.scale, z / f.scale) for x, y, z, _w in f.verts]
+    me = bpy.data.meshes.new(f"{map_name} floor")
+    me.from_pydata(verts, [], [(t[0], t[1], t[2]) for t in f.tris])
+    me.update()
+    return bpy.data.objects.new(f"{map_name} floor", me)
+
+
+def people(ev: ebp.Event) -> list[tuple[int, int, tuple[float, float, float], float]]:
+    """The event's people with a fixed place in their set-up: worker, model, position, yaw."""
+    out = []
+    for w in ev.workers:
+        if w.type != 1:
+            continue
+        lines = ebp.disasm_worker(ev, w)
+        if "function 0" not in lines:
+            continue
+        i = lines.index("function 0") + 1
+        j = next((k for k in range(i, len(lines)) if lines[k].startswith("function ")), len(lines))
+        f0 = "\n".join(lines[i:j]) + "\n"
+        p = re.search(r"pushf (\S+)\n    pushf (\S+)\n    pushf (\S+)\n    callpopa setPosition\n", f0)
+        mdl = re.search(r"pushii (\d+)\n    callpopa loadModel2?\n", f0)
+        yw = re.search(r"pushf (\S+)\n    callpopa setRotationYaw\n", f0)
+        try:
+            pos = tuple(float(x) for x in p.groups()) if p else None
+            yaw = float(yw.group(1)) if yw else 0.0
+        except ValueError:
+            continue
+        if pos:
+            out.append((w.index, int(mdl.group(1)) if mdl else 0, pos, yaw))
+    return out
+
+
+def add_marker(name: str, coll: bpy.types.Collection, pos, yaw: float, mesh: bpy.types.Mesh) -> bpy.types.Object:
+    o = bpy.data.objects.new(name, mesh)
+    o.location = to_blender(*pos)
+    o.rotation_euler = (0.0, 0.0, yaw_to_r(yaw))
+    coll.objects.link(o)
+    return o
+
+
+def scene(loc: str) -> Path:
+    m = json.loads((MAPS / f"{loc}.json").read_text(encoding="utf-8"))
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    floor = floor_object(loc, m)
+    collection(FLOOR, "COLOR_04").objects.link(floor)
+    floor.hide_select = True
+    path, d = ebp.load(m["source"])
+    ev = ebp.parse(path, d)
+    ref = collection(REFERENCE, "COLOR_07")
+    ref_mesh = person_mesh("reference person")
+    for wi, model, pos, yaw in people(ev):
+        o = add_marker(f"{wi} chr {model}", ref, pos, yaw, ref_mesh)
+        o.display_type = "WIRE"
+        o.hide_select = True
+    own = collection(ENTITIES, "COLOR_01")
+    pm = person_mesh("ffxo person")
+    ef = MAPS / loc / m.get("entities", "entities.json")
+    for e in (ents_mod.load(ef) if ef.exists() else []):
+        o = add_marker(e.get("name", "person"), own, e["pos"], e.get("yaw", 0.0), pm)
+        o["ffxo_kind"] = e["kind"]
+        o["ffxo_model"] = e["model"]
+        o["ffxo_lines"] = "\n".join(e.get("lines", []))
+    if not own.objects:
+        models = ents_mod.people_models(ev)
+        o = add_marker("person", own, people(ev)[0][2] if people(ev) else (0, 0, 0), 0.0, pm)
+        o["ffxo_kind"] = "person"
+        o["ffxo_model"] = min(models) if models else 0
+        o["ffxo_lines"] = "{LF}Hello."
+    out = MAPS / loc / f"{loc}.blend"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    bpy.ops.wm.save_as_mainfile(filepath=str(out))
+    print(f"FFXO scene: {out} ({len(floor.data.polygons)} floor triangles, {len(ref.objects)} reference people, "
+          f"{len(own.objects)} entities)")
+    return out
+
+
+def export(loc: str) -> Path:
+    m = json.loads((MAPS / f"{loc}.json").read_text(encoding="utf-8"))
+    coll = bpy.data.collections.get(ENTITIES)
+    if coll is None:
+        raise SystemExit(f"FFXO export: no collection '{ENTITIES}' in this file")
+    out_ents = []
+    for o in sorted(coll.all_objects, key=lambda o: o.name):
+        kind = o.get("ffxo_kind")
+        if not kind:
+            continue
+        x, y, z = to_game(*o.matrix_world.translation)
+        r = o.matrix_world.to_euler().z
+        e = {"kind": str(kind), "name": o.name, "model": int(o.get("ffxo_model", 0)),
+             "pos": [round(x, 3), round(y, 3), round(z, 3)], "yaw": round(r_to_yaw(r), 4)}
+        lines = [s for s in str(o.get("ffxo_lines", "")).split("\n") if s.strip()]
+        if lines:
+            e["lines"] = lines
+        out_ents.append(e)
+    out = MAPS / loc / m.get("entities", "entities.json")
+    out.write_text(json.dumps({"entities": out_ents}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    ents_mod.load(out)   # validates
+    print(f"FFXO export: {out} ({len(out_ents)} entities)")
+    return out
+
+
+def main(argv: list[str]) -> None:
+    if len(argv) != 2 or argv[0] not in ("scene", "export"):
+        raise SystemExit("usage: ... -- scene|export <location>")
+    (scene if argv[0] == "scene" else export)(argv[1])
+
+
+if __name__ == "__main__":
+    main(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
