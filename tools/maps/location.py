@@ -8,6 +8,8 @@ content/maps/<location>.json may name, beside it in content/maps/<location>/:
   "walkmesh": an OBJ floor      -> the map's mapout.vpa with that floor (tools/maps/vpa.py)
   "geometry": a glTF binary     -> the map's HD model (.dae.phyre) with the segments the file changes
                                     (tools/maps/geometry.py)
+  "textures": {name: PNG}       -> the map's textures of those names (.dds.phyre, e.g. "12544_20_000_000_4_256_256")
+                                    with new images, in their own formats (tools/phyre/texture.py)
   "script":   an .atel listing   -> the source event's .ebp with the workers in the listing rebuilt (tools/maps/ebp.py)
   "entities": an entities.json   -> new workers for the entities (people placed in Blender) and their new lines
                                     (tools/maps/entities.py) and the event's lines file in each language with them
@@ -88,6 +90,19 @@ def build(loc: str) -> int:
         for n in notes:
             print(n)
         made += 1
+    if "textures" in m:
+        map_name = m.get("map") or source[:6]
+        try:
+            made_tex = geometry.build_textures(map_name, {k: own / v for k, v in m["textures"].items()})
+        except (ValueError, OSError) as e:
+            print(f"location {loc}: textures: {e}")
+            return 1
+        for path, data, note in made_tex:
+            out = out_root / path.lower()
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(data)
+            print(f"{out.relative_to(ROOT)}: {note}")
+            made += 1
     if "script" in m or "entities" in m:
         path, d = ebp.load(source)
         ev = ebp.parse(path, d)
@@ -157,7 +172,7 @@ def build(loc: str) -> int:
                   f"{len(res.run_refs)} worker references computed at run time are left as they are")
         made += 1
     if not made:
-        print(f"location {loc}: nothing to build (no \"walkmesh\", \"geometry\", \"script\" or \"entities\")")
+        print(f"location {loc}: nothing to build (no \"walkmesh\", \"geometry\", \"textures\", \"script\" or \"entities\")")
     return 0
 
 
@@ -175,7 +190,7 @@ def main() -> None:
         text.FHDEDIT = args.fhdedit
     if args.all:
         locs = [f.stem for f in sorted(MAPS.glob("*.json"))
-                if {"walkmesh", "geometry", "script", "entities"} & json.loads(f.read_text(encoding="utf-8")).keys()]
+                if {"walkmesh", "geometry", "textures", "script", "entities"} & json.loads(f.read_text(encoding="utf-8")).keys()]
     elif args.location:
         locs = [args.location]
     else:

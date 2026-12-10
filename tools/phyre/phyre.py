@@ -161,12 +161,14 @@ class Cluster:
     def type_name(self, type_id: int) -> str:
         if type_id < len(self.types):
             return self.types[type_id]
-        ci = type_id - 16
-        return self.classes[ci].name if 0 <= ci < len(self.classes) else f"type#{type_id}"
+        c = self.type_class(type_id)
+        return c.name if c is not None else f"type#{type_id}"
 
     def type_class(self, type_id: int) -> ClassDesc | None:
-        ci = type_id - 16
-        return self.classes[ci] if type_id >= len(self.types) and 0 <= ci < len(self.classes) else None
+        """Ids after the primitive types are classes, counted from one past them (15 primitive types in the
+        character models: class = id - 16; 19 in the map models: id - 20)."""
+        ci = type_id - len(self.types) - 1
+        return self.classes[ci] if type_id > len(self.types) and 0 <= ci < len(self.classes) else None
 
     def all_members(self, c: ClassDesc) -> list[Member]:
         chain = []

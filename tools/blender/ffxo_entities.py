@@ -353,7 +353,46 @@ def import_geometry(loc: str, m: dict) -> int:
         for c in list(o.users_collection):
             c.objects.unlink(o)
         coll.objects.link(o)
+    texture_geometry(loc, m, [o for o in new if o.type == "MESH"])
     return len(new)
+
+
+def texture_geometry(loc: str, m: dict, objs: list) -> None:
+    """Gives each geometry object its segment's colour texture: the location's own PNG where "textures" names one,
+    else the game's (decoded once into <location>/game_textures/, which stays out of git)."""
+    path, d = geo_mod.load(m.get("map") or m["source"][:6])
+    seg_tex = geo_mod.segment_textures(geo_mod.MapModel(path, d))
+    own = {k.lower(): MAPS / loc / v for k, v in m.get("textures", {}).items()}
+    game = geo_mod.export_textures(seg_tex.values(), MAPS / loc / "game_textures", log=lambda _m: None)
+    mats: dict[str, bpy.types.Material] = {}
+    for o in objs:
+        n = o.get("ffxo_segment")
+        if n is None:
+            hit = re.match(r"s(\d+)", o.name)
+            n = int(hit.group(1)) if hit else -1
+        tp = seg_tex.get(int(n))
+        if tp is None:
+            continue
+        stem = geo_mod.texture_stem(tp)
+        if stem not in mats:
+            png = own.get(stem, game[tp])
+            mat = bpy.data.materials.new(f"ffxo {stem}")
+            mat.use_nodes = True
+            nt = mat.node_tree
+            bsdf = next(nd for nd in nt.nodes if nd.type == "BSDF_PRINCIPLED")
+            img = nt.nodes.new("ShaderNodeTexImage")
+            img.image = bpy.data.images.load(str(png), check_existing=True)
+            img.location = (-400, 200)
+            nt.links.new(img.outputs["Color"], bsdf.inputs["Base Color"])
+            if any("transparent" in ms.name for ms in o.material_slots if ms.material):
+                nt.links.new(img.outputs["Alpha"], bsdf.inputs["Alpha"])
+            bsdf.inputs["Roughness"].default_value = 0.9
+            mat["ffxo_texture"] = stem
+            mats[stem] = mat
+        o.data.materials.clear()
+        o.data.materials.append(mats[stem])
+    print(f"FFXO scene: {len(mats)} textures on the geometry"
+          + (f" ({len([s for s in mats if s in own])} of the location's own)" if own else ""))
 
 
 def export_geometry(loc: str, m: dict) -> Path | None:
@@ -367,7 +406,7 @@ def export_geometry(loc: str, m: dict) -> Path | None:
         o.select_set(True)
     bpy.ops.export_scene.gltf(filepath=str(out), export_format="GLB", use_selection=True, export_extras=True,
                               export_yup=True, export_texcoords=True, export_normals=True,
-                              export_vertex_color="ACTIVE")
+                              export_vertex_color="ACTIVE", export_materials="NONE")
     print(f"FFXO export: {out} ({len(coll.all_objects)} geometry objects)")
     return out
 

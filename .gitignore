@@ -27,3 +27,4 @@ content/maps/*/*.from_game.atel
 content/maps/*/*.blend
 content/maps/*/*.blend1
 content/maps/*/*.glb
+content/maps/*/game_textures/

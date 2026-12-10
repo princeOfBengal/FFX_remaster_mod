@@ -3,7 +3,7 @@
 docs/maps.md "Geometry of its own").
 
   python tools/maps/geometry.py info <map>                       its instances, meshes and segments
-  python tools/maps/geometry.py export <map> <out.glb> [--raise N] [--all]
+  python tools/maps/geometry.py export <map> <out.glb> [--raise N] [--all] [--textures]
   python tools/maps/geometry.py roundtrip [<map> ...]            every map when none is given
 
 A field's HD environment is one PhyreEngine cluster, ffx_data/gamedata/ps3data/map/<area>/<map>/mdl/d3d11/<map>.dae.phyre
@@ -22,8 +22,10 @@ animation modifier drives (morphs: their targets would no longer match).
 
 The glTF file (`export`): one node per editable segment, named "s<number> <material>", with the segment's number in
 its extras (ffxo_segment); positions in game units (map space x 10), so Blender's importer puts them where
-tools/blender/ffxo_entities.py puts the floor and the entities; normals, UV sets (TEXCOORD_0, _1) and vertex colours
-(COLOR_0). `--all` adds the segments that cannot be edited, as reference (ffxo_segment -1). Back from Blender (glTF
+tools/blender/ffxo_entities.py puts the floor and the entities; normals, UV sets and vertex colours (COLOR_0). The UV
+set the texture uses is TEXCOORD_0: most segments with two sets leave the first at (0, 0) and texture with the second
+(uv_attrs). `--textures` writes each segment's colour texture as a PNG beside the file and gives the materials them
+(the material's textures: material_textures; the build's "textures" key: build_textures). `--all` adds the segments that cannot be edited, as reference (ffxo_segment -1). Back from Blender (glTF
 export, +Y up), a node is matched to its segment by ffxo_segment or by its name; geometry.read_glb and rebuild() turn
 it into the map's file (tools/maps/location.py "geometry"). A segment whose triangles come back the same (same
 positions and UVs, in any order) keeps its own bytes. Tangents and binormals of an edited segment are recomputed from
@@ -270,6 +272,37 @@ class MapModel:
             out.append(self.material_names.get((tl, to), f"material{slot}"))
         return out
 
+    def material_textures(self) -> dict[str, list[str]]:
+        """Material name -> the textures it samples, as archive paths. A material's PParameterBuffer (PMaterial +4)
+        names them through user fixups of type PAssetReferenceImport, whose value (16-bit, big-endian) indexes the
+        file's import list ("PS3Data/map/<area>/<map>/tex/<page>.dds")."""
+        g, c = self.g, self.c
+        imp = g.lists_by_class.get("PAssetReferenceImport", [None])[0]
+        if imp is None:
+            return {}
+        names = [g.string(imp, i) for i in range(c.lists[imp].count)]
+        by_obj: dict[tuple[int, int], list[str]] = {}
+        for f in c.fixups["pointer"]:
+            if f.user_fixup is None:
+                continue
+            u = c.user_fixups[f.user_fixup]
+            if c.type_name(u.type_id) != "PAssetReferenceImport":
+                continue
+            k = int.from_bytes(self.d[c.data_end + u.offset: c.data_end + u.offset + u.size], "big")
+            if k < len(names) and ".dds" in names[k].lower():
+                by_obj.setdefault((f.list_index, f.source_object), []).append(texture_archive_path(names[k]))
+        out: dict[str, list[str]] = {}
+        for ml in g.lists_by_class.get("PMaterial", []):
+            for mo in range(c.lists[ml].count):
+                pb = g.pointer(ml, mo, 4)
+                if pb is None or pb.dest_list is None:
+                    continue
+                name = self.material_names.get((ml, mo))
+                if name is not None:
+                    out[name] = by_obj.get((pb.dest_list, pb.dest_object), [])
+        return out
+
+
     # ---- reading
     def read(self, seg: Segment) -> Geo:
         vb = self.c.vertex_buffer
@@ -384,6 +417,77 @@ class MapModel:
         return bytes(head) + bytes(ib) + bytes(vb) + tail
 
 
+def texture_archive_path(ref: str) -> str:
+    """"PS3Data/map/nagi/nagi00/tex/12544_20_000_000_4_256_256.dds" -> the D3D11 file in the archive."""
+    head, _, name = ref.replace("\\", "/").rpartition("/")
+    return f"ffx_data/gamedata/{head}/d3d11/{name}.phyre".lower()
+
+
+def texture_stem(path: str) -> str:
+    """A texture's name as locations use it: its file name without ".dds.phyre"."""
+    name = path.rsplit("/", 1)[-1]
+    return name[:-len(".dds.phyre")] if name.endswith(".dds.phyre") else name
+
+
+def base_texture(paths: list[str]) -> str | None:
+    """The colour texture among a material's textures (water and sky materials also sample normal maps, "_n", and
+    reflections)."""
+    seen = list(dict.fromkeys(paths))
+    for p in seen:
+        s = texture_stem(p)
+        if not (s.endswith("_n") or "reflection" in s):
+            return p
+    return seen[0] if seen else None
+
+
+def segment_textures(mm: MapModel) -> dict[int, str]:
+    """Segment number -> the archive path of its colour texture."""
+    mt = mm.material_textures()
+    out = {}
+    for s in mm.segments:
+        t = base_texture(mt.get(s.material_name, []))
+        if t is not None:
+            out[s.number] = t
+    return out
+
+
+def export_textures(paths, outdir: Path, log=print) -> dict[str, Path]:
+    """Each texture (archive paths) as <outdir>/<name>.png, its largest level; files already there are kept."""
+    import texture as tx
+    outdir.mkdir(parents=True, exist_ok=True)
+    out = {}
+    for p in sorted(set(paths)):
+        png = outdir / f"{texture_stem(p)}.png"
+        if not png.exists():
+            _, d = load(p)
+            t = tx.read(d, p)
+            w, h, lv = t.level(0)
+            tx.png_write(png, w, h, tx.decode(t.fmt, w, h, lv))
+            log(f"{png}: {t.fmt} {w}x{h}")
+        out[p] = png
+    return out
+
+
+def build_textures(map_spec: str, overrides: dict[str, Path]) -> list[tuple[str, bytes, str]]:
+    """The map's textures named in `overrides` (texture name -> PNG) made from the PNGs, each in its own format:
+    [(archive path, file, note)]."""
+    import texture as tx
+    path, d = load(map_spec)
+    mm = MapModel(path, d)
+    known = {texture_stem(p): p for ts in mm.material_textures().values() for p in ts}
+    out = []
+    for stem, png in overrides.items():
+        stem = stem.lower().removesuffix(".dds.phyre").removesuffix(".dds")
+        if stem not in known:
+            raise ValueError(f"\"{stem}\" is not a texture of {map_spec}'s materials")
+        tp, td = load(known[stem])
+        t = tx.read(td, tp)
+        w, h, rgba = tx.png_read(png)
+        out.append((tp, tx.make(t, w, h, rgba), f"{png.name} ({w}x{h}) as {t.fmt}, was {t.width}x{t.height}"))
+    return out
+
+
+
 # ================================================================ tangents
 def tangents(pos: list, nrm: list, uv: list, idx: list[int]) -> tuple[list, list]:
     """Per-vertex tangent and binormal (Lengyel's method, Gram-Schmidt against the normal)."""
@@ -444,10 +548,21 @@ ATTRS = (("Vertex", "POSITION", 3), ("Normal", "NORMAL", 3), ("ST", "TEXCOORD_0"
          ("Color", "COLOR_0", 4))
 
 
-def to_glb(mm: MapModel, raise_by: float = 0.0, everything: bool = False) -> bytes:
-    """The map's segments as a glTF binary in game units (see the module notes)."""
+def uv_attrs(geo: Geo) -> dict[str, str]:
+    """UV set -> glTF attribute: the sets that vary first. Most segments with two sets (23 of nagi00's 26) leave the
+    first at (0, 0) and texture with the second, so the second becomes TEXCOORD_0, the set Blender shows."""
+    keys = [k for k in ("ST", "ST1") if k in geo.streams]
+    varies = [k for k in keys if len({tuple(v[:2]) for v in geo.streams[k]}) > 1]
+    return {k: f"TEXCOORD_{i}" for i, k in enumerate(varies + [k for k in keys if k not in varies])}
+
+
+def to_glb(mm: MapModel, raise_by: float = 0.0, everything: bool = False, textures: dict[int, str] | None = None) -> bytes:
+    """The map's segments as a glTF binary in game units (see the module notes). `textures`: segment number -> the URI
+    of its colour texture (a PNG beside the file), for a textured preview."""
     bin_ = bytearray()
     views, accessors, meshes, nodes, materials, mat_index = [], [], [], [], [], {}
+    images: list[dict] = []
+    image_index: dict[str, int] = {}
 
     def add(vals: list[tuple], gl_type: str, ct: int, target: int, minmax: bool = False) -> int:
         while len(bin_) % 4:
@@ -469,10 +584,12 @@ def to_glb(mm: MapModel, raise_by: float = 0.0, everything: bool = False) -> byt
         if not seg.editable and not everything:
             continue
         geo = mm.read(seg)
+        uvs = uv_attrs(geo)
         attrs = {}
         for key, name, n in ATTRS:
             if key not in geo.streams:
                 continue
+            name = uvs.get(key, name)
             vals = geo.streams[key]
             if key == "Vertex":
                 vals = [(x, y + raise_by, z) for x, y, z in (to_gltf(p) for p in vals)]
@@ -485,8 +602,17 @@ def to_glb(mm: MapModel, raise_by: float = 0.0, everything: bool = False) -> byt
             continue
         if seg.material_name not in mat_index:
             mat_index[seg.material_name] = len(materials)
-            materials.append({"name": seg.material_name, "doubleSided": True,
-                              "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.9}})
+            mat = {"name": seg.material_name, "doubleSided": True,
+                   "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.9}}
+            uri = (textures or {}).get(seg.number)
+            if uri is not None:
+                if uri not in image_index:
+                    image_index[uri] = len(images)
+                    images.append({"uri": uri})
+                mat["pbrMetallicRoughness"]["baseColorTexture"] = {"index": image_index[uri]}
+                if "transparent" in seg.material_name:
+                    mat["alphaMode"] = "BLEND"
+            materials.append(mat)
         prim = {"attributes": attrs, "indices": add(flip_winding(geo.indices), "SCALAR", UINT, 34963), "mode": 4,
                 "material": mat_index[seg.material_name]}
         meshes.append({"name": f"s{seg.number:03d}", "primitives": [prim]})
@@ -497,6 +623,9 @@ def to_glb(mm: MapModel, raise_by: float = 0.0, everything: bool = False) -> byt
             "scene": 0, "scenes": [{"nodes": list(range(len(nodes)))}], "nodes": nodes, "meshes": meshes,
             "materials": materials, "accessors": accessors, "bufferViews": views,
             "buffers": [{"byteLength": len(bin_)}]}
+    if images:
+        gltf["images"] = images
+        gltf["textures"] = [{"source": i} for i in range(len(images))]
     js = json.dumps(gltf, separators=(",", ":")).encode()
     js += b" " * (-len(js) % 4)
     bin_ += b"\0" * (-len(bin_) % 4)
@@ -704,7 +833,9 @@ def edits_from_glb(mm: MapModel, meshes: list[GlbMesh], log=print) -> dict[int, 
         idx = flip_winding(idx)
         orig = mm.read(seg)
         opos = [v[:3] for v in orig.streams["Vertex"]]
-        ouv = orig.streams.get("ST")
+        uvs = uv_attrs(orig)
+        first = next((k for k, a in uvs.items() if a == "TEXCOORD_0"), None)
+        ouv = orig.streams.get(first) if first else None
         uv = attrs.get("TEXCOORD_0")
         if same_surface(opos, ouv, orig.indices, pos, uv, idx):
             continue
@@ -717,7 +848,7 @@ def _geo_for(seg: Segment, orig: Geo, pos: list, attrs: dict, idx: list[int]) ->
     opos = [v[:3] for v in orig.streams["Vertex"]]
     near = _nearest(opos, pos)
     streams: dict[str, list[tuple]] = {}
-    gl = {"Normal": "NORMAL", "ST": "TEXCOORD_0", "ST1": "TEXCOORD_1", "Color": "COLOR_0"}
+    gl = {"Normal": "NORMAL", "Color": "COLOR_0", **uv_attrs(orig)}
     for key in seg.keys:
         ov = orig.streams[key]
         if key == "Vertex":
@@ -810,7 +941,15 @@ def cmd_info(a) -> None:
 def cmd_export(a) -> None:
     path, d = load(a.map)
     mm = MapModel(path, d)
-    data = to_glb(mm, a.raise_by, a.all)
+    uris = None
+    if a.textures:
+        out = Path(a.out)
+        tdir = out.parent / f"{out.stem}_textures"
+        st = segment_textures(mm)
+        pngs = export_textures(st.values(), tdir, log=lambda _m: None)
+        uris = {n: f"{tdir.name}/{pngs[p].name}" for n, p in st.items()}
+        print(f"{tdir}: {len(pngs)} textures as PNG")
+    data = to_glb(mm, a.raise_by, a.all, uris)
     Path(a.out).write_bytes(data)
     n = sum(1 for s in mm.segments if s.editable or a.all)
     print(f"{a.out}: {n} segments of {path} ({len(data)} bytes), game units, Y up"
@@ -879,6 +1018,7 @@ def main() -> None:
     p.add_argument("out")
     p.add_argument("--raise", dest="raise_by", type=float, default=0.0, help="move everything up by N game units")
     p.add_argument("--all", action="store_true", help="also the segments that cannot be edited (as reference)")
+    p.add_argument("--textures", action="store_true", help="write the textures as PNGs beside the file, and use them")
     p = sub.add_parser("roundtrip")
     p.add_argument("maps", nargs="*")
     p.add_argument("-v", "--verbose", action="store_true")

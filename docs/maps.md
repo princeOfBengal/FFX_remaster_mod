@@ -853,8 +853,8 @@ the game opens it through the same `PStreamFile` hook while the scene is set up)
    "ffxo geometry", one object per editable segment, named `s<number> <material>` (it is made from the game's map the
    first time). It lines up with the floor and the entities (Z up, game units).
 3. Edit: move, reshape or delete faces; to add geometry, model it and join it (Ctrl+J) into the object whose material it
-   should have. UVs index that material's texture. Leaving an object out keeps its segment as the game's; an object
-   with no faces left empties it.
+   should have. Give new geometry UVs in the first UV map (it is the set the texture uses) and the object's material.
+   Leaving an object out keeps its segment as the game's; an object with no faces left empties it.
 4. `-- export <location>` writes the collection back (glTF; by hand: File › Export › glTF, +Y up, with custom
    properties, UVs, normals and the active vertex colours), then `location.py build <location>`.
 
@@ -867,6 +867,8 @@ cannot be edited, for reference). Reading it back:
   game's are 8-bit). Tangents and binormals are recomputed from the UVs; this method agrees with the game's on 99.5%
   of the vertices. A stream the file lacks is taken from the original vertex nearest each new one.
 - Mirrored axes turn faces inside out, so the tool reverses each triangle's order on the way out and back.
+- **UV sets:** 26 of nagi00's segments have two. In 23 of them the first is (0, 0) everywhere and the texture uses the
+  second, so the tool puts the set that varies first (`TEXCOORD_0`, Blender's first UV map) and maps it back.
 
 Limits: at most 65,535 vertices per segment (16-bit indices); new geometry needs one of the map's materials (no new
 materials or textures yet); the map's cameras, lights and effects are not moved with it; the floor is separate (C2).
@@ -888,19 +890,81 @@ units (`vpa.py export … --raise 20`, `geometry.py export … --raise 20`), and
 - **2 passes.** The whole map draws from the rebuilt file, with the game's textures, colours and lighting. Tidus
   stands on the raised ground with his shadow under him, and walks on it (`where 0`: y −102.6, 20 units above the
   game's ground there).
-- **3 passes.** The box stands where it was placed in Blender. With the 0–1 UVs given to each face it shows a flat
-  ochre part of the ground's texture. The map's fixed camera there looks straight at it, so only its front face shows.
+- **3 passes.** The box stands where it was placed in Blender. It shows a flat ochre part of the ground's texture.
+  The test script made it without UVs (Blender 5.3's `create_cube(calc_uvs=True)` fills only a UV map that exists),
+  and the tool then kept the UV sets in the file's order, so the set the game samples came from the nearest ground
+  vertex. Both are fixed in the next part, where the box shows its texture. The map's fixed camera there looks straight at it, so only its front face shows.
   The party walks through it, since the floor has no box.
 - **4 passes.** The plain map loads the game's model; ground, walls and colours look the same as in the location. The
   only differences are the raise and the box. In the location the camera sits relatively lower, because the map's
   cameras were not raised.
+
+## Textures of its own (C3, second part)
+
+Status: built and **tried in game 2026-12-10: works** (results below). Code:
+[tools/phyre/texture.py](../tools/phyre/texture.py), tools/maps/geometry.py (`material_textures`, `build_textures`,
+`export --textures`), tools/maps/location.py ("textures"), tools/blender/ffxo_entities.py (textured geometry).
+
+**What a texture file is.** `ps3data/map/<area>/<map>/tex/d3d11/<name>.dds.phyre` (also `fp/tex/` and other
+sub-folders), a small cluster:
+- A `PAssetReference` naming it and one `PTexture2D`. The texture's format is a user-fixup string: DXT1 (10,034 map
+  textures), DXT5 (15,459), DXT3 (16) or ARGB8 (95, the 256×1 colour-correction tables). Its fields: `m_width` +0x1C,
+  `m_height` +0x20, `m_mipmapCount` +0x0C (levels below the largest), `m_maxMipLevel` +0x10 (the same, except in the
+  colour-correction tables).
+- The header's `max_texture_buffer_size` is the largest level's size.
+- After the cluster come the levels, largest first, back to back, and nothing else.
+- 94 more files are cube maps (`PTextureCubeMap`), which are left alone.
+
+All 25,604 two-dimensional map textures come back byte for byte when written again from their own levels. The DXT
+blocks are the standard BC1–3.
+
+**Which texture a segment uses.** A segment's material (`PMaterial`) points (+4) at its `PParameterBuffer`. The buffer
+names its textures through user fixups of type `PAssetReferenceImport`: a 16-bit big-endian index into the model's
+import list (`PS3Data/map/nagi/nagi00/tex/12544_20_000_000_4_256_256.dds`, which is
+`…/tex/d3d11/12544_….dds.phyre` in the archive). Most materials use one texture. Water and sky materials also sample
+normal maps (`_n`) and reflections; the tool picks the colour texture. In 60 sampled maps, 5,511 of 5,518 editable segments
+find a texture that exists; the other 7 have materials that sample none. (The reader named these fixups' types wrongly before: in map models type ids count classes from 20, not
+16. tools/phyre/phyre.py now counts from the number of primitive types.)
+
+**Encoding.** `texture.py` decodes all four formats, and encodes a PNG into the texture's own format with every level
+down to 1×1, made by averaging. The image may have another size (sides powers of two). The encoder is simple
+(endpoints from each block's colour range, nearest palette entry). Re-encoding the game's own images loses little:
+39–51 dB on DXT1, 45–54 dB (colour) and 59–64 dB (alpha) on DXT5. It takes about 2 seconds for 1024×1024.
+
+**Making one:**
+1. Paint a PNG (8-bit; RGB or RGBA), from the game's texture or from scratch. The game's are in
+   `content/maps/<location>/game_textures/` once the Blender scene has been made (or
+   `geometry.py export <map> <out.glb> --textures`); they stay out of git.
+2. Name it in the location, by the texture's name: `"textures": {"12544_20_000_000_4_256_256": "checker.png"}`.
+3. `location.py build <location>` writes `build/…/tex/d3d11/<name>.dds.phyre`, which the mod serves like the model.
+4. The Blender scene shows every segment with its colour texture: the location's own PNG where it names one, else the
+   game's. Painting the image in Blender and saving it over the PNG works too.
+
+A texture belongs to its map's folder, so replacing it changes every surface of that map that uses it (in nagi00,
+`12544` covers 16 segments, 3,096 triangles). A texture for new geometry alone needs a material of its own: later.
+
+**Test:** `calm_geometry` replaces the ground's grass `12544` (DXT1, 1024×1024) with `checker.png` (512×512, an
+orange and teal checker with an X, made for the test). The box from the first part is made again in Blender with UVs
+and joined into the same segment.
+
+### Results (2026-12-10, save 87, nothing saved)
+
+- **Served.** `files on`, `warp calm_geometry 0`: the location serves its model and `…/12544_20_000_000_4_256_256.dds.phyre`
+  (scene 6).
+- **Drawn.** Everywhere that texture is used, the ground shows the checker, with the X lines running across it and
+  the game's vertex colours and lighting on top. The box shows the checker's top-left quarter on its front face, as its
+  UVs say.
+- **Gone again.** `warp nagi0000 0` opens the game's texture again (scene 7), and the grass is back. A second
+  `warp calm_geometry 0` serves the checker again (scene 8), and the view is the same as the first time. No texture is
+  kept from one scene to the next.
 
 ## Next (C2, C3)
 
 - **Blender entities.** People (kind 1, lines of their own in any of the game's languages), exits (kind 2), save
   spheres and chests (in 101 of the 107 maps with chests; items, gil, key items and equipment) can be placed in
   Blender now, and an exit can lead into another mod location.
-- **Geometry (C3).** Next parts: textures of our own (decoding and writing `.dds.phyre`), new segments and materials
-  (new objects in the cluster, which needs a full cluster writer), the animated meshes, and cameras for a reshaped map.
+- **Geometry (C3).** Done: geometry and textures of a location's own. Next parts: new segments and materials (new
+  objects in the cluster, which needs a full cluster writer; this would also give new geometry a texture of its own),
+  the animated meshes, and cameras for a reshaped map.
 - **Unused host rooms.** The exe still has unused developer rooms (`test01`…`test39`, `sample01`, `camtest0`) that
   could host locations without sharing a real map's room.
