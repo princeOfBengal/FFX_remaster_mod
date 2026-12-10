@@ -41,6 +41,13 @@ whether it was opened by location and name, so renaming a chest makes it closed 
 
 Add more of any kind by duplicating one (Shift+D) and editing its properties.
 
+Geometry (plan milestone C3, docs/maps.md "Geometry of its own"): if the location names "geometry" (a .glb beside it),
+`scene` also imports that file into the collection "ffxo geometry" (making it from the game's map first, with
+tools/maps/geometry.py, if it does not exist yet), and `export` writes the collection back to it. Each object is one
+segment of the map's HD model (its name starts "s<number>"; ffxo_segment holds the number): move, reshape or delete its
+faces, or join new ones into it (Ctrl+J) to give them its material. A deleted object leaves its segment as the game's;
+an object with no faces left empties it. The file holds the game's geometry, so it stays out of git.
+
 Axes: the scene is Z up, in game units; Blender (X, Y, Z) = game (x, -z, -y) (the game's y grows downwards), the same
 as importing the floor OBJ from tools/maps/vpa.py with "Y up". A game yaw a faces (cos a, 0, sin a); a marker turned by
 r about Z faces game yaw -r - pi/2.
@@ -59,10 +66,11 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT / "tools" / "maps"))
 import ebp  # noqa: E402
 import entities as ents_mod  # noqa: E402
+import geometry as geo_mod  # noqa: E402
 import vpa  # noqa: E402
 
 MAPS = ROOT / "content" / "maps"
-FLOOR, REFERENCE, ENTITIES = "ffxo floor", "ffxo reference", "ffxo entities"
+FLOOR, REFERENCE, ENTITIES, GEOMETRY = "ffxo floor", "ffxo reference", "ffxo entities", "ffxo geometry"
 PERSON_HEIGHT = 16.0          # marker size, game units
 GATE_HEIGHT = 20.0
 
@@ -285,6 +293,7 @@ def scene(loc: str) -> Path:
     for i, (yaw, x, y, z) in enumerate(ebp.entrances(ev)):
         o = add_marker(f"entrance {i}", ref, (x, y, z), yaw, am)
         o.hide_select = True
+    n_geo = import_geometry(loc, m) if "geometry" in m else 0
     own = collection(ENTITIES, "COLOR_01")
     pm = person_mesh("ffxo person")
     ef = MAPS / loc / m.get("entities", "entities.json")
@@ -324,12 +333,51 @@ def scene(loc: str) -> Path:
     out.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=str(out))
     print(f"FFXO scene: {out} ({len(floor.data.polygons)} floor triangles, {len(ref.objects)} reference objects, "
-          f"{len(own.objects)} entities)")
+          f"{len(own.objects)} entities" + (f", {n_geo} geometry objects" if n_geo else "") + ")")
+    return out
+
+
+def import_geometry(loc: str, m: dict) -> int:
+    """The location's geometry file into the collection "ffxo geometry" (made from the game's map first if it does not
+    exist yet)."""
+    glb = MAPS / loc / m["geometry"]
+    if not glb.exists():
+        path, d = geo_mod.load(m.get("map") or m["source"][:6])
+        glb.write_bytes(geo_mod.to_glb(geo_mod.MapModel(path, d)))
+        print(f"FFXO scene: {glb} made from {path}")
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=str(glb))
+    coll = collection(GEOMETRY, "COLOR_05")
+    new = [o for o in bpy.data.objects if o not in before]
+    for o in new:
+        for c in list(o.users_collection):
+            c.objects.unlink(o)
+        coll.objects.link(o)
+    return len(new)
+
+
+def export_geometry(loc: str, m: dict) -> Path | None:
+    """The collection "ffxo geometry" to the location's geometry file (glTF, as tools/maps/geometry.py reads it)."""
+    coll = bpy.data.collections.get(GEOMETRY)
+    if coll is None or "geometry" not in m:
+        return None
+    out = MAPS / loc / m["geometry"]
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in coll.all_objects:
+        o.select_set(True)
+    bpy.ops.export_scene.gltf(filepath=str(out), export_format="GLB", use_selection=True, export_extras=True,
+                              export_yup=True, export_texcoords=True, export_normals=True,
+                              export_vertex_color="ACTIVE")
+    print(f"FFXO export: {out} ({len(coll.all_objects)} geometry objects)")
     return out
 
 
 def export(loc: str) -> Path:
     m = json.loads((MAPS / f"{loc}.json").read_text(encoding="utf-8"))
+    geo = export_geometry(loc, m)
+    if "entities" not in m and geo is not None:
+        print(f"FFXO export: {loc}.json names no \"entities\"; only the geometry was written")
+        return geo
     coll = bpy.data.collections.get(ENTITIES)
     if coll is None:
         raise SystemExit(f"FFXO export: no collection '{ENTITIES}' in this file")

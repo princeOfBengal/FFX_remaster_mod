@@ -1,0 +1,891 @@
+#!/usr/bin/env python3
+"""A field map's HD geometry: read, export to glTF for Blender, and rebuild with edited segments (plan milestone C3,
+docs/maps.md "Geometry of its own").
+
+  python tools/maps/geometry.py info <map>                       its instances, meshes and segments
+  python tools/maps/geometry.py export <map> <out.glb> [--raise N] [--all]
+  python tools/maps/geometry.py roundtrip [<map> ...]            every map when none is given
+
+A field's HD environment is one PhyreEngine cluster, ffx_data/gamedata/ps3data/map/<area>/<map>/mdl/d3d11/<map>.dae.phyre
+(format: docs/re/character-assets.md; reader: tools/phyre/phyre.py). Its meshes are made of segments, each drawn with
+one material from vertex blocks (PDataBlock: a stride, a count and streams such as Vertex, Normal, ST, Tangent, Binormal,
+Color) in the file's vertex buffer and 16-bit indices in its index buffer. The vertices are already in the map's space
+(every instance's bounds are its vertices' extents). Map space is game space / 10, mirrored in x and with y turned
+up: map (x, y, z) = game (-x / 10, -y / 10, z / 10) (fitted to the floor: every vertex of nagi00's floor within 3 game
+units of the model's surface).
+
+A rebuild keeps every object of the cluster as it is and writes the buffers again: an edited segment gets its new
+vertices and triangles (its blocks keep their streams and strides; counts, offsets and sizes are rewritten), the other
+segments their own bytes, and each instance of an edited mesh new bounds. With nothing edited the file comes back byte
+for byte (`roundtrip`). What cannot be edited (yet): a segment whose blocks another segment shares, and the meshes an
+animation modifier drives (morphs: their targets would no longer match).
+
+The glTF file (`export`): one node per editable segment, named "s<number> <material>", with the segment's number in
+its extras (ffxo_segment); positions in game units (map space x 10), so Blender's importer puts them where
+tools/blender/ffxo_entities.py puts the floor and the entities; normals, UV sets (TEXCOORD_0, _1) and vertex colours
+(COLOR_0). `--all` adds the segments that cannot be edited, as reference (ffxo_segment -1). Back from Blender (glTF
+export, +Y up), a node is matched to its segment by ffxo_segment or by its name; geometry.read_glb and rebuild() turn
+it into the map's file (tools/maps/location.py "geometry"). A segment whose triangles come back the same (same
+positions and UVs, in any order) keeps its own bytes. Tangents and binormals of an edited segment are recomputed from
+its UVs; a stream the glTF file lacks (vertex colours, the second UV set) is taken from the original vertex nearest each
+new one.
+
+Output made from the game's files stays out of git (content/maps/*/*.glb, build/). Only the standard library is used.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import struct
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / "phyre"))
+import vpa  # noqa: E402  (archive access)
+from phyre import HEADER_FIELDS, Cluster  # noqa: E402
+from model import Graph  # noqa: E402
+
+SCALE = 10.0                 # game units per map unit
+
+
+def to_gltf(p) -> tuple:
+    """Map space -> the glTF file's (game units, Y up, as Blender's importer turns into ffxo_entities.py's scene)."""
+    return (-p[0] * SCALE, p[1] * SCALE, p[2] * SCALE)
+
+
+def from_gltf(p) -> tuple:
+    return (-p[0] / SCALE, p[1] / SCALE, p[2] / SCALE)
+
+
+def flip_winding(idx: list[int]) -> list[int]:
+    """The mirror between the two spaces turns faces inside out: each triangle's order is reversed."""
+    out = list(idx)
+    for k in range(0, len(out) - 2, 3):
+        out[k + 1], out[k + 2] = out[k + 2], out[k + 1]
+    return out
+# PVertexStream.m_type: (type & ~3) = base format, (type & 3) + 1 = component count; base: (struct char, normaliser)
+FORMATS = {0: ("f", None), 4: ("e", None), 8: ("I", None), 12: ("H", None), 16: ("B", None), 20: ("H", 65535.0),
+           24: ("B", 255.0), 28: ("i", None), 32: ("h", None), 36: ("b", None), 40: ("h", 32767.0), 44: ("b", 127.0)}
+
+
+def model_path(name: str) -> str:
+    """'nagi00' or 'nagi/nagi00' -> the archive path of its HD model."""
+    name = name.strip("/").lower()
+    if "/" not in name:
+        name = f"{name[:4]}/{name}"
+    m = name.rsplit("/", 1)[1]
+    return f"ffx_data/gamedata/ps3data/map/{name}/mdl/d3d11/{m}.dae.phyre"
+
+
+def load(spec: str) -> tuple[str, bytes]:
+    """A map name or a .dae.phyre file -> (archive path or file path, bytes)."""
+    p = Path(spec)
+    if p.name.lower().endswith(".phyre") and p.exists():
+        return str(p), p.read_bytes()
+    path = spec.lower() if spec.lower().startswith("ffx_data/") else model_path(spec)
+    for e in vpa.archive().entries:
+        if e.path.lower() == path:
+            return e.path, vpa.archive().read(e)
+    sys.exit(f"geometry: {path} is not in {vpa._vbf_path}")
+
+
+def all_models() -> list[str]:
+    """Archive paths of every HD map model (a map's own, and the extra ones some maps keep in sub-folders)."""
+    return sorted(e.path.lower() for e in vpa.archive().entries
+                  if e.path.lower().startswith("ffx_data/gamedata/ps3data/map/")
+                  and e.path.lower().endswith(".dae.phyre"))
+
+
+# ================================================================ the model
+@dataclass
+class Stream:
+    key: str            # semantic, numbered from the second of a kind: "ST", "ST1", "Tangent1"
+    type: int
+    offset: int         # in the vertex
+
+    @property
+    def comps(self) -> int:
+        return (self.type & 3) + 1
+
+    @property
+    def fmt(self) -> tuple[str, float | None]:
+        return FORMATS[self.type & ~3]
+
+
+@dataclass
+class Block:
+    li: int
+    oi: int
+    addr: int           # file offset of the PDataBlock
+    stride: int
+    count: int
+    vb: int             # offset in the vertex buffer
+    size: int
+    streams: list[Stream]
+
+
+@dataclass
+class Segment:
+    number: int         # position in the segment list
+    li: int
+    oi: int
+    mesh: int
+    material: int
+    material_name: str
+    blocks: list[Block]
+    ib_addr: int        # file offset of its PIndexDataBlockD3D11 (inside the segment)
+    icount: int
+    isize: int          # bytes per index
+    imin: int
+    imax: int
+    ioff: int
+    ibytes: int
+    editable: bool = True
+    why: str = ""
+
+    @property
+    def vcount(self) -> int:
+        return max((b.count for b in self.blocks), default=0)
+
+    @property
+    def keys(self) -> list[str]:
+        return [s.key for b in self.blocks for s in b.streams]
+
+
+@dataclass
+class Instance:
+    index: int
+    mesh: int
+    bounds_addr: int | None      # file offset of its PMeshInstanceBounds (min float[3] at +0, size float[3] at +0x10)
+    kind: int
+
+
+@dataclass
+class Geo:
+    """A segment's vertices (one list per stream key, tuples) and triangle-list indices."""
+    streams: dict[str, list[tuple]]
+    indices: list[int]
+
+
+class MapModel:
+    def __init__(self, path: str, data: bytes):
+        self.path = path
+        self.c = c = Cluster(path, data)
+        self.d = data
+        self.g = g = Graph(c)
+        lists = g.lists_by_class
+        (self.mesh_list,) = lists["PMesh"]
+        self.segments: list[Segment] = []
+        self.meshes: list[list[int]] = []
+        self.material_names = self._material_names()
+        block_users: dict[tuple[int, int], list[int]] = {}
+        for mi in range(c.lists[self.mesh_list].count):
+            sl, sids = g.inline_array(self.mesh_list, mi, 0)
+            mats = self._mesh_materials(mi)
+            nums = []
+            for si in sids:
+                blocks = []
+                bl, bids = g.inline_array(sl, si, 0x28)
+                for b in bids:
+                    if c.lists[bl].cls.name != "PDataBlock":
+                        raise ValueError(f"segment {si}: vertex data in a {c.lists[bl].cls.name}")
+                    stl, stids = g.inline_array(bl, b, 0x08)
+                    streams = []
+                    for s in stids:
+                        sem = g.user_value(g.pointer(stl, s, 4)) or f"stream{s}"
+                        streams.append(Stream(sem, g.u8(stl, s, 8), g.u32(stl, s, 0)))
+                    blocks.append(Block(bl, b, g.obj_addr(bl, b), g.u32(bl, b, 0), g.u32(bl, b, 4), g.u32(bl, b, 0x30),
+                                        g.u32(bl, b, 0x38), streams))
+                    block_users.setdefault((bl, b), []).append(len(self.segments))
+                seen: dict[str, int] = {}
+                for b in blocks:
+                    for s in b.streams:
+                        n = seen.get(s.key, 0)
+                        seen[s.key] = n + 1
+                        if n:
+                            s.key = f"{s.key}{n}"
+                ib = g.obj_addr(sl, si) + 0x30
+                imin, imax, icount = struct.unpack_from("<3I", data, ib)
+                ioff, ibytes = struct.unpack_from("<I", data, ib + 0x2C)[0], struct.unpack_from("<I", data, ib + 0x34)[0]
+                mat = g.u32(sl, si, 0)
+                seg = Segment(len(self.segments), sl, si, mi, mat, mats[mat] if mat < len(mats) else f"material{mat}",
+                              blocks, ib, icount, ibytes // icount if icount else 2, imin, imax, ioff, ibytes)
+                if g.i32(sl, si, 0x10) != 2:
+                    seg.editable, seg.why = False, f"primitive type {g.i32(sl, si, 0x10)}"
+                elif "Vertex" not in seg.keys:
+                    seg.editable, seg.why = False, "no positions"
+                nums.append(seg.number)
+                self.segments.append(seg)
+            self.meshes.append(nums)
+        for users in block_users.values():
+            if len(users) > 1:
+                for u in users:
+                    self.segments[u].editable, self.segments[u].why = False, "shares a vertex block"
+        # meshes an animation modifier refers to (morph targets)
+        driven = set()
+        for f in c.fixups["pointer"]:
+            if f.dest_list == self.mesh_list and c.lists[f.list_index].cls.name.startswith("PModifier"):
+                driven.add(f.dest_object)
+        for mi in driven:
+            for n in self.meshes[mi]:
+                if self.segments[n].editable:
+                    self.segments[n].editable, self.segments[n].why = False, "animated (modifier)"
+        self.instances: list[Instance] = []
+        il = lists.get("PMeshInstance", [None])[0]
+        if il is not None:
+            for ii in range(c.lists[il].count):
+                m = g.pointer(il, ii, 0)
+                b = g.pointer(il, ii, 0x1C)
+                baddr = g.obj_addr(b.dest_list, b.dest_object) if b is not None and b.dest_list is not None else None
+                self.instances.append(Instance(ii, m.dest_object if m is not None else -1, baddr, g.i32(il, ii, 0x4C)))
+        drawn = {inst.mesh for inst in self.instances}
+        for mi, nums in enumerate(self.meshes):
+            if mi not in drawn:
+                for n in nums:
+                    if self.segments[n].editable:
+                        self.segments[n].editable, self.segments[n].why = False, "no instance draws it (a morph target?)"
+
+    # ---- names
+    def _material_names(self) -> dict[tuple[int, int], str]:
+        g, c = self.g, self.c
+        refs = {}
+        for li in g.lists_by_class.get("PAssetReference", []):
+            for oi in range(c.lists[li].count):
+                f = g.pointer(li, oi, 0x1C)
+                if f is not None and f.dest_list is not None:
+                    refs[(f.dest_list, f.dest_object)] = g.string(li, oi).split("#", 1)[-1]
+        return refs
+
+    def _mesh_materials(self, mi: int) -> list[str]:
+        slots = self.g.pointer_slots(self.mesh_list, mi, 0x30)
+        out = []
+        for slot, tl, to in slots:
+            while len(out) < slot:
+                out.append(f"material{len(out)}")
+            out.append(self.material_names.get((tl, to), f"material{slot}"))
+        return out
+
+    # ---- reading
+    def read(self, seg: Segment) -> Geo:
+        vb = self.c.vertex_buffer
+        streams: dict[str, list[tuple]] = {}
+        for b in seg.blocks:
+            for s in b.streams:
+                ch, norm = s.fmt
+                f = struct.Struct(f"<{s.comps}{ch}")
+                vals = [f.unpack_from(self.d, vb + b.vb + s.offset + i * b.stride) for i in range(b.count)]
+                if norm:
+                    vals = [tuple(x / norm for x in v) for v in vals]
+                streams[s.key] = vals
+        fmt = "H" if seg.isize == 2 else "I"
+        idx = list(struct.unpack_from(f"<{seg.icount}{fmt}", self.d, self.c.index_buffer + seg.ioff))
+        return Geo(streams, idx)
+
+    def positions(self, seg: Segment) -> list[tuple]:
+        return [p[:3] for p in self.read(seg).streams["Vertex"]]
+
+    # ---- writing
+    def rebuild(self, edits: dict[int, Geo]) -> bytes:
+        """The file with the segments in `edits` (by number) replaced; everything else kept."""
+        d, c = self.d, self.c
+        head = bytearray(d[:c.buffers_start])
+        old_ib = d[c.index_buffer: c.index_buffer + c.h["index_buffer_size"]]
+        old_vb = d[c.vertex_buffer: c.vertex_buffer + c.h["vertex_buffer_size"]]
+        tail = d[c.vertex_buffer + c.h["vertex_buffer_size"]:]
+        new_block: dict[int, bytes] = {}           # block file address -> its new bytes
+        new_index: dict[int, tuple[bytes, int, int, int]] = {}   # segment number -> (bytes, count, min, max)
+        for n, geo in edits.items():
+            seg = self.segments[n]
+            if not seg.editable:
+                raise ValueError(f"segment {n} cannot be edited ({seg.why})")
+            nv = len(geo.streams["Vertex"])
+            if nv == 0:                   # emptied: one vertex and no triangles (the game has segments like that)
+                geo = Geo({k: v[:1] for k, v in self.read(seg).streams.items()}, [])
+                nv = 1
+            if seg.isize == 2 and nv > 0xFFFF:
+                raise ValueError(f"segment {n}: {nv} vertices, at most 65535 with 16-bit indices")
+            if (geo.indices and max(geo.indices) >= nv) or len(geo.indices) % 3:
+                raise ValueError(f"segment {n}: bad triangle list")
+            for b in seg.blocks:
+                buf = bytearray(b.stride * nv)
+                for s in b.streams:
+                    vals = geo.streams.get(s.key)
+                    if vals is None or len(vals) != nv:
+                        raise ValueError(f"segment {n}: stream {s.key} missing or of the wrong length")
+                    ch, norm = s.fmt
+                    f = struct.Struct(f"<{s.comps}{ch}")
+                    for i, v in enumerate(vals):
+                        v = tuple(v[:s.comps]) + (0.0,) * (s.comps - len(v))
+                        if norm:
+                            v = tuple(round(max(-1.0 if ch in "hb" else 0.0, min(1.0, x)) * norm) for x in v)
+                        elif ch not in "fe":
+                            v = tuple(int(x) for x in v)
+                        f.pack_into(buf, s.offset + i * b.stride, *v)
+                new_block[b.addr] = bytes(buf)
+            fmt = "H" if seg.isize == 2 else "I"
+            new_index[n] = (struct.pack(f"<{len(geo.indices)}{fmt}", *geo.indices), len(geo.indices),
+                            min(geo.indices, default=0), max(geo.indices, default=0))
+        # the index buffer, in the old order, old gaps kept
+        segs = sorted(self.segments, key=lambda s: s.ioff)
+        ib = bytearray()
+        prev_end = 0
+        for s in segs:
+            gap = old_ib[prev_end:s.ioff] if s.ioff >= prev_end else b""
+            prev_end = max(prev_end, s.ioff + s.ibytes)
+            ib += gap
+            off = len(ib)
+            if s.number in new_index:
+                data, cnt, mn, mx = new_index[s.number]
+                if data == old_ib[s.ioff: s.ioff + s.ibytes]:
+                    mn, mx = s.imin, s.imax      # the same triangles: keep the file's (a few are not the indices')
+                struct.pack_into("<3I", head, s.ib_addr, mn, mx, cnt)
+                struct.pack_into("<I", head, s.ib_addr + 0x34, len(data))
+            else:
+                data = old_ib[s.ioff: s.ioff + s.ibytes]
+            struct.pack_into("<I", head, s.ib_addr + 0x2C, off)
+            ib += data
+        ib += old_ib[prev_end:]
+        # the vertex buffer
+        blocks = sorted((b for s in self.segments for b in s.blocks), key=lambda b: b.vb)
+        vb = bytearray()
+        prev_end = 0
+        for b in blocks:
+            gap = old_vb[prev_end:b.vb] if b.vb >= prev_end else b""
+            prev_end = max(prev_end, b.vb + b.size)
+            vb += gap
+            off = len(vb)
+            if b.addr in new_block:
+                data = new_block[b.addr]
+                struct.pack_into("<I", head, b.addr + 4, len(data) // b.stride)
+                struct.pack_into("<I", head, b.addr + 0x38, len(data))
+            else:
+                data = old_vb[b.vb: b.vb + b.size]
+            struct.pack_into("<I", head, b.addr + 0x30, off)
+            vb += data
+        vb += old_vb[prev_end:]
+        # bounds of the instances of edited meshes
+        edited_meshes = {self.segments[n].mesh for n in edits}
+        for inst in self.instances:
+            if inst.mesh in edited_meshes and inst.bounds_addr is not None:
+                pts = []
+                for n in self.meshes[inst.mesh]:
+                    pts += [p[:3] for p in edits[n].streams["Vertex"]] if n in edits else self.positions(self.segments[n])
+                lo = [min(p[k] for p in pts) for k in range(3)]
+                hi = [max(p[k] for p in pts) for k in range(3)]
+                struct.pack_into("<3f", head, inst.bounds_addr, *lo)
+                struct.pack_into("<3f", head, inst.bounds_addr + 0x10, *(h - l for h, l in zip(hi, lo)))
+        for name, size in (("index_buffer_size", len(ib)), ("vertex_buffer_size", len(vb))):
+            struct.pack_into("<I", head, 4 * HEADER_FIELDS.index(name), size)
+        return bytes(head) + bytes(ib) + bytes(vb) + tail
+
+
+# ================================================================ tangents
+def tangents(pos: list, nrm: list, uv: list, idx: list[int]) -> tuple[list, list]:
+    """Per-vertex tangent and binormal (Lengyel's method, Gram-Schmidt against the normal)."""
+    n = len(pos)
+    t1 = [[0.0, 0.0, 0.0] for _ in range(n)]
+    t2 = [[0.0, 0.0, 0.0] for _ in range(n)]
+    for k in range(0, len(idx) - 2, 3):
+        a, b, c = idx[k], idx[k + 1], idx[k + 2]
+        e1 = [pos[b][i] - pos[a][i] for i in range(3)]
+        e2 = [pos[c][i] - pos[a][i] for i in range(3)]
+        du1, dv1 = uv[b][0] - uv[a][0], uv[b][1] - uv[a][1]
+        du2, dv2 = uv[c][0] - uv[a][0], uv[c][1] - uv[a][1]
+        r = du1 * dv2 - du2 * dv1
+        if abs(r) < 1e-12:
+            continue
+        r = 1.0 / r
+        sd = [(dv2 * e1[i] - dv1 * e2[i]) * r for i in range(3)]
+        td = [(du1 * e2[i] - du2 * e1[i]) * r for i in range(3)]
+        for v in (a, b, c):
+            for i in range(3):
+                t1[v][i] += sd[i]
+                t2[v][i] += td[i]
+    tan, bin_ = [], []
+    for v in range(n):
+        nv = _unit(nrm[v][:3]) if nrm else (0.0, 1.0, 0.0)
+        t = t1[v]
+        dot = sum(t[i] * nv[i] for i in range(3))
+        t = _unit([t[i] - nv[i] * dot for i in range(3)])
+        if t == (0.0, 0.0, 0.0):
+            t = _unit(_any_perp(nv))
+        b = _cross(nv, t)
+        if sum(b[i] * t2[v][i] for i in range(3)) < 0:
+            b = tuple(-x for x in b)
+        tan.append(t)
+        bin_.append(b)
+    return tan, bin_
+
+
+def _unit(v) -> tuple:
+    ln = math.sqrt(sum(x * x for x in v))
+    return tuple(x / ln for x in v) if ln > 1e-12 else (0.0, 0.0, 0.0)
+
+
+def _cross(a, b) -> tuple:
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _any_perp(n) -> tuple:
+    return _cross(n, (1.0, 0.0, 0.0)) if abs(n[0]) < 0.9 else _cross(n, (0.0, 1.0, 0.0))
+
+
+# ================================================================ glTF
+FLOAT, UBYTE, USHORT, UINT = 5126, 5121, 5123, 5125
+_CT = {5120: ("b", 127.0), 5121: ("B", 255.0), 5122: ("h", 32767.0), 5123: ("H", 65535.0), 5125: ("I", None),
+       5126: ("f", None)}
+_NC = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
+ATTRS = (("Vertex", "POSITION", 3), ("Normal", "NORMAL", 3), ("ST", "TEXCOORD_0", 2), ("ST1", "TEXCOORD_1", 2),
+         ("Color", "COLOR_0", 4))
+
+
+def to_glb(mm: MapModel, raise_by: float = 0.0, everything: bool = False) -> bytes:
+    """The map's segments as a glTF binary in game units (see the module notes)."""
+    bin_ = bytearray()
+    views, accessors, meshes, nodes, materials, mat_index = [], [], [], [], [], {}
+
+    def add(vals: list[tuple], gl_type: str, ct: int, target: int, minmax: bool = False) -> int:
+        while len(bin_) % 4:
+            bin_.append(0)
+        n = _NC[gl_type]
+        ch = "f" if ct == FLOAT else ("H" if ct == USHORT else "I")
+        flat = [x for v in vals for x in v[:n]] if n > 1 else list(vals)
+        data = struct.pack(f"<{len(flat)}{ch}", *flat)
+        views.append({"buffer": 0, "byteOffset": len(bin_), "byteLength": len(data), "target": target})
+        bin_.extend(data)
+        acc = {"bufferView": len(views) - 1, "componentType": ct, "count": len(vals), "type": gl_type}
+        if minmax:
+            acc["min"] = [min(v[i] for v in vals) for i in range(n)]
+            acc["max"] = [max(v[i] for v in vals) for i in range(n)]
+        accessors.append(acc)
+        return len(accessors) - 1
+
+    for seg in mm.segments:
+        if not seg.editable and not everything:
+            continue
+        geo = mm.read(seg)
+        attrs = {}
+        for key, name, n in ATTRS:
+            if key not in geo.streams:
+                continue
+            vals = geo.streams[key]
+            if key == "Vertex":
+                vals = [(x, y + raise_by, z) for x, y, z in (to_gltf(p) for p in vals)]
+            elif key == "Normal":
+                vals = [_unit((-v[0], v[1], v[2])) if any(v[:3]) else (0.0, 1.0, 0.0) for v in vals]
+            elif key == "Color":
+                vals = [tuple(v[:4]) + (1.0,) * (4 - len(v)) for v in vals]
+            attrs[name] = add(vals, {2: "VEC2", 3: "VEC3", 4: "VEC4"}[n], FLOAT, 34962, minmax=key == "Vertex")
+        if "POSITION" not in attrs:
+            continue
+        if seg.material_name not in mat_index:
+            mat_index[seg.material_name] = len(materials)
+            materials.append({"name": seg.material_name, "doubleSided": True,
+                              "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.9}})
+        prim = {"attributes": attrs, "indices": add(flip_winding(geo.indices), "SCALAR", UINT, 34963), "mode": 4,
+                "material": mat_index[seg.material_name]}
+        meshes.append({"name": f"s{seg.number:03d}", "primitives": [prim]})
+        nodes.append({"name": f"s{seg.number:03d} {seg.material_name}"[:63], "mesh": len(meshes) - 1,
+                      "extras": {"ffxo_segment": seg.number if seg.editable else -1, "ffxo_mesh": seg.mesh,
+                                 **({} if seg.editable else {"ffxo_not_editable": seg.why})}})
+    gltf = {"asset": {"version": "2.0", "generator": "FFXO tools/maps/geometry.py"},
+            "scene": 0, "scenes": [{"nodes": list(range(len(nodes)))}], "nodes": nodes, "meshes": meshes,
+            "materials": materials, "accessors": accessors, "bufferViews": views,
+            "buffers": [{"byteLength": len(bin_)}]}
+    js = json.dumps(gltf, separators=(",", ":")).encode()
+    js += b" " * (-len(js) % 4)
+    bin_ += b"\0" * (-len(bin_) % 4)
+    return (struct.pack("<4sII", b"glTF", 2, 12 + 8 + len(js) + 8 + len(bin_)) + struct.pack("<I4s", len(js), b"JSON")
+            + js + struct.pack("<I4s", len(bin_), b"BIN\0") + bytes(bin_))
+
+
+@dataclass
+class GlbMesh:
+    name: str
+    segment: int | None
+    attrs: dict[str, list[tuple]]      # glTF attribute name -> values (world space, game units for POSITION)
+    indices: list[int]
+
+
+def read_glb(data: bytes) -> list[GlbMesh]:
+    """The mesh nodes of a glTF binary (as Blender exports it), node transforms applied."""
+    magic, _ver, _total = struct.unpack_from("<4sII", data, 0)
+    if magic != b"glTF":
+        raise ValueError("not a glTF binary")
+    p, js, bin_ = 12, None, b""
+    while p < len(data):
+        n, kind = struct.unpack_from("<I4s", data, p)
+        chunk = data[p + 8: p + 8 + n]
+        if kind == b"JSON":
+            js = json.loads(chunk)
+        elif kind == b"BIN\0":
+            bin_ = chunk
+        p += 8 + n
+    if js is None:
+        raise ValueError("no JSON chunk")
+
+    def accessor(i: int) -> list:
+        a = js["accessors"][i]
+        v = js["bufferViews"][a["bufferView"]]
+        ch, norm = _CT[a["componentType"]]
+        n = _NC[a["type"]]
+        size = struct.calcsize(ch)
+        stride = v.get("byteStride") or size * n
+        base = v.get("byteOffset", 0) + a.get("byteOffset", 0)
+        f = struct.Struct(f"<{n}{ch}")
+        out = [f.unpack_from(bin_, base + k * stride) for k in range(a["count"])]
+        if norm and (a.get("normalized") or a["componentType"] != 5126):
+            if a.get("normalized") or a["type"] != "SCALAR":
+                out = [tuple(x / norm for x in t) for t in out]
+        return [t[0] for t in out] if n == 1 else out
+
+    out: list[GlbMesh] = []
+    nodes = js.get("nodes", [])
+
+    def walk(ni: int, parent: list[float]) -> None:
+        node = nodes[ni]
+        m = _mat_mul(parent, _node_matrix(node))
+        if "mesh" in node:
+            mesh = js["meshes"][node["mesh"]]
+            attrs: dict[str, list] = {}
+            indices: list[int] = []
+            for prim in mesh["primitives"]:
+                if prim.get("mode", 4) != 4:
+                    continue
+                pa = {k: accessor(v) for k, v in prim["attributes"].items()}
+                base = len(attrs.get("POSITION", []))
+                count = len(pa["POSITION"])
+                idx = accessor(prim["indices"]) if "indices" in prim else list(range(count))
+                for k in set(attrs) | set(pa):
+                    prev = attrs.setdefault(k, [None] * base)
+                    prev += pa.get(k, [None] * count)
+                indices += [base + i for i in idx]
+            pos = [_xform(m, p, 1.0) for p in attrs.get("POSITION", [])]
+            attrs["POSITION"] = pos
+            if "NORMAL" in attrs:
+                nm = _normal_matrix(m)
+                attrs["NORMAL"] = [_unit(_xform(nm, n, 0.0)) if n is not None else None for n in attrs["NORMAL"]]
+            extras = node.get("extras") or {}
+            seg = extras.get("ffxo_segment")
+            if seg is None:
+                mm = re.match(r"s(\d+)\b", node.get("name", ""))
+                seg = int(mm.group(1)) if mm else None
+            out.append(GlbMesh(node.get("name", ""), seg if seg is None else int(seg), attrs, indices))
+        for k in node.get("children", []):
+            walk(k, m)
+
+    scene = js.get("scenes", [{}])[js.get("scene", 0)] if js.get("scenes") else {"nodes": list(range(len(nodes)))}
+    for ni in scene.get("nodes", []):
+        walk(ni, _IDENT)
+    return out
+
+
+_IDENT = [1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0]
+
+
+def _node_matrix(node: dict) -> list[float]:
+    if "matrix" in node:
+        return [float(x) for x in node["matrix"]]
+    t = node.get("translation", [0, 0, 0])
+    x, y, z, w = node.get("rotation", [0, 0, 0, 1])
+    s = node.get("scale", [1, 1, 1])
+    r = [1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w),
+         2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w),
+         2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)]
+    return [r[0] * s[0], r[1] * s[0], r[2] * s[0], 0, r[3] * s[1], r[4] * s[1], r[5] * s[1], 0,
+            r[6] * s[2], r[7] * s[2], r[8] * s[2], 0, t[0], t[1], t[2], 1]
+
+
+def _mat_mul(a: list[float], b: list[float]) -> list[float]:
+    return [sum(a[k * 4 + r] * b[c * 4 + k] for k in range(4)) for c in range(4) for r in range(4)]
+
+
+def _xform(m: list[float], p, w: float) -> tuple:
+    return tuple(m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r] * w for r in range(3))
+
+
+def _normal_matrix(m: list[float]) -> list[float]:
+    """Inverse transpose of the upper 3x3 (column-major, as a 4x4)."""
+    a = [[m[c * 4 + r] for c in range(3)] for r in range(3)]
+    det = (a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+           + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]))
+    if abs(det) < 1e-12:
+        return _IDENT
+    inv = [[(a[(j + 1) % 3][(i + 1) % 3] * a[(j + 2) % 3][(i + 2) % 3]
+             - a[(j + 1) % 3][(i + 2) % 3] * a[(j + 2) % 3][(i + 1) % 3]) / det for j in range(3)] for i in range(3)]
+    # inverse transpose: element (r, c) = inv[c][r]
+    out = [0.0] * 16
+    for r in range(3):
+        for c in range(3):
+            out[c * 4 + r] = inv[c][r]
+    out[15] = 1.0
+    return out
+
+
+# ================================================================ glTF -> edits
+def _canon(tri: tuple) -> tuple:
+    i = tri.index(min(tri))
+    return tri[i:] + tri[:i]
+
+
+def same_surface(opos: list, ouv: list | None, oidx: list[int], pos: list, uv: list | None, idx: list[int],
+                 eps: float = 1e-3) -> bool:
+    """True if the triangles (pos, uv, idx) are the original's in any vertex order, to within eps (map units, UV)."""
+    if len(idx) != len(oidx) or not pos:
+        return len(idx) == len(oidx) == 0
+    cell = max(eps * 4, 1e-6)
+    grid: dict[tuple, list[int]] = {}
+    for i, p in enumerate(opos):
+        grid.setdefault(tuple(int(math.floor(x / cell)) for x in p[:3]), []).append(i)
+    use_uv = uv is not None and ouv is not None
+
+    def match(p, u) -> int | None:
+        """The original vertex this one is (within eps; the nearest UV among those): both sides go through it, so
+        the original's own near-duplicates get one label."""
+        c = [int(math.floor(x / cell)) for x in p[:3]]
+        cands = [i for dx in (-1, 0, 1) for dy in (-1, 0, 1) for dz in (-1, 0, 1)
+                 for i in grid.get((c[0] + dx, c[1] + dy, c[2] + dz), ())
+                 if sum((a - b) ** 2 for a, b in zip(p[:3], opos[i][:3])) <= eps * eps]
+        if not cands:
+            return None
+        if use_uv and u is not None:
+            best = min(cands, key=lambda i: ((ouv[i][0] - u[0]) ** 2 + (ouv[i][1] - u[1]) ** 2, i))
+            if abs(ouv[best][0] - u[0]) > eps or abs(ouv[best][1] - u[1]) > eps:
+                return None
+            return best
+        return min(cands)
+
+    m = [match(p, uv[j] if use_uv else None) for j, p in enumerate(pos)]
+    if None in m:
+        return False
+    rep = [match(p, ouv[i] if use_uv else None) for i, p in enumerate(opos)]
+    new = sorted(_canon(tuple(m[v] for v in idx[k:k + 3])) for k in range(0, len(idx) - 2, 3))
+    old = sorted(_canon(tuple(rep[v] for v in oidx[k:k + 3])) for k in range(0, len(oidx) - 2, 3))
+    return new == old
+
+
+def edits_from_glb(mm: MapModel, meshes: list[GlbMesh], log=print) -> dict[int, Geo]:
+    """The segments that the glTF file changes, as Geo in map space. A segment the file leaves out is left as it is;
+    one whose node is there with no triangles is emptied."""
+    by_seg: dict[int, list[GlbMesh]] = {}
+    for m in meshes:
+        if m.segment is None:
+            log(f"  {m.name!r}: no ffxo_segment and no s<number> name; left out (join new geometry into a segment's "
+                f"object to give it that segment's material)")
+            continue
+        if m.segment < 0:
+            continue
+        if not 0 <= m.segment < len(mm.segments):
+            log(f"  {m.name!r}: there is no segment {m.segment}; left out")
+            continue
+        by_seg.setdefault(m.segment, []).append(m)
+    edits: dict[int, Geo] = {}
+    for n, parts in sorted(by_seg.items()):
+        seg = mm.segments[n]
+        if not seg.editable:
+            log(f"  segment {n}: cannot be edited ({seg.why}); left as it is")
+            continue
+        attrs: dict[str, list] = {}
+        idx: list[int] = []
+        for p in parts:
+            base = len(attrs.get("POSITION", []))
+            cnt = len(p.attrs.get("POSITION", []))
+            for k in set(attrs) | set(p.attrs):
+                attrs.setdefault(k, [None] * base).extend(p.attrs.get(k, [None] * cnt))
+            idx += [base + i for i in p.indices]
+        pos = [from_gltf(p) for p in attrs.get("POSITION", [])]
+        if "NORMAL" in attrs:
+            attrs["NORMAL"] = [(-v[0], v[1], v[2]) if v is not None else None for v in attrs["NORMAL"]]
+        idx = flip_winding(idx)
+        orig = mm.read(seg)
+        opos = [v[:3] for v in orig.streams["Vertex"]]
+        ouv = orig.streams.get("ST")
+        uv = attrs.get("TEXCOORD_0")
+        if same_surface(opos, ouv, orig.indices, pos, uv, idx):
+            continue
+        edits[n] = _geo_for(seg, orig, pos, attrs, idx)
+    return edits
+
+
+def _geo_for(seg: Segment, orig: Geo, pos: list, attrs: dict, idx: list[int]) -> Geo:
+    nv = len(pos)
+    opos = [v[:3] for v in orig.streams["Vertex"]]
+    near = _nearest(opos, pos)
+    streams: dict[str, list[tuple]] = {}
+    gl = {"Normal": "NORMAL", "ST": "TEXCOORD_0", "ST1": "TEXCOORD_1", "Color": "COLOR_0"}
+    for key in seg.keys:
+        ov = orig.streams[key]
+        if key == "Vertex":
+            w = ov[0][3:] if len(ov[0]) > 3 else ()
+            streams[key] = [tuple(p) + tuple(w) for p in pos]
+        elif key in gl:
+            got = attrs.get(gl[key])
+            comps = len(ov[0])
+            vals = []
+            for i in range(nv):
+                g = got[i] if got and got[i] is not None else None
+                if g is None:
+                    vals.append(ov[near[i]])
+                else:
+                    g = tuple(g[:comps]) + tuple(ov[near[i]][len(g):comps])
+                    if key == "Color":         # the game's colours are 8-bit (k / 255); Blender's come back near them
+                        g = tuple(round(max(0.0, min(1.0, x)) * 255) / 255 for x in g)
+                    vals.append(g)
+            streams[key] = vals
+    for key in seg.keys:
+        if key in streams:
+            continue
+        m = re.fullmatch(r"(Tangent|Binormal)(\d*)", key)
+        if m:
+            uvkey = "ST" + m.group(2)
+            uvs = streams.get(uvkey) or streams.get("ST") or [(0.0, 0.0)] * nv
+            t, b = tangents(pos, streams.get("Normal"), uvs, idx)
+            comps = len(orig.streams[key][0])
+            src = t if m.group(1) == "Tangent" else b
+            streams[key] = [tuple(v) + (0.0,) * (comps - 3) for v in src]
+        else:
+            streams[key] = [orig.streams[key][near[i]] for i in range(nv)]
+    return Geo(streams, idx)
+
+
+def _nearest(src: list, dst: list) -> list[int]:
+    """For each point of dst, the index of the nearest point of src (grid search)."""
+    if not src:
+        return [0] * len(dst)
+    lo = [min(p[k] for p in src) for k in range(3)]
+    hi = [max(p[k] for p in src) for k in range(3)]
+    cell = max(max(h - l for h, l in zip(hi, lo)) / max(1.0, len(src) ** (1 / 3)), 1e-6)
+    grid: dict[tuple, list[int]] = {}
+    for i, p in enumerate(src):
+        grid.setdefault(tuple(int((p[k] - lo[k]) // cell) for k in range(3)), []).append(i)
+    out = []
+    for q in dst:
+        c = tuple(int((q[k] - lo[k]) // cell) for k in range(3))
+        best, bd, r = 0, float("inf"), 0
+        while True:
+            for dx in range(-r, r + 1):
+                for dy in range(-r, r + 1):
+                    for dz in range(-r, r + 1):
+                        if max(abs(dx), abs(dy), abs(dz)) != r:
+                            continue
+                        for i in grid.get((c[0] + dx, c[1] + dy, c[2] + dz), ()):
+                            p = src[i]
+                            dd = (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2
+                            if dd < bd:
+                                best, bd = i, dd
+            if bd < float("inf") and (r * cell) ** 2 >= bd or r > 64:
+                break
+            r += 1
+        out.append(best)
+    return out
+
+
+def build(map_spec: str, glb: Path, log=print) -> tuple[str, bytes, dict[int, Geo]]:
+    """(archive path, the map's model with the glTF file's edits, the edits)."""
+    path, d = load(map_spec)
+    mm = MapModel(path, d)
+    edits = edits_from_glb(mm, read_glb(glb.read_bytes()), log)
+    return path, mm.rebuild(edits), edits
+
+
+# ================================================================ commands
+def cmd_info(a) -> None:
+    path, d = load(a.map)
+    mm = MapModel(path, d)
+    print(f"{path}: {len(d)} bytes; {len(mm.instances)} instances, {len(mm.meshes)} meshes, {len(mm.segments)} "
+          f"segments ({sum(s.editable for s in mm.segments)} editable), {sum(s.vcount for s in mm.segments)} vertices, "
+          f"{sum(s.icount for s in mm.segments) // 3} triangles")
+    for inst in mm.instances:
+        print(f"  instance {inst.index:3d}: mesh {inst.mesh:3d} kind {inst.kind}, segments {mm.meshes[inst.mesh]}")
+    for s in mm.segments:
+        print(f"  segment {s.number:3d}: mesh {s.mesh:3d} {s.material_name:28s} {s.vcount:6d} vertices "
+              f"{s.icount // 3:6d} triangles  {' '.join(s.keys)}{'' if s.editable else '  (not editable: ' + s.why + ')'}")
+
+
+def cmd_export(a) -> None:
+    path, d = load(a.map)
+    mm = MapModel(path, d)
+    data = to_glb(mm, a.raise_by, a.all)
+    Path(a.out).write_bytes(data)
+    n = sum(1 for s in mm.segments if s.editable or a.all)
+    print(f"{a.out}: {n} segments of {path} ({len(data)} bytes), game units, Y up"
+          + (f", raised {a.raise_by:g}" if a.raise_by else ""))
+
+
+def cmd_roundtrip(a) -> None:
+    maps = a.maps or all_models()
+    bad = 0
+    stats = {"maps": 0, "segments": 0, "editable": 0, "bounds_ok": 0, "bounds": 0, "no meshes": 0}
+    for name in maps:
+        path, d = load(name)
+        try:
+            mm = MapModel(path, d)
+        except KeyError as e:
+            if e.args == ("PMesh",):
+                stats["no meshes"] += 1
+                continue
+            raise
+        try:
+            same = mm.rebuild({}) == d
+            # every editable segment written again from its own data must give the same file
+            full = {s.number: mm.read(s) for s in mm.segments if s.editable}
+            if full:
+                again = mm.rebuild(full)
+                same_full = again == d
+            else:
+                same_full = True
+            # bounds as the rebuild computes them, against the file's
+            for inst in mm.instances:
+                if inst.bounds_addr is None or inst.mesh < 0:
+                    continue
+                pts = [p for n in mm.meshes[inst.mesh] for p in mm.positions(mm.segments[n])]
+                if not pts:
+                    continue
+                lo = [min(p[k] for p in pts) for k in range(3)]
+                stored = struct.unpack_from("<3f", d, inst.bounds_addr)
+                stats["bounds"] += 1
+                stats["bounds_ok"] += all(abs(x - y) <= 1e-3 * max(1, abs(y)) for x, y in zip(lo, stored))
+        except Exception as e:  # noqa: BLE001
+            print(f"{name}: {e}")
+            bad += 1
+            continue
+        stats["maps"] += 1
+        stats["segments"] += len(mm.segments)
+        stats["editable"] += sum(s.editable for s in mm.segments)
+        if not (same and same_full):
+            bad += 1
+            print(f"{name}: differs (as is: {same}, every segment rewritten: {same_full})")
+        elif a.verbose:
+            print(f"{name}: same")
+    print(f"{stats['maps']} models ({stats['no meshes']} more have no meshes), {stats['segments']} segments "
+          f"({stats['editable']} editable); bounds equal to the "
+          f"vertices' extents in {stats['bounds_ok']} of {stats['bounds']} instances; {bad} problems")
+    sys.exit(1 if bad else 0)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--vbf", type=Path, default=vpa.DEFAULT_VBF)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("info")
+    p.add_argument("map")
+    p = sub.add_parser("export")
+    p.add_argument("map")
+    p.add_argument("out")
+    p.add_argument("--raise", dest="raise_by", type=float, default=0.0, help="move everything up by N game units")
+    p.add_argument("--all", action="store_true", help="also the segments that cannot be edited (as reference)")
+    p = sub.add_parser("roundtrip")
+    p.add_argument("maps", nargs="*")
+    p.add_argument("-v", "--verbose", action="store_true")
+    a = ap.parse_args()
+    vpa._vbf_path = a.vbf
+    {"info": cmd_info, "export": cmd_export, "roundtrip": cmd_roundtrip}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    main()

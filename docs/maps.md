@@ -814,10 +814,93 @@ In Blender: `ffxo_contents` = `equipment 2` or `equipment tidus weapon 2 0x801E`
   byte for byte the same (`chests.json` too: no `piece` for a chest without our equipment). The C# takes the old path
   when there is no `piece`.
 
-## Next (C2)
+## Geometry of its own (C3, first part)
+
+Status: built 2026-12-09; **tried in game 2026-12-10: works** (results below). Code:
+[tools/maps/geometry.py](../tools/maps/geometry.py), [tools/maps/location.py](../tools/maps/location.py) ("geometry"),
+[tools/blender/ffxo_entities.py](../tools/blender/ffxo_entities.py) (collection "ffxo geometry"). Plan milestone C3,
+option (a): new geometry in the game's own format, drawn by its own shaders.
+
+**What a field's HD geometry is.** One PhyreEngine cluster per map,
+`ffx_data/gamedata/ps3data/map/<area>/<map>/mdl/d3d11/<map>.dae.phyre` (Calm Lands: `nagi/nagi00`, 12 MB), with its
+textures beside it (`tex/`, `fp/tex/`; their names are PS2 texture pages). The cluster format is the characters' one
+(docs/re/character-assets.md; reader tools/phyre/phyre.py). In it:
+- **Instances** (`PMeshInstance`, 45 in nagi00) draw **meshes** (`PMesh`, 61), each made of **segments**
+  (`PMeshSegment`, 198): one material each, triangle lists.
+- A segment's vertices are in **vertex blocks** (`PDataBlock`: stride, count, offset and size in the file's vertex
+  buffer, and streams: `Vertex`, `Normal`, `ST` (UV), `Tangent`, `Binormal`, `Color`; 26 segments have a second UV set
+  with its own tangents). Its indices are 16-bit, in the file's index buffer (offset, count, size, lowest and highest
+  index in the segment's `PIndexDataBlockD3D11`). The blocks and index lists sit back to back in file order.
+- Vertices are already in **map space**: each instance's bounds (`PMeshInstanceBounds`, min and size) are exactly
+  its vertices' extents (all 8,860 instances of the 357 models agree). **Map space = game space / 10, mirrored in x,
+  y up: map (x, y, z) = game (−x/10, −y/10, z/10).** Found by fitting nagi00's floor to the model: of the eight axis
+  signs only this one puts every sampled floor vertex within 3 game units of the visible ground (500 of 500).
+- Not editable (yet): meshes an animation modifier drives (`PModifierNetwork…`: 16 in nagi00, morphing, with their
+  16 target meshes that no instance draws), and vertex blocks shared by two segments (none seen). Of 30,459 segments
+  in all maps, 28,270 can be edited.
+
+**How a location gets its own.** `geometry.py` rebuilds the cluster keeping every object as it is: an edited segment
+gets new vertex blocks (same streams and strides, new counts, sizes and offsets) and a new index list; every other
+block and list keeps its bytes; the buffers are laid out again in the old order; the instances of edited meshes get new
+bounds; the header's buffer sizes are updated. Nothing else in the file refers to vertex or index counts. All 357
+models with meshes (25 more are empty) come back **byte for byte**, both as they are and with every editable segment
+rewritten from its own data (`geometry.py roundtrip`). The location serves the file like its floor ("Files of its own";
+the game opens it through the same `PStreamFile` hook while the scene is set up).
+
+**Making it:**
+1. Name a geometry file in the location: `"geometry": "geometry.glb"`.
+2. `blender -b -P tools/blender/ffxo_entities.py -- scene <location>`: the scene now also holds the collection
+   "ffxo geometry", one object per editable segment, named `s<number> <material>` (it is made from the game's map the
+   first time). It lines up with the floor and the entities (Z up, game units).
+3. Edit: move, reshape or delete faces; to add geometry, model it and join it (Ctrl+J) into the object whose material it
+   should have. UVs index that material's texture. Leaving an object out keeps its segment as the game's; an object
+   with no faces left empties it.
+4. `-- export <location>` writes the collection back (glTF; by hand: File › Export › glTF, +Y up, with custom
+   properties, UVs, normals and the active vertex colours), then `location.py build <location>`.
+
+`geometry.py export <map> <out.glb> [--raise N]` writes the same file without Blender (`--all` adds the segments that
+cannot be edited, for reference). Reading it back:
+- Each object finds its segment by `ffxo_segment` or by its name.
+- A segment whose triangles come back the same (positions and UVs within 0.001, in any vertex order) keeps its own
+  bytes. An untouched map exported from Blender rebuilds to the game's file byte for byte.
+- An edited segment takes its positions, normals, UVs and colours from the file. Colours are snapped to 1/255 (the
+  game's are 8-bit). Tangents and binormals are recomputed from the UVs; this method agrees with the game's on 99.5%
+  of the vertices. A stream the file lacks is taken from the original vertex nearest each new one.
+- Mirrored axes turn faces inside out, so the tool reverses each triangle's order on the way out and back.
+
+Limits: at most 65,535 vertices per segment (16-bit indices); new geometry needs one of the map's materials (no new
+materials or textures yet); the map's cameras, lights and effects are not moved with it; the floor is separate (C2).
+
+**Test location `calm_geometry`:** the Calm Lands agency map with its floor and all its editable geometry raised 20
+units (`vpa.py export … --raise 20`, `geometry.py export … --raise 20`), and a 15-unit box made in Blender on the ground
+30 units in front of entrance 0, joined into the ground segment under it (s079: 12 more triangles).
+
+### Test plan (needs the game)
+
+1. `files on`, then `warp calm_geometry 0`: the log shows `calm_geometry serves its own …/nagi00.dae.phyre`.
+2. The map draws; Tidus stands on the visible ground (not 20 units above it), with his shadow at his feet.
+3. The box stands in front of him.
+4. `warp nagi0000 0`: the game's own model (`game opens …/nagi00.dae.phyre`), the same view 20 units lower.
+
+### Results (2026-12-10, save 87, nothing saved)
+
+- **1 passes.** The location serves its own `nagi00.dae.phyre` during the scene set-up, with its floor.
+- **2 passes.** The whole map draws from the rebuilt file, with the game's textures, colours and lighting. Tidus
+  stands on the raised ground with his shadow under him, and walks on it (`where 0`: y −102.6, 20 units above the
+  game's ground there).
+- **3 passes.** The box stands where it was placed in Blender. With the 0–1 UVs given to each face it shows a flat
+  ochre part of the ground's texture. The map's fixed camera there looks straight at it, so only its front face shows.
+  The party walks through it, since the floor has no box.
+- **4 passes.** The plain map loads the game's model; ground, walls and colours look the same as in the location. The
+  only differences are the raise and the box. In the location the camera sits relatively lower, because the map's
+  cameras were not raised.
+
+## Next (C2, C3)
 
 - **Blender entities.** People (kind 1, lines of their own in any of the game's languages), exits (kind 2), save
   spheres and chests (in 101 of the 107 maps with chests; items, gil, key items and equipment) can be placed in
   Blender now, and an exit can lead into another mod location.
+- **Geometry (C3).** Next parts: textures of our own (decoding and writing `.dds.phyre`), new segments and materials
+  (new objects in the cluster, which needs a full cluster writer), the animated meshes, and cameras for a reshaped map.
 - **Unused host rooms.** The exe still has unused developer rooms (`test01`…`test39`, `sample01`, `camtest0`) that
   could host locations without sharing a real map's room.

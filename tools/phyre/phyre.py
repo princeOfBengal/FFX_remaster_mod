@@ -114,9 +114,10 @@ class Reader:
 
 
 class Cluster:
-    def __init__(self, path: str):
+    def __init__(self, path: str, data: bytes | None = None):
+        """The cluster in the file at `path`, or in `data` (then `path` only names it)."""
         self.path = path
-        d = self.d = open(path, "rb").read()
+        d = self.d = data if data is not None else open(path, "rb").read()
         if d[:4] != b"RYHP":
             raise ValueError(f"{path}: not a little-endian Phyre cluster (magic {d[:4]!r})")
         self.h = dict(zip(HEADER_FIELDS, struct.unpack_from("<21I", d, 0)))

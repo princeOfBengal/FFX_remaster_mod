@@ -6,6 +6,8 @@
 
 content/maps/<location>.json may name, beside it in content/maps/<location>/:
   "walkmesh": an OBJ floor      -> the map's mapout.vpa with that floor (tools/maps/vpa.py)
+  "geometry": a glTF binary     -> the map's HD model (.dae.phyre) with the segments the file changes
+                                    (tools/maps/geometry.py)
   "script":   an .atel listing   -> the source event's .ebp with the workers in the listing rebuilt (tools/maps/ebp.py)
   "entities": an entities.json   -> new workers for the entities (people placed in Blender) and their new lines
                                     (tools/maps/entities.py) and the event's lines file in each language with them
@@ -27,6 +29,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import ebp  # noqa: E402
 import entities  # noqa: E402
+import geometry  # noqa: E402
 import text  # noqa: E402
 import vpa  # noqa: E402
 
@@ -65,6 +68,25 @@ def build(loc: str) -> int:
         open_edges = sum(1 for t in g.tris for n in t[3:6] if n == vpa.NONE)
         print(f"{out.relative_to(ROOT)}: floor of {map_name} from {obj.name}: {len(g.verts)} vertices, "
               f"{len(g.tris)} triangles, {open_edges} open edges")
+        made += 1
+    if "geometry" in m:
+        map_name = m.get("map") or source[:6]
+        glb = own / m["geometry"]
+        notes: list[str] = []
+        try:
+            path, data, edits = geometry.build(map_name, glb, log=notes.append)
+        except ValueError as e:
+            print(f"location {loc}: {glb.name}: {e}")
+            return 1
+        out = out_root / path.lower()
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(data)
+        verts = sum(len(g.streams["Vertex"]) for g in edits.values())
+        tris = sum(len(g.indices) for g in edits.values()) // 3
+        print(f"{out.relative_to(ROOT)}: HD model of {map_name} from {glb.name}: {len(edits)} segments changed "
+              f"({verts} vertices, {tris} triangles)")
+        for n in notes:
+            print(n)
         made += 1
     if "script" in m or "entities" in m:
         path, d = ebp.load(source)
@@ -135,7 +157,7 @@ def build(loc: str) -> int:
                   f"{len(res.run_refs)} worker references computed at run time are left as they are")
         made += 1
     if not made:
-        print(f"location {loc}: nothing to build (no \"walkmesh\", \"script\" or \"entities\")")
+        print(f"location {loc}: nothing to build (no \"walkmesh\", \"geometry\", \"script\" or \"entities\")")
     return 0
 
 
@@ -153,7 +175,7 @@ def main() -> None:
         text.FHDEDIT = args.fhdedit
     if args.all:
         locs = [f.stem for f in sorted(MAPS.glob("*.json"))
-                if {"walkmesh", "script", "entities"} & json.loads(f.read_text(encoding="utf-8")).keys()]
+                if {"walkmesh", "geometry", "script", "entities"} & json.loads(f.read_text(encoding="utf-8")).keys()]
     elif args.location:
         locs = [args.location]
     else:
