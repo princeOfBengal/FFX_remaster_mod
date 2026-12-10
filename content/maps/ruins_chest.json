@@ -1,0 +1,6 @@
+{
+  "display": "Besaid (a chest whose flag was a plain variable)",
+  "source": "bsil0300",
+  "entities": "entities.json",
+  "note": "C2 test: a chest placed in Blender, made from the map's own chest, whose opened flag is a bit of a plain variable (v1), not of an array element. entities.json is ours and committed; the .blend (it holds the game's floor) and the build stay out of git."
+}

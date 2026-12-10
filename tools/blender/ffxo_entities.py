@@ -32,8 +32,10 @@ player crosses. Move, turn or stretch the object as a whole (or move those two v
 Its location is where the sphere stands. It is made from the source map's own save sphere (tools/maps/entities.py).
 
   ffxo_kind     = "chest"
-  ffxo_contents = "item 0x2000 2"    what it gives: "item <id> [count]", "gil <amount>" (hundreds, up to 25500) or
-                                     "key_item <id>" (ids in hex or decimal; 0x2000 is a Potion)
+  ffxo_contents = "item 0x2000 2"    what it gives: "item <id> [count]", "gil <amount>" (hundreds, up to 25500),
+                                     "key_item <id>" (ids in hex or decimal; 0x2000 is a Potion), "equipment <n>" (one
+                                     of the game's pieces, 0..85) or "equipment <character> <weapon|armor> <slots>
+                                     [<auto-ability>...]" (ours: "equipment tidus weapon 2 0x801E")
 A box with a nose towards its front (+Y, as a person's). It is made from the source map's own chest; the mod keeps
 whether it was opened by location and name, so renaming a chest makes it closed again.
 
@@ -128,6 +130,12 @@ def contents_text(e: dict) -> str:
         return f"item 0x{e['item']:04X} {e.get('count', 1)}"
     if "key_item" in e:
         return f"key_item 0x{e['key_item']:04X}"
+    if "equipment" in e:
+        v = e["equipment"]
+        if isinstance(v, int):
+            return f"equipment {v}"
+        return " ".join(["equipment", v["character"], v["type"], str(v.get("slots", 1)),
+                         *(f"0x{a:04X}" for a in v.get("abilities", []))])
     return f"gil {e.get('gil', 100)}"
 
 
@@ -139,10 +147,16 @@ def contents_fields(name: str, text: str) -> dict:
             return {"item": int(p[1], 0), **({"count": int(p[2], 0)} if len(p) == 3 else {})}
         if p and p[0] in ("gil", "key_item") and len(p) == 2:
             return {p[0]: int(p[1], 0)}
+        if p and p[0] == "equipment" and len(p) == 2:
+            return {"equipment": int(p[1], 0)}
+        if p and p[0] == "equipment" and 4 <= len(p) <= 8:
+            return {"equipment": {"character": p[1], "type": p[2], "slots": int(p[3], 0),
+                                  "abilities": [int(a, 0) for a in p[4:]]}}
     except ValueError:
         pass
-    raise SystemExit(f"FFXO export: chest {name}: ffxo_contents {text!r} is not 'item <id> [count]', 'gil <amount>' "
-                     f"or 'key_item <id>'")
+    raise SystemExit(f"FFXO export: chest {name}: ffxo_contents {text!r} is not 'item <id> [count]', 'gil <amount>', "
+                     f"'key_item <id>', 'equipment <piece>' or 'equipment <character> <weapon|armor> <slots> "
+                     f"[<ability>...]'")
 
 
 def gate_mesh(name: str, a, b) -> bpy.types.Mesh:

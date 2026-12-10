@@ -599,7 +599,7 @@ long as its name stays the same (renaming makes it closed again).
   only tested and set, tested in its set-up; placed and turned with plain numbers. 45 of the 107 events with chests
   have one; in the others the first chest is placed or turned from variables (31), keeps its flag another way (29:
   set in several bits or none, or not tested in its set-up), gives several treasures (1) or other (1). Each of the
-  45 builds with a new chest.
+  45 builds with a new chest. (Now 101 events: see "Chests in more maps, and equipment".)
 
 In Blender: a box with a nose (its front) in "ffxo entities" with `ffxo_kind` = `chest` and `ffxo_contents` =
 `item 0x2000 2`, `gil 1000` or `key_item 0xA000`.
@@ -743,10 +743,81 @@ Then `Language=jp`: the merchant's Japanese line; the traveller's lines in fullw
   `talk 75`: the three English boxes; the HD font draws the fullwidth letters at about the width of ordinary ones, so
   they read as plain English and fit the box.
 
+## Chests in more maps, and equipment (C2, tenth part)
+
+Status: built 2026-12-06; tried in game 2026-12-06: works (contents, equipment, the opened flag), except that the lid
+of the chest in `ruins_chest` (`bsil0300`) does not move (open finding, see Results). Code: [tools/maps/entities.py](../tools/maps/entities.py) (`_own`,
+`_template`, `_template_text`, `piece`), [src/ffxo.core/map_chests.cs](../src/ffxo.core/map_chests.cs),
+[tools/blender/ffxo_entities.py](../tools/blender/ffxo_entities.py).
+
+**More maps.** A new chest could be made only in the 45 events with a chest of the plain shape. Now **101 of the 107**
+can have one (each checked: the event builds with a new chest), two ways:
+- **The map's own chest, changed** (`_own`; 85 events, from 45): besides the plain shape, a chest placed with
+  `warpToPoint` (not `setPosition`), turned towards a point (`pointToYaw(x, y, z)`, replaced by our yaw), or whose flag
+  is a bit of a plain variable (`pushv v1; pushii 8; and` … `or; popv v1`, `bsil0300`) is changed the same way.
+  Everything else it does is kept: `nagi0000`'s chest, for one, opens differently when the party rides a chocobo
+  (`v18`: worker 0's functions 30/31 and another motion).
+- **Our template** (`_template`; the other 16 events: Bikanel, Gagazet, Zanarkand Dome, Bevelle, the Cloisters of
+  Djose and Macalania, …): the game's usual chest (the shape of 192 of its 251; `bsil0300` worker 11 is one), written
+  by us, with the parts that differ by map taken from one of the map's chests: the set-up before `loadModel` (the
+  map's shared subroutine), worker 0's functions that open it and finish (the `req` just before and just after
+  `obtainTreasure`; a talk with branches gives several), the private variable its `reqchg` to function 6 passes, and
+  its private data size. Set-up: model, place, facing, `0xF000(K)`, if opened the open pose and the swap. Talk:
+  control off, open, the lid's motion (1342312448/50) and sound, `obtainTreasure(1, 0x7000 + K)`, finish, swap,
+  control on.
+- The other 6 (`bvyt1100`, `kami0400`, `klyt0000`, `lmyt0000`, `ptkl0200`, `ptkl0600`) have no chest of that kind
+  (no `obtainTreasure`, the model loaded outside the set-up, a trial's own logic).
+
+**Equipment.** A treasure of type 5 gives a piece of `battle/kernel/buki_get.bin` (86 pieces of 16 bytes; loaded at
+`[0x1135FFC]` next to `takara.bin`, same header): flags, character (0 Tidus … 6 Rikku), type (0 weapon, 1 armor), 0,
+damage formula (1), power (16), critical (3), slots, four auto-abilities (u16; `0x00FF` none). `MsFieldItemGet`'s
+decoder (`FUN_00799420`) copies the piece into the treasure struct, and the game names it from its character, type and
+abilities (as monsters' drops). A chest may give:
+- `"equipment": n`: the game's piece n (entry type 5, id n);
+- `"equipment": {"character": "tidus", "type": "weapon", "slots": 2, "abilities": [32798]}`: a piece of our own:
+  `chests.json` carries its 16 bytes (`piece`), and the mod puts them in place of piece 0 of the loaded table for the
+  call (entry type 5, id 0), as it does the treasure entry, then puts piece 0 back. Auto-abilities are
+  0x8000..0x8085 (`a_ability.bin`, 134).
+In Blender: `ffxo_contents` = `equipment 2` or `equipment tidus weapon 2 0x801E`.
+
+**Test locations** (each chest placed in Blender in front of entrance 0, on the floor found by a ray cast):
+- `desert_chest` (`bika0100`, Sanubia Desert; template): worker 24, our piece `tidus weapon 2 0x801E`.
+- `ruins_chest` (`bsil0300`, Besaid; its own chest, flag in plain `v1`): worker 15, the game's piece 2.
+- `calm_people` (`nagi0000`, its own chest): unchanged, 2 Potions (the widened code must still make it the same).
+
+### Test plan (needs the game)
+
+1. `warp desert_chest 0`: the chest stands closed in front of the party (`chest 0 (chest) of desert_chest: not
+   opened`). Open it: the lid's motion and sound, "Obtained <a Tidus weapon>", the log `opened: equipment tidus
+   weapon 2 0x801E`; the weapon is in the equipment list with 2 slots and the ability. Warp again: it stands open.
+2. `warp ruins_chest 0`: the same with the game's piece 2.
+3. `warp calm_people 4`, `talk 72`: still 2 Potions.
+
+### Results (2026-12-06, English, save 87, nothing saved)
+
+- **`desert_chest`** (template, our piece): passes. Closed at first (`0xF000` asked, "not opened"); opening it plays
+  the lid and sound, shows "Obtained Flametongue!" and logs the contents. The equipment list gains entry 96: a Tidus
+  weapon with 2 slots and `0x801E`. Treasure entry 0 and piece 0 are back as they were after the call. Warped in
+  again, it stands open and gives nothing.
+- **`ruins_chest`** (its own chest, flag in plain `v1`, the game's piece 2): it gives "Obtained Astral Rod!" (entry 97: a
+  Yuna weapon, 4 slots, `0x800D`) and stays opened. **But the lid never moves**: it stays shut while opening and when
+  warped in again, though the open pose is set. *Open finding.*
+  - Ruled out: our worker is the game's `bsil0300` worker 11 with only place, facing and flag changed. A build with
+    our template instead is the same code, so it was not tried in game. The map's shared set-up subroutine (worker 36
+    after renumbering) is the same as `bika0100`'s, where the lid works. The renumbering is right (15→17, 17→21,
+    21→35, 35→36), and the `req`s go to worker 0's functions 17/18, which are not renumbered.
+  - So the cause is outside the chest's script: maybe the map's resources (the chest model's motions not loaded for
+    this event), maybe how the engine updates motion in `bsil0300` (fixed cameras). The game's own chests there could
+    not be watched (fixed camera), so it is not yet known whether they move. Next: look at `bsil0300`'s own chest
+    from a camera that shows it, or look for what loads an object model's motions per event.
+- **`calm_people`**: not retried in game. Built with the new tools and with the last commit's tools, its files are
+  byte for byte the same (`chests.json` too: no `piece` for a chest without our equipment). The C# takes the old path
+  when there is no `piece`.
+
 ## Next (C2)
 
 - **Blender entities.** People (kind 1, lines of their own in any of the game's languages), exits (kind 2), save
-  spheres and chests can be placed in Blender now, and an exit can lead into another mod location. Still to do:
-  chests of the other shapes and equipment contents.
+  spheres and chests (in 101 of the 107 maps with chests; items, gil, key items and equipment) can be placed in
+  Blender now, and an exit can lead into another mod location.
 - **Unused host rooms.** The exe still has unused developer rooms (`test01`…`test39`, `sample01`, `camtest0`) that
   could host locations without sharing a real map's room.

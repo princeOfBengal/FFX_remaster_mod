@@ -1,0 +1,6 @@
+{
+  "display": "Sanubia Desert (a chest of our template)",
+  "source": "bika0100",
+  "entities": "entities.json",
+  "note": "C2 test: a chest placed in Blender in a map none of whose chests can be changed into a new one, so it is our template with the map's parts (tools/maps/entities.py _template). entities.json is ours and committed; the .blend (it holds the game's floor) and the build stay out of git."
+}

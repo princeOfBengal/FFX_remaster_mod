@@ -1,0 +1,22 @@
+{
+  "entities": [
+    {
+      "kind": "chest",
+      "name": "chest",
+      "pos": [
+        68.828,
+        9.512,
+        -607.829
+      ],
+      "yaw": -2.0995,
+      "equipment": {
+        "character": "tidus",
+        "type": "weapon",
+        "slots": 2,
+        "abilities": [
+          32798
+        ]
+      }
+    }
+  ]
+}

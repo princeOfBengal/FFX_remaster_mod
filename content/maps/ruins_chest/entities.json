@@ -1,0 +1,15 @@
+{
+  "entities": [
+    {
+      "kind": "chest",
+      "name": "chest",
+      "pos": [
+        -681.42,
+        -33.68,
+        -403.822
+      ],
+      "yaw": -2.7853,
+      "equipment": 2
+    }
+  ]
+}

@@ -47,13 +47,20 @@ used, so both have it.
      {"kind": "save_sphere", "name": "sphere", "pos": [-630, 37, -70], "entrance": 4}
 
 kind "chest": a treasure chest, made from the source event's own (a kind-1 worker with model 20482: its set-up, talk,
-opening motions and sounds), with our place and facing and our contents. The game keeps a chest's "opened" flag in a
+opening motions and sounds), with our place and facing and our contents; if none of its chests can be changed so, our
+template of the game's usual chest, with the parts that differ by map taken from one of them (the map's shared set-up
+subroutine, worker 0's functions that open it, its private variable). 101 of the 107 events with chests can have one. The game keeps a chest's "opened" flag in a
 bit of a map save variable; ours asks the mod instead (call 0xF000 with the chest's number), which keeps it in its
 own save block by location and name (src/ffxo.core/map_chests.cs, map_calls.cs). It gives treasure 0x7000 + its number, which the
 mod fills with the contents; build/chests.json tells the mod which. Contents: one of
      "item": id, "count": 1..255     an item (0x2000 Potion, ...; JSON numbers are decimal: 8192)
      "gil": 100..25500               gil, in hundreds (the treasure table stores gil / 100)
      "key_item": id                  a key item (0xA000 ...)
+     "equipment": n                  one of the game's 86 pieces of equipment (battle/kernel/buki_get.bin, 0..85)
+     "equipment": {"character": "tidus", "type": "weapon", "slots": 2, "abilities": [32798]}
+                                     a piece of our own: tidus, yuna, auron, kimahri, wakka, lulu or rikku; weapon or
+                                     armor; 1..4 slots; up to that many auto-abilities (0x8000.., such as 0x801E
+                                     = 32798); the game names it from them, as it does the pieces monsters drop
 
      {"kind": "chest", "name": "chest", "pos": [-630, 37, -70], "yaw": 1.57, "item": 8192, "count": 2}
 
@@ -153,13 +160,15 @@ def load(path: Path) -> list[dict]:
             point("pos")
             if not isinstance(e.get("yaw", 0.0), (int, float)):
                 raise ValueError(f"{where}: yaw must be a number")
-            what = [key for key in ("item", "key_item", "gil") if key in e]
+            what = [key for key in ("item", "key_item", "gil", "equipment") if key in e]
             if len(what) != 1:
-                raise ValueError(f"{where}: give one of item (with count), key_item or gil")
+                raise ValueError(f"{where}: give one of item (with count), key_item, gil or equipment")
             v = e[what[0]]
             if what[0] == "gil" and not (isinstance(v, int) and 100 <= v <= 25500 and v % 100 == 0):
                 raise ValueError(f"{where}: gil must be 100..25500, in hundreds (the treasure table stores gil / 100)")
-            if what[0] != "gil" and not (isinstance(v, int) and 0 <= v <= 0xFFFF):
+            if what[0] == "equipment":
+                piece(v, where)          # raises if it is not a piece
+            elif what[0] != "gil" and not (isinstance(v, int) and 0 <= v <= 0xFFFF):
                 raise ValueError(f"{where}: {what[0]} must be an id (such as 0x2000 for a Potion; JSON takes it in decimal)")
             if not isinstance(e.get("count", 1), int) or not 1 <= e.get("count", 1) <= 255 or ("count" in e and what[0] != "item"):
                 raise ValueError(f"{where}: count must be 1..255, with item")
@@ -395,26 +404,51 @@ function 2
 CHEST_MODEL = 20482
 MOD_TREASURE = 0x7000     # obtainTreasure numbers from here are the location's own chests (src/ffxo.core/triggers.cs)
 CHEST_OPENED = 0xF000     # the mod's call (group 0xF, src/ffxo.core/map_calls.cs): 1 if the location's chest K is opened
-_TEST = re.compile(r"    pushii (\d+)\n    pushar (v\d+)\n    pushii (\d+)\n    and\n")
-_SET = re.compile(r"    pushii (\d+)\n    repush\n    pushar (v\d+)\n    pushii (\d+)\n    or\n    popar (v\d+)\n")
+# a chest's "opened" flag: a bit of an array variable's element (index, variable, bit) or of a plain variable
+# ("s", variable, bit); tested (load, bit, and) and set (load, bit, or, store; stack-neutral)
+_TEST_A = re.compile(r"    pushii (\d+)\n    pushar (v\d+)\n    pushii (\d+)\n    and\n")
+_TEST_S = re.compile(r"    pushv (v\d+)\n    pushii (\d+)\n    and\n")
+_SET_A = re.compile(r"    pushii (\d+)\n    repush\n    pushar (v\d+)\n    pushii (\d+)\n    or\n    popar (v\d+)\n")
+_SET_S = re.compile(r"    pushv (v\d+)\n    pushii (\d+)\n    or\n    popv (v\d+)\n")
 _OBTAIN = re.compile(r"    pushii (\d+)\n    pushii (\d+)\n    callpopa obtainTreasure\n")
-_PLACE = re.compile(r"    pushf [^\n]+\n    pushf [^\n]+\n    pushf [^\n]+\n    callpopa setPosition\n")
-_YAW = re.compile(r"    pushf [^\n]+\n    callpopa setRotationYaw\n")
+# placed with plain numbers (setPosition or warpToPoint), turned with a plain number or towards a plain point
+_PLACE = re.compile(r"    pushf [^\n]+\n    pushf [^\n]+\n    pushf [^\n]+\n    callpopa (setPosition|warpToPoint)\n")
+_YAW = re.compile(r"(?:    pushf [^\n]+\n    pushf [^\n]+\n    pushf [^\n]+\n    call 0x00f4[^\n]*\n|    pushf [^\n]+\n)"
+                  r"    callpopa setRotationYaw\n")
+# the parts a chest made from our template takes from one of the event's chests
+_REQ = re.compile(r"    pushii (\d+)\n    pushii 0\n    pushii (\d+)\n    req\n    popa\n")
+_REQCHG6 = re.compile(r"    pushii 0\n    pusharp (v\d+)\n    pushii 0\n    pushii 6\n    reqchg\n")
+_PREFIX = re.compile(r"(?:    pushii 20482\n    popi0\n)?    jsr 0x[0-9a-f]+\n")
+LID_OPEN = 1342312450      # the chest's open pose (setMotionMoves) and its opening motion (playCharMotion3)
+LID_OPENING = 1342312448
+CHEST_SOUND = -2147483639
+
+
+def _tests(t: str) -> list[tuple[str, str, str]]:
+    return _TEST_A.findall(t) + [("s", v, b) for v, b in _TEST_S.findall(t)]
+
+
+def _sets(t: str) -> set[tuple[str, str, str, str]]:
+    return set(_SET_A.findall(t)) | {("s", v, b, v2) for v, b, v2 in _SET_S.findall(t)}
 
 
 @dataclass
 class Chest:
     worker: int                        # the event's chest it is taken from
-    text: str                          # its listing (functions and labels, without the "worker" line)
-    flag: tuple[str, str, str]         # its "opened" flag: (index, variable, bit), "v21[0] bit 1" = ("0", "v21", "1")
-    treasure: int                      # what it gives (a number of the treasure table, takara.bin)
     private: int                       # bytes of private data (its private variables: v358 in nagi0000, for reqchg)
+    how: str                           # "own": the worker itself, changed; "template": ours, with parts of it
+    text: str = ""                     # own: its listing (functions and labels, without the "worker" line)
+    flag: tuple[str, str, str] = ("", "", "")  # own: its "opened" flag, "v21[0] bit 1" = ("0", "v21", "1"), "s" plain
+    treasure: int = 0                  # own: what it gives (a number of the treasure table, takara.bin)
+    prefix: str = ""                   # template: its set-up before loadModel (the map's shared subroutine)
+    opening: tuple[str, str] = ("", "")  # template: req (level, function) of worker 0 to open it, and after
+    after: tuple[str, str] = ("", "")
+    var: str = ""                      # template: the private variable its reqchg passes (to function 6)
+    motion: int = LID_OPENING          # template: the lid's opening motion
 
 
-def chest(ev: ebp.Event) -> Chest:
-    """The event's first chest of the shape a new one is made from: a kind-1 worker with model 20482 whose "opened" flag
-    is one bit of one variable, only set (or + store) and tested (and + jump), tested in its set-up, and whose set-up
-    places and turns it with plain numbers. Other tests (which party member opens it, ...) are kept."""
+def _chest_workers(ev: ebp.Event):
+    """The event's chests: (worker, its listing lines, its text) of each kind-1 worker that loads model 20482."""
     for w in ev.workers:
         if w.type != 1:
             continue
@@ -423,40 +457,123 @@ def chest(ev: ebp.Event) -> Chest:
         except ValueError:
             continue
         t = "\n".join(lines[1:]) + "\n"
-        if f"    pushii {CHEST_MODEL}\n    callpopa loadModel\n" not in t or "function 0" not in lines:
-            continue
-        sets, obtains = set(_SET.findall(t)), _OBTAIN.findall(t)
+        if f"    pushii {CHEST_MODEL}\n    callpopa loadModel\n" in t and "function 0" in lines and "function 2" in lines:
+            yield w, lines, t
+
+
+def _own(ev: ebp.Event) -> Chest | None:
+    """The event's first chest that a new one can be made from as it is: its "opened" flag one bit of one variable,
+    only set (or + store) and tested (and + jump), tested in its set-up, and its set-up placing and turning it with
+    plain numbers (or towards a plain point). Everything else it does (which party member opens it, riding a chocobo,
+    ...) is kept."""
+    for w, lines, t in _chest_workers(ev):
+        sets, obtains = _sets(t), _OBTAIN.findall(t)
         if len(sets) != 1 or not obtains or len({o[1] for o in obtains}) != 1:
             continue
         idx, var, bit, var2 = sets.pop()
         flag = (idx, var, bit)
         f0 = "\n".join(_function(lines, 0)) + "\n"
-        if var2 != var or flag not in _TEST.findall(f0) or not (_PLACE.search(f0) and _YAW.search(f0)):
+        if var2 != var or flag not in _tests(f0) or not (_PLACE.search(f0) and _YAW.search(f0)):
             continue
         if len(_PLACE.findall(t)) != 1 or len(_YAW.findall(t)) != 1:
             continue
         if re.search(rf"\b{var}\b", _unflag(t, flag, "")):     # the flag's variable used in some other way
             continue
-        return Chest(w.index, t, flag, int(obtains[0][1]), ebp.U32(ev.s, w.head + ebp.W_PRIVATE_LEN))
-    raise ValueError(f"{Path(ev.path).stem} has no chest to make one from (a kind-1 worker with model {CHEST_MODEL} "
-                     f"whose opened flag is one variable bit, tested in its set-up, and which is placed and turned with "
-                     f"plain numbers; 45 of the 107 events with chests have one, docs/maps.md \"Chests from Blender\")")
+        return Chest(w.index, ebp.U32(ev.s, w.head + ebp.W_PRIVATE_LEN), "own", t, flag, int(obtains[0][1]))
+    return None
+
+
+def _template(ev: ebp.Event) -> Chest | None:
+    """The event's first chest whose parts a chest of our template can take: a set-up that only calls the map's shared
+    subroutine before loading the model, a talk that asks worker 0 to open it and, after obtainTreasure, to finish,
+    and a swap (reqchg) to function 6 for its opened state."""
+    for w, lines, t in _chest_workers(ev):
+        f0 = "\n".join(_function(lines, 0)) + "\n"
+        f2 = "\n".join(_function(lines, 2)) + "\n"
+        load_at = f0.find(f"    pushii {CHEST_MODEL}\n    callpopa loadModel\n")
+        if load_at < 0:
+            continue
+        pre = f0[:load_at]
+        reqs, ob, swap = list(_REQ.finditer(f2)), f2.find("callpopa obtainTreasure"), _REQCHG6.search(t)
+        before = [r for r in reqs if r.end() < ob]
+        after = [r for r in reqs if r.start() > ob]
+        if not _PREFIX.fullmatch(pre) or ob < 0 or not before or not after or not swap:
+            continue
+        # a talk with branches (which party member, a trial's chest) asks several times: the first branch's two
+        motion = re.search(r"    pushi (\d+)\n    callpopa playCharMotion3\n", f2)
+        return Chest(w.index, ebp.U32(ev.s, w.head + ebp.W_PRIVATE_LEN), "template", prefix=pre,
+                     opening=before[-1].groups(), after=after[0].groups(), var=swap.group(1),
+                     motion=int(motion.group(1)) if motion else LID_OPENING)
+    return None
+
+
+def chest(ev: ebp.Event) -> Chest:
+    """What a new chest of the event is made from: one of its own chests as it is (_own), else our template with the
+    parts of one of its chests (_template)."""
+    c = _own(ev) or _template(ev)
+    if c is None:
+        raise ValueError(f"{Path(ev.path).stem} has no chest to make one from (a kind-1 worker with model "
+                         f"{CHEST_MODEL} whose set-up calls the map's shared subroutine and whose talk asks worker 0 to "
+                         f"open it; 101 of the 107 events with chests have one, docs/maps.md \"Chests from Blender\")")
+    return c
 
 
 def _unflag(t: str, flag: tuple[str, str, str], test: str) -> str:
     """The listing with the flag's tests replaced by test (code that pushes whether it is opened) and its sets removed
-    (each is stack-neutral: index, repush, load, or, store)."""
-    t = _TEST.sub(lambda m: test if m.groups() == flag else m.group(0), t)
-    return _SET.sub(lambda m: "" if m.groups()[:3] == flag else m.group(0), t)
+    (each is stack-neutral: index, repush, load, or, store; or load, or, store)."""
+    t = _TEST_A.sub(lambda m: test if m.groups() == flag else m.group(0), t)
+    t = _TEST_S.sub(lambda m: test if ("s", *m.groups()) == flag else m.group(0), t)
+    t = _SET_A.sub(lambda m: "" if m.groups()[:3] == flag else m.group(0), t)
+    return _SET_S.sub(lambda m: "" if ("s", *m.groups()[:2]) == flag else m.group(0), t)
+
+
+# equipment (battle/kernel/buki_get.bin, read by MsFieldItemGet for a treasure of type 5): 86 pieces of 16 bytes:
+# flags, character, type (0 weapon, 1 armor), 0, damage formula (1: the usual), power (16), critical (3), slots, then
+# four auto-abilities (u16, 0x00FF: none); the game names a piece from its character, type and abilities
+GAME_PIECES = 86
+CHARACTERS = ["tidus", "yuna", "auron", "kimahri", "wakka", "lulu", "rikku"]
+EQUIP_TYPES = ["weapon", "armor"]
+AUTO_ABILITIES = range(0x8000, 0x8000 + 134)     # battle/kernel/a_ability.bin, entries 0..133
+
+
+def piece(v, where: str = "equipment") -> bytes | None:
+    """A chest's equipment: None for one of the game's pieces (a number), else our piece's 16 bytes (buki_get.bin's
+    layout). Raises ValueError if it is neither."""
+    if isinstance(v, int) and not isinstance(v, bool):
+        if not 0 <= v < GAME_PIECES:
+            raise ValueError(f"{where}: equipment {v}: the game has pieces 0..{GAME_PIECES - 1} (buki_get.bin)")
+        return None
+    if not isinstance(v, dict) or set(v) - {"character", "type", "slots", "abilities"}:
+        raise ValueError(f"{where}: equipment is a number (one of the game's pieces) or "
+                         f"{{\"character\", \"type\", \"slots\", \"abilities\"}}")
+    if v.get("character") not in CHARACTERS:
+        raise ValueError(f"{where}: equipment character must be one of {', '.join(CHARACTERS)}")
+    if v.get("type") not in EQUIP_TYPES:
+        raise ValueError(f"{where}: equipment type must be weapon or armor")
+    slots, abilities = v.get("slots", 1), v.get("abilities", [])
+    if not isinstance(slots, int) or not 1 <= slots <= 4:
+        raise ValueError(f"{where}: equipment slots must be 1..4")
+    if not isinstance(abilities, list) or len(abilities) > slots or not all(
+            isinstance(a, int) and a in AUTO_ABILITIES for a in abilities):
+        raise ValueError(f"{where}: equipment abilities: up to {slots} (its slots) auto-ability ids, "
+                         f"0x{AUTO_ABILITIES[0]:04X}..0x{AUTO_ABILITIES[-1]:04X} (JSON takes them in decimal)")
+    if len(set(abilities)) != len(abilities):
+        raise ValueError(f"{where}: equipment abilities: one of each")
+    ab = abilities + [0xFF] * (4 - len(abilities))
+    return bytes([0, CHARACTERS.index(v["character"]), EQUIP_TYPES.index(v["type"]), 0, 1, 16, 3, slots]) + \
+        b"".join(a.to_bytes(2, "little") for a in ab)
 
 
 def chest_entry(e: dict) -> int:
     """The chest's contents as a treasure-table entry (4 bytes, as a little-endian number): type, amount, 16-bit id.
-    Type 2: an item (amount = count), 0x0A: a key item, 0: gil (amount × 100)."""
+    Type 2: an item (amount = count), 0x0A: a key item, 5: equipment (a piece of buki_get.bin; ours goes in place of
+    piece 0), 0: gil (amount × 100)."""
     if "item" in e:
         return 2 | e.get("count", 1) << 8 | e["item"] << 16
     if "key_item" in e:
         return 0x0A | 1 << 8 | e["key_item"] << 16
+    if "equipment" in e:
+        return 5 | 1 << 8 | (e["equipment"] if piece(e["equipment"]) is None else 0) << 16
     return 0 | (e["gil"] // 100) << 8
 
 
@@ -465,27 +582,128 @@ def contents(e: dict) -> str:
         return f"item 0x{e['item']:04X} x{e.get('count', 1)}"
     if "key_item" in e:
         return f"key item 0x{e['key_item']:04X}"
+    if "equipment" in e:
+        v = e["equipment"]
+        if isinstance(v, int):
+            return f"equipment {v}"
+        ab = " ".join(f"0x{a:04X}" for a in v.get("abilities", []))
+        return f"equipment {v['character']} {v['type']} {v.get('slots', 1)}{' ' + ab if ab else ''}"
     return f"{e['gil']} gil"
 
 
 def chests(ents: list[dict]) -> list[dict]:
-    """The location's chests, numbered as their workers ask the mod about them (for build/chests.json)."""
-    return [{"id": k, "name": e["name"], "entry": chest_entry(e), "contents": contents(e)}
-            for k, e in enumerate(x for x in ents if x["kind"] == "chest")]
+    """The location's chests, numbered as their workers ask the mod about them (for build/chests.json); "piece" is
+    our equipment's 16 bytes (hex), which the mod puts in place of piece 0 of buki_get.bin."""
+    out = []
+    for k, e in enumerate(x for x in ents if x["kind"] == "chest"):
+        c = {"id": k, "name": e["name"], "entry": chest_entry(e), "contents": contents(e)}
+        p = piece(e["equipment"]) if "equipment" in e else None
+        if p is not None:
+            c["piece"] = p.hex()
+        out.append(c)
+    return out
 
 
 def chest_(e: dict, ev: ebp.Event, k: int) -> str:
-    """The listing of a new kind-1 worker for chest entity number k: the event's own chest with our place and facing,
-    the mod asked whether it is opened (call 0xF000), and treasure MOD_TREASURE + k, which the mod fills with its
-    contents and marks opened (it keeps the flag in its own save block, by location and chest name)."""
+    """The listing of a new kind-1 worker for chest entity number k, with our place and facing, the mod asked whether it
+    is opened (call 0xF000), and treasure MOD_TREASURE + k, which the mod fills with its contents and marks opened (it
+    keeps the flag in its own save block, by location and chest name): the event's own chest changed so, or our
+    template with the parts of one (chest())."""
     c = chest(ev)
     x, y, z = e["pos"]
+    yaw = e.get("yaw", 0.0)
+    head = f"worker new kind 1{f' private {c.private}' if c.private else ''}    ; entity \"{e.get('name', '')}\": chest"
+    if c.how == "template":
+        return (f"{head} (our template, with the parts of the game's worker {c.worker}), {contents(e)}, mod chest {k}\n"
+                + _template_text(c, k, (x, y, z), yaw))
     t = _unflag(c.text, c.flag, f"    pushii {k}\n    call 0x{CHEST_OPENED:04x}\n")
     t = _OBTAIN.sub(lambda m: f"    pushii {m.group(1)}\n    pushii {MOD_TREASURE + k}\n    callpopa obtainTreasure\n", t)
-    t = _PLACE.sub(f"    pushf {f(x)}\n    pushf {f(y)}\n    pushf {f(z)}\n    callpopa setPosition\n", t)
-    t = _YAW.sub(f"    pushf {f(e.get('yaw', 0.0))}\n    callpopa setRotationYaw\n", t)
-    return (f"worker new kind 1{f' private {c.private}' if c.private else ''}    ; entity \"{e.get('name', '')}\": chest (as the game's worker {c.worker}, whose flag "
-            f"was {c.flag[1]}[{c.flag[0]}] bit {c.flag[2]} and treasure {c.treasure}), {contents(e)}, mod chest {k}\n" + t)
+    t = _PLACE.sub(lambda m: f"    pushf {f(x)}\n    pushf {f(y)}\n    pushf {f(z)}\n    callpopa {m.group(1)}\n", t)
+    t = _YAW.sub(f"    pushf {f(yaw)}\n    callpopa setRotationYaw\n", t)
+    flag = f"{c.flag[1]} bit {c.flag[2]}" if c.flag[0] == "s" else f"{c.flag[1]}[{c.flag[0]}] bit {c.flag[2]}"
+    return f"{head} (as the game's worker {c.worker}, whose flag was {flag} and treasure {c.treasure}), " \
+           f"{contents(e)}, mod chest {k}\n" + t
+
+
+def _template_text(c: Chest, k: int, pos: tuple[float, float, float], yaw: float) -> str:
+    """Our chest (the shape of most of the game's, bsil0300 worker 11 for one): set-up: the map's shared subroutine,
+    the model, place and facing, and if the mod says it is opened, the open pose and its talk swapped for function 6
+    (empty); talk: control off, worker 0 opens it, the lid's motion and sound, obtainTreasure, worker 0 finishes,
+    the swap, control on."""
+    x, y, z = pos
+    swap = f"""    pushii 0
+    pusharp {c.var}
+    pushii 0
+    pushii 6
+    reqchg
+"""
+    opened = f"""    pushii 0
+    pushi {LID_OPEN}
+    callpopa setMotionMoves
+""" + swap
+    return f"""function 0
+{c.prefix}    pushii {CHEST_MODEL}
+    callpopa loadModel
+    pushf 6.0
+    callpopa setThickness
+    pushii -1
+    callpopa setActorWeight
+    pushii 0
+    callpopa 0x0060
+    pushf {f(x)}
+    pushf {f(y)}
+    pushf {f(z)}
+    callpopa setPosition
+    pushii -1
+    call getWorkerIndex
+    callpopa 0x0077
+    pushf {f(yaw)}
+    callpopa setRotationYaw
+    pushii {k}
+    call 0x{CHEST_OPENED:04x}
+    popxncjmp j0
+{opened}j0:
+    ret
+function 1
+    callpopa halt
+function 2
+    callpopa 0x005e
+    pushii 1
+    callpopa 0x015e
+    pushii {c.opening[0]}
+    pushii 0
+    pushii {c.opening[1]}
+    req
+    popa
+    pushi {c.motion}
+    callpopa playCharMotion3
+    pushii 0
+    pushi {LID_OPEN}
+    callpopa setMotionMoves
+    pushii 30
+    callpopa wait
+    pushi {CHEST_SOUND}
+    callpopa playSfx
+    pushii 15
+    callpopa wait
+    pushii 1
+    pushii {MOD_TREASURE + k}
+    callpopa obtainTreasure
+    pushii {c.after[0]}
+    pushii 0
+    pushii {c.after[1]}
+    req
+    popa
+{swap}    pushii 0
+    callpopa 0x015e
+    callpopa 0x005d
+    ret
+function 3
+function 4
+function 5
+function 6
+    ret
+"""
 
 
 MAPS = HERE.parent.parent / "content" / "maps"

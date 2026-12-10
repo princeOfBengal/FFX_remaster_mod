@@ -8,6 +8,7 @@ public sealed class ChestDef {
     public string name { get; set; } = "";    // the entity's name: its opened flag is kept as chest.<location>.<name>
     public uint entry { get; set; }           // its contents, a treasure-table entry (type, amount, 16-bit id; little-endian)
     public string contents { get; set; } = "";
+    public string? piece { get; set; }        // our equipment (16 bytes, hex, buki_get.bin's layout), given as piece 0
 }
 
 /// <summary>
@@ -21,12 +22,14 @@ public sealed class ChestDef {
 ///       <item>The chest gives treasure 0x7000 + K through the game's own <c>obtainTreasure</c>; the treasure hook
 ///       (<see cref="Triggers"/>, MsFieldItemGet) puts the chest's entry in place of entry 0 of the loaded treasure
 ///       table for that one call (so the game's own message and inventory code run), puts entry 0 back, and sets
-///       the flag.</item>
+///       the flag. Equipment of our own goes in place of piece 0 of buki_get.bin the same way (entry type 5, id 0);
+///       one of the game's pieces needs no swap (type 5, its number).</item>
 ///     </list>
 /// </summary>
 public static unsafe partial class Maps {
     public const int MOD_TREASURE = 0x7000;
     private const nint TAKARA = 0xD35FF4;         // VA 0x1135FF4: the loaded takara.bin
+    private const nint BUKI_GET = 0xD35FFC;       // VA 0x1135FFC: the loaded buki_get.bin (equipment of type-5 treasures)
 
     private static string chest_key(MapDef m, ChestDef c) => $"chest.{m.id}.{c.name}";
 
@@ -61,10 +64,31 @@ public static unsafe partial class Maps {
             return true;
         }
         uint* e0 = (uint*)(table + *(int*)(table + 16));
+        // our equipment: in place of piece 0 of buki_get.bin (same layout of header; 16-byte pieces), which the game
+        // reads while it decodes a treasure of type 5 (inside the native call)
+        byte[]? piece = null;
+        byte* p0 = null;
+        if (c.piece != null) {
+            piece = Convert.FromHexString(c.piece);
+            nint buki = *FhUtil.ptr_at<nint>(BUKI_GET);
+            if (piece.Length != 16 || buki == 0 || *(short*)buki < 1 || *(ushort*)(buki + 8) != 0 || *(ushort*)(buki + 12) != 16) {
+                log?.Invoke($"Maps: chest {c.id} ({c.name}): the equipment table is not as expected; nothing given");
+                return true;
+            }
+            p0 = (byte*)(buki + *(int*)(buki + 16));
+        }
         uint saved = *e0;
+        Span<byte> saved_piece = stackalloc byte[16];
+        if (p0 != null) {
+            new Span<byte>(p0, 16).CopyTo(saved_piece);
+            piece!.AsSpan().CopyTo(new Span<byte>(p0, 16));
+        }
         *e0 = c.entry;
         try { result = native(0); }
-        finally { *e0 = saved; }
+        finally {
+            *e0 = saved;
+            if (p0 != null) saved_piece.CopyTo(new Span<byte>(p0, 16));
+        }
         ModSave.set_flag(chest_key(m, c));
         log?.Invoke($"Maps: chest {c.id} ({c.name}) of {m.id} opened: {c.contents}");
         return true;
