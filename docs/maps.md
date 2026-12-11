@@ -941,7 +941,8 @@ down to 1×1, made by averaging. The image may have another size (sides powers o
    game's. Painting the image in Blender and saving it over the PNG works too.
 
 A texture belongs to its map's folder, so replacing it changes every surface of that map that uses it (in nagi00,
-`12544` covers 16 segments, 3,096 triangles). A texture for new geometry alone needs a material of its own: later.
+`12544` covers 16 segments, 3,096 triangles). For new geometry with a texture of its own, see "New objects with
+textures of their own".
 
 **Test:** `calm_geometry` replaces the ground's grass `12544` (DXT1, 1024×1024) with `checker.png` (512×512, an
 orange and teal checker with an X, made for the test). The box from the first part is made again in Blender with UVs
@@ -958,13 +959,127 @@ and joined into the same segment.
   `warp calm_geometry 0` serves the checker again (scene 8), and the view is the same as the first time. No texture is
   kept from one scene to the next.
 
+## New objects with textures of their own (C3, third part)
+
+Status: built and **tried in game 2026-12-10: works** (results below). Code:
+[tools/phyre/cluster_write.py](../tools/phyre/cluster_write.py) (the cluster writer), tools/maps/geometry.py
+(`add_segments`, `rename_texture`, `asset_header_with`, `light_under`, `build`), tools/maps/location.py,
+tools/blender/ffxo_entities.py (`mark_new_objects`).
+
+**Making one.** In the location's Blender scene, add an object to the "ffxo geometry" collection that is no segment
+of the map (not joined into one), and give it a material with an Image Texture node. On export, the add-on saves the
+image as a PNG in the location's folder if it isn't there yet, and stores its path in the object's `ffxo_texture`.
+`location.py build` then turns each such object into a new segment with a material and a texture of its own. Optional
+`ffxo_like` (custom property, a segment number) picks the segment it copies; otherwise the tool takes the nearest usable
+one, opaque first. Without painted vertex colours, the object gets the baked light of the surface under it.
+
+**The cluster writer.** `cluster_write.Editable` decodes a cluster into instance lists (objects, array regions, and
+fixups by kind). It can add and insert objects and lists, renumbering every fixup that points past them. It writes
+the cluster again, packing every fixup the long way (pack type 5, all fields). It also recomputes the list headers, the
+header classes (one layout per list whose class has bit 2 of descriptor word 7 set: `PParameterBuffer`,
+`PModifierNetworkInfoPacket`, `PAnimationClipBinding`), and the header's sizes. All 382 map models and 872 character
+models read back with the same content. The game loads a re-packed `nagi00` and draws it the same.
+
+**List alignment.** The game doesn't read where each instance list starts. It adds up the lists' sizes from the
+start of the data block and rounds each start up to its class's alignment, which it takes from its own class
+descriptors (word 8 of the game's runtime descriptor). That is 4 for nearly every class and 16 for a few, of which
+`PModifierNetworkInfoPacket` is the one found in the game's files. In all 8072 of the game's clusters lists have no
+gaps between them, and all 982 `PModifierNetworkInfoPacket` lists start on a 16-byte boundary. A file that grows the
+lists before one by a size that isn't a multiple of 16 is read from the wrong place from that list on (see the
+results of 2026-12-11 below). `Editable.write` therefore pads the list before such a list with zero bytes at the end
+of its array region (`cluster_write.ALIGN`). The game's own files need no padding, so they still write back the same.
+
+**What a new segment is made of** (`add_segments`, on the game's file before the geometry is rebuilt):
+1. A copy of the template material's `PParameterBuffer` list (each material has a list of its own), inserted after the
+   last one. Its colour texture's user fixup is replaced by one naming the new import (one record per import, as in
+   the game's files). It gets copies of its `PSamplerState`s: in the game's files no sampler state is shared between
+   buffers (0 of 969 in nagi00).
+2. A new `PAssetReferenceImport`, `PS3Data/map/<area>/<map>/tex/ffxo_<png>.dds`.
+3. A copy of the material, pointing at the new buffer, and of its `PAssetReference`.
+4. Copies of the template's `PDataBlock`s and `PVertexStream`s. `rebuild()` then writes their data.
+5. The segment, inserted after its mesh's others. Its material index is the new slot, and the mesh's segment count
+   grows by one.
+6. A new slot in the mesh's material set, and the mesh's slot count (+0x30) one higher. A set of two or more is a
+   pointer array (a pointer-array record with its count, filled by one pointer fixup per slot), which grows by one.
+   A set of one has no record: its one pointer is the material itself, as in Phyre's small arrays, sometimes with no
+   array index. It gets a record of two, and its pointer becomes slot 0.
+7. A new `PMeshInstanceSegmentContext` in the mesh's instance, with the instance's count (+0x24) one higher.
+
+The template must be editable, drawn by one instance, use one UV set, and sample a texture.
+
+**The material's name matters.** The game reads the PS2 texture numbers from the part of a material's id after
+`#_collada_<map>_` (`12672_20_000_000_4_256_256…`). A material called `…nagi00.dae#ffxo_crate` crashes the game while
+the map loads: an access violation in `FFX.exe+0x2F6CC0`, where a material's `TextureSampler` lookup comes back empty.
+A new material therefore takes its template's id with its own name after it:
+`…#_collada_nagi00_12672_20_000_000_4_256_256_clamp_opaque-VertexColor-ffxo_crate`. Found in game by adding the
+parts one at a time: the parameter buffer, import and material alone load; the asset reference with our name crashes;
+the same with the template's name, or the template's name plus ours, loads.
+
+**Other files.** The new texture is encoded from the PNG in the template texture's format. Its `PAssetReference`
+gets the import's name, since the game matches them by name. The map's asset header (`<map>.ahwin32`, a C header
+listing the files loaded with the map) gets a line for it after its last texture, and `g_fileNamesCount` goes up by
+one. Both are served from the location's build folder like the model.
+
+**Vertex colours.** The game's map colours are baked light (128/255 is neutral: the sky dome has it everywhere;
+the ground here is about 0.15–0.4). New geometry without colours of its own first took the nearest map vertex's
+colour. That was a dark wall base, and the crate drew almost black. `light_under` takes the colour inside the
+triangle under the object instead. The crate then draws as lit as the ground around it.
+
+**Test:** `calm_geometry` gets a crate, a 12-unit cube with `crate.png` (256×256, a wooden crate drawn by a script
+for the test) on every face, set beside the box.
+
+**Offline check:** two new segments (different textures) added to every map model with a usable template, a
+single-slot mesh's where there is one (both in that mesh). Each must parse, round-trip through the writer, rebuild,
+name its own texture, and leave the template's texture as it was. All 356 such maps pass, 336 of them through a
+single-slot mesh. Of the 382 map models, 25 can't be read by the geometry tool, and `luca08`'s one segment samples no
+texture.
+
+### Results (2026-12-10, save 87, nothing saved)
+
+- **First try: crash.** On `warp calm_geometry 0` the game served the model, the asset header and `ffxo_crate.dds.phyre`
+  (scene 6), then closed with an access violation (above).
+- **Narrowed down** (each variant copied into the deployed mod, `maps` to rescan, warp out and in):
+  - A re-packed `nagi00`: loads.
+  - The new segment reusing the grass texture: crashes.
+  - The parameter buffer alone: loads. With the import and material: loads.
+  - With the asset reference named `ffxo_crate`: crashes. With the template's name: loads. With the template's name
+    plus `-ffxo_crate`: loads.
+- **Works.** With the name fixed, the location serves the model, the asset header and `ffxo_crate.dds.phyre`
+  (scene 14). The crate stands beside the box with its own texture (planks, frame, X brace and nails). With the floor's
+  light (scene 18), it is lit like the ground around it.
+- **Gone again.** `warp nagi0000 0` shows the plain map: grass, no box, no crate.
+
+### Single-slot meshes, and two new objects (2026-12-11, save 87, nothing saved)
+
+- **Single-slot meshes work.** A second crate (`crate2`, stacked on the first) copying segment 186 (mesh 54, one
+  slot), alone in the model: loads, and the crate shows its texture.
+- **Two new objects crashed.** Both crates together crashed the game while the map loaded, in the same place as the
+  bad name above (`FFX.exe+0x2F6CC0`), on material 1, an original one. Tests that changed only some parts gave
+  results that seemed to contradict each other. One copied parameter buffer with no material using it loaded. Adding
+  the new import (used or not) crashed. Yet the whole single crate, which adds more, loaded.
+- **The cause.** The crash dumps Windows writes by default hold only the stack. Fahrenheit's launcher
+  (`fhstage0.exe`) is already the game's debugger, so no second debugger can attach. A full crash dump (Windows Error
+  Reporting `LocalDumps\FFX.exe`, `DumpType` 2, set by the user) and a full dump of a working load (`MiniDumpWriteDump`
+  on the running game) showed the following. The game walks every `PMaterial` (stride 0x18), finds its effect's
+  `TextureSampler`, and checks the sampler's offset against the size word at the start of the material's parameter
+  buffer. In the crash, every pointer into a `PParameterBuffer` or `PModifierNetworkInfoPacket` list landed 8 bytes
+  past its object, onto the buffer's parameter count (28) instead of its size (0x260). The game's per-list records
+  showed why. From list 26, the first `PModifierNetworkInfoPacket` list, which the game aligns to 16, every list's
+  start was 8 bytes past where the file has it. The two crates added 1480 bytes before list 26 (8 more than a multiple
+  of 16). Every variant that crashed had added 8 more than a multiple of 16, and every one that loaded a multiple of
+  16 (the single crate: 768).
+- **Fixed** by the list alignment above. With both crates (templates 108 and 186, one texture), `calm_geometry` loads.
+  Both crates draw with their texture, the second stacked on the first. `warp nagi0000 0` shows the plain map.
+
+Note: a location's files are read from the deployed mod (`fahrenheit/mods/ffxo.core/resources/maps/`), not the repo.
+A rebuild needs a deploy, or a copy into that folder and the `maps` command, before the game sees it.
+
 ## Next (C2, C3)
 
 - **Blender entities.** People (kind 1, lines of their own in any of the game's languages), exits (kind 2), save
   spheres and chests (in 101 of the 107 maps with chests; items, gil, key items and equipment) can be placed in
   Blender now, and an exit can lead into another mod location.
-- **Geometry (C3).** Done: geometry and textures of a location's own. Next parts: new segments and materials (new
-  objects in the cluster, which needs a full cluster writer; this would also give new geometry a texture of its own),
-  the animated meshes, and cameras for a reshaped map.
+- **Geometry (C3).** Done: geometry and textures of a location's own, and new objects with textures of their own
+  (new segments and materials). Next parts: the animated meshes, and cameras for a reshaped map.
 - **Unused host rooms.** The exe still has unused developer rooms (`test01`…`test39`, `sample01`, `camtest0`) that
   could host locations without sharing a real map's room.

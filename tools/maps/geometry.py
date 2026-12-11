@@ -42,7 +42,7 @@ import math
 import re
 import struct
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -417,6 +417,211 @@ class MapModel:
         return bytes(head) + bytes(ib) + bytes(vb) + tail
 
 
+# ================================================================ new segments and materials
+@dataclass
+class NewSegment:
+    template: int       # the segment whose mesh, vertex layout and material settings it copies (template_problem)
+    texture: str        # its texture's import name, "PS3Data/map/<area>/<map>/tex/<name>.dds"
+    name: str           # added to its template material's name: "<template's>-<name>" (letters, digits, "_")
+
+
+def template_problem(mm: MapModel, seg: Segment) -> str | None:
+    """Why a segment cannot be a template for new ones (None: it can)."""
+    if not seg.editable:
+        return seg.why
+    insts = [i for i in mm.instances if i.mesh == seg.mesh]
+    if len(insts) != 1:
+        return f"its mesh is drawn by {len(insts)} instances"
+    if "ST1" in seg.keys:
+        return "it has two UV sets (stream bindings)"
+    if not base_texture(mm.material_textures().get(seg.material_name, [])):
+        return "its material samples no texture"
+    return None
+
+
+def add_segments(path: str, data: bytes, news: list[NewSegment]) -> bytes:
+    """The model with a new segment for each NewSegment, placed after the other segments of its template's mesh, with
+    a new material (a copy of the template's, with a parameter buffer of its own whose colour texture is a new import).
+    The new segments start as copies of their templates' geometry; rebuild() then writes theirs. What is added:
+    vertex streams and blocks (copies), the segment (inserted: later segments move up), a slot in the mesh's material
+    set (a set of one becomes an array of two), a segment context in its instance (inserted), the material, its parameter buffer (a new instance list after
+    the others, with its header-class layout), its asset reference (named like the template's, see NewSegment), and an
+    import per new texture name."""
+    import cluster_write as cw
+    mm = MapModel(path, data)
+    g, c = mm.g, mm.c
+    e = cw.Editable(data, path)
+
+    def lists(name: str) -> list[int]:
+        return [i for i, l in enumerate(e.lists) if e.classes[l.cls].name == name]
+
+    imp0 = lists("PAssetReferenceImport")[0]
+    imp_names = [g.string(imp0, i) for i in range(c.lists[imp0].count)]
+    imp_type = next(u.type_id for u in c.user_fixups if c.type_name(u.type_id) == "PAssetReferenceImport")
+    mat_tex = mm.material_textures()
+    textures: list[str] = []                 # new import names, in order
+    for ns in news:
+        if ns.texture not in textures:
+            textures.append(ns.texture)
+    # what each new segment copies, read before anything moves
+    plan = []
+    for ns in news:
+        seg = mm.segments[ns.template]
+        why = template_problem(mm, seg)
+        if why:
+            raise ValueError(f"segment {ns.template} cannot be a template: {why}")
+        (slot,) = [f for f in e.find("pointer", mm.mesh_list, seg.mesh, 0x34) if (f.array_index or 0) == seg.material]
+        mo = slot.dest_object
+        (pbf,) = e.find("pointer", slot.dest_list, mo, 4)
+        inst = next(i.index for i in mm.instances if i.mesh == seg.mesh)
+        plan.append(dict(ns=ns, seg=seg, mat_list=slot.dest_list, mat=mo, pb=pbf.dest_list, inst=inst,
+                         seg_bytes=bytes(e.obj(seg.li, seg.oi)),
+                         seg_fix=[replace(f) for f in e.lists[seg.li].fixups["pointer"] if f.source_object == seg.oi],
+                         pos_in_mesh=mm.meshes[seg.mesh].index(seg.number),
+                         base=base_texture(mat_tex[seg.material_name])))
+    # 1. parameter buffers (the only new lists), after the last one; their colour texture is the new import
+    at = lists("PParameterBuffer")[-1] + 1
+    tex_uf: dict[str, int] = {}
+    for k, p in enumerate(plan):
+        nl = e.copy_list(p["pb"])
+        # sampler states of its own: in the game's files each belongs to one buffer
+        (sst,) = lists("PSamplerState")
+        own: dict[int, int] = {}
+        for f in nl.fixups["pointer"]:
+            if f.user_fixup is None and f.dest_list == sst:
+                if f.dest_object not in own:
+                    own[f.dest_object] = e.clone_object(sst, f.dest_object)
+                f.dest_object = own[f.dest_object]
+        # one user-fixup record per import, shared by the buffers that use it (the game's files have no two equal ones)
+        if p["ns"].texture not in tex_uf:
+            tex_uf[p["ns"].texture] = e.add_user_fixup(
+                imp_type, (len(imp_names) + textures.index(p["ns"].texture)).to_bytes(2, "big"))
+        uf = tex_uf[p["ns"].texture]
+        hit = 0
+        for f in nl.fixups["pointer"]:
+            if f.user_fixup is None:
+                continue
+            u = c.user_fixups[f.user_fixup]
+            if c.type_name(u.type_id) == "PAssetReferenceImport" and \
+                    imp_names[u.value].lower().endswith(".dds") and \
+                    texture_archive_path(imp_names[u.value]) == p["base"]:
+                f.user_fixup = uf
+                hit += 1
+        if not hit:
+            raise ValueError(f"segment {p['seg'].number}: its material's parameter buffer names no colour texture")
+        e.insert_list(at + k, nl)
+        p["new_pb"] = at + k
+    shift = len(plan)
+
+    def moved(li: int) -> int:               # a list index of the game's file -> after the inserts
+        return li + shift if li >= at else li
+
+    (ml,), (sl,), (bl,) = lists("PMesh"), lists("PMeshSegment"), lists("PDataBlock")
+    (stl,), (il,), (cl,) = lists("PVertexStream"), lists("PMeshInstance"), lists("PMeshInstanceSegmentContext")
+    imp, arl = lists("PAssetReferenceImport")[0], lists("PAssetReference")[0]
+    # 2. imports of the new textures (copies of the first texture import, renamed)
+    first_dds = next(i for i, n in enumerate(imp_names) if n.lower().endswith(".dds"))
+    for t in textures:
+        ni = e.clone_object(imp, first_dds)
+        for f in e.find("array", imp, ni, 4):
+            f.offset = e.add_string(imp, t)
+    for p in plan:
+        ns, seg = p["ns"], p["seg"]
+        matl = moved(p["mat_list"])
+        # 3. the material and its name
+        nm = e.clone_object(matl, p["mat"])
+        for f in e.find("pointer", matl, nm, 4):
+            f.dest_list, f.dest_object = p["new_pb"], 0
+        for ao in range(e.lists[arl].count):
+            if any(f.dest_list == matl and f.dest_object == p["mat"] for f in e.find("pointer", arl, ao, 0x1C)):
+                # the template's name with ours after it: the game reads the PS2 texture numbers from the part
+                # after "#_collada_<map>_" (an id of another form crashes it when the map loads)
+                na = e.clone_object(arl, ao)
+                for f in e.find("pointer", arl, na, 0x1C):
+                    f.dest_object = nm
+                for f in e.find("array", arl, na, 0x18):
+                    f.offset = e.add_string(arl, f"{g.string(arl, ao)}-{ns.name}")
+                break
+        # 4. vertex streams and blocks (copies; rebuild() writes their data)
+        bfirst = e.lists[bl].count
+        for b in seg.blocks:
+            _, stids = g.inline_array(b.li, b.oi, 0x08)
+            sfirst = e.lists[stl].count
+            for sid in stids:
+                e.clone_object(stl, sid)
+            nb = e.clone_object(bl, b.oi)
+            for f in e.find("pointer", bl, nb, 0x0C):
+                f.dest_object = sfirst
+        # 5. the segment, after its mesh's others
+        (msf,) = e.find("pointer", ml, seg.mesh, 0x04)
+        pos = msf.dest_object + msf.array_index
+        nslots = struct.unpack_from("<I", e.obj(ml, seg.mesh), 0x30)[0]
+        sb = bytearray(p["seg_bytes"])
+        struct.pack_into("<I", sb, 0, nslots)                    # m_materialIndex: the new slot
+        e.insert_objects(sl, pos, [bytes(sb)])
+        for f in p["seg_fix"]:
+            nf = replace(f, source_object=pos)
+            if e.offset_of(nf) == 0x2C:                          # m_vertexData
+                nf.dest_object = bfirst
+            e.add_fixup("pointer", nf)
+        msf.array_index += 1
+        mo_ = e.obj(ml, seg.mesh)
+        struct.pack_into("<I", mo_, 0, struct.unpack_from("<I", mo_, 0)[0] + 1)
+        # 6. a slot in the mesh's material set. A set of one has no pointer-array record: the slot's pointer is the
+        # material itself (+0x34). It gets one, of two, which the slot's pointer (array index 0) then fills.
+        tmpl = e.find("pointer", ml, seg.mesh, 0x34)[0]
+        pafs = e.find("pointer_array", ml, seg.mesh, 0x34)
+        if pafs:
+            pafs[0].count += 1
+            e.lists[ml].pointers_in_arrays += 1
+        else:
+            rec = replace(tmpl, user_fixup=None, dest_list=None, dest_object=None, dest_offset=None,
+                          array_index=None, count=2, offset=0)
+            recs = e.lists[ml].fixups["pointer_array"]
+            recs.insert(sum(1 for f in recs if f.source_object < seg.mesh), rec)
+            e.lists[ml].pointers_in_arrays += 2
+            tmpl.array_index = 0             # a set of one may leave the index out
+        e.add_fixup("pointer", replace(tmpl, array_index=nslots, dest_list=matl, dest_object=nm))
+        struct.pack_into("<I", mo_, 0x30, nslots + 1)
+        # 7. a segment context in the instance
+        (icf,) = e.find("pointer", il, p["inst"], 0x28)
+        e.clone_object(cl, icf.dest_object + p["pos_in_mesh"], at=icf.dest_object + icf.array_index)
+        icf.array_index += 1
+        io = e.obj(il, p["inst"])
+        struct.pack_into("<I", io, 0x24, struct.unpack_from("<I", io, 0x24)[0] + 1)
+    return e.write()
+
+
+def rename_texture(data: bytes, new_id: str) -> bytes:
+    """A texture file whose asset reference names it `new_id` (the import name a material uses for it)."""
+    import cluster_write as cw
+    e = cw.Editable(data, new_id)
+    (arl,) = [i for i, l in enumerate(e.lists) if e.classes[l.cls].name == "PAssetReference"]
+    for f in e.find("array", arl, 0, 0x18):
+        e.lists[arl].arrays = bytearray()
+        f.offset = e.add_string(arl, new_id)
+    return e.write()
+
+
+def asset_header_with(text: bytes, new_files: list[str]) -> bytes:
+    """A map's asset header (<map>.ahwin32: the files the game loads for the map, read when the map is set up) with
+    `new_files` (archive paths) listed after its last texture."""
+    lines = text.decode("latin-1").split("\r\n")
+    last = max(i for i, ln in enumerate(lines) if "/tex/D3D11/" in ln and ln.lstrip(",").startswith('"/'))
+    for k, ln in enumerate(lines):
+        m = re.match(r"(const Phyre::PUInt32 g_fileNamesCount = )(\d+);", ln)
+        if m:
+            lines[k] = f"{m.group(1)}{int(m.group(2)) + len(new_files)};"
+    add = []
+    for p in new_files:
+        rest = p.split("ps3data/", 1)[1]
+        head, _, name = rest.rpartition("/")
+        head = head.replace("/d3d11", "/D3D11")
+        add.append(f',"/FFX_Data/GameData/PS3Data/{head}/{name}"')
+    lines[last + 1:last + 1] = add
+    return "\r\n".join(lines).encode("latin-1")
+
+
 def texture_archive_path(ref: str) -> str:
     """"PS3Data/map/nagi/nagi00/tex/12544_20_000_000_4_256_256.dds" -> the D3D11 file in the archive."""
     head, _, name = ref.replace("\\", "/").rpartition("/")
@@ -639,6 +844,7 @@ class GlbMesh:
     segment: int | None
     attrs: dict[str, list[tuple]]      # glTF attribute name -> values (world space, game units for POSITION)
     indices: list[int]
+    extras: dict = field(default_factory=dict)
 
 
 def read_glb(data: bytes) -> list[GlbMesh]:
@@ -704,7 +910,7 @@ def read_glb(data: bytes) -> list[GlbMesh]:
             if seg is None:
                 mm = re.match(r"s(\d+)\b", node.get("name", ""))
                 seg = int(mm.group(1)) if mm else None
-            out.append(GlbMesh(node.get("name", ""), seg if seg is None else int(seg), attrs, indices))
+            out.append(GlbMesh(node.get("name", ""), seg if seg is None else int(seg), attrs, indices, extras))
         for k in node.get("children", []):
             walk(k, m)
 
@@ -804,8 +1010,8 @@ def edits_from_glb(mm: MapModel, meshes: list[GlbMesh], log=print) -> dict[int, 
     by_seg: dict[int, list[GlbMesh]] = {}
     for m in meshes:
         if m.segment is None:
-            log(f"  {m.name!r}: no ffxo_segment and no s<number> name; left out (join new geometry into a segment's "
-                f"object to give it that segment's material)")
+            log(f"  {m.name!r}: no ffxo_segment, no s<number> name and no ffxo_texture; left out (join new geometry "
+                f"into a segment's object to give it that segment's material, or give it a texture of its own)")
             continue
         if m.segment < 0:
             continue
@@ -819,18 +1025,7 @@ def edits_from_glb(mm: MapModel, meshes: list[GlbMesh], log=print) -> dict[int, 
         if not seg.editable:
             log(f"  segment {n}: cannot be edited ({seg.why}); left as it is")
             continue
-        attrs: dict[str, list] = {}
-        idx: list[int] = []
-        for p in parts:
-            base = len(attrs.get("POSITION", []))
-            cnt = len(p.attrs.get("POSITION", []))
-            for k in set(attrs) | set(p.attrs):
-                attrs.setdefault(k, [None] * base).extend(p.attrs.get(k, [None] * cnt))
-            idx += [base + i for i in p.indices]
-        pos = [from_gltf(p) for p in attrs.get("POSITION", [])]
-        if "NORMAL" in attrs:
-            attrs["NORMAL"] = [(-v[0], v[1], v[2]) if v is not None else None for v in attrs["NORMAL"]]
-        idx = flip_winding(idx)
+        pos, attrs, idx = _from_parts(parts)
         orig = mm.read(seg)
         opos = [v[:3] for v in orig.streams["Vertex"]]
         uvs = uv_attrs(orig)
@@ -841,6 +1036,22 @@ def edits_from_glb(mm: MapModel, meshes: list[GlbMesh], log=print) -> dict[int, 
             continue
         edits[n] = _geo_for(seg, orig, pos, attrs, idx)
     return edits
+
+
+def _from_parts(parts: list[GlbMesh]) -> tuple[list, dict, list[int]]:
+    """glTF meshes (one segment's) -> map-space positions, attributes (normals in map space) and triangles."""
+    attrs: dict[str, list] = {}
+    idx: list[int] = []
+    for p in parts:
+        base = len(attrs.get("POSITION", []))
+        cnt = len(p.attrs.get("POSITION", []))
+        for k in set(attrs) | set(p.attrs):
+            attrs.setdefault(k, [None] * base).extend(p.attrs.get(k, [None] * cnt))
+        idx += [base + i for i in p.indices]
+    pos = [from_gltf(p) for p in attrs.get("POSITION", [])]
+    if "NORMAL" in attrs:
+        attrs["NORMAL"] = [(-v[0], v[1], v[2]) if v is not None else None for v in attrs["NORMAL"]]
+    return pos, attrs, flip_winding(idx)
 
 
 def _geo_for(seg: Segment, orig: Geo, pos: list, attrs: dict, idx: list[int]) -> Geo:
@@ -916,12 +1127,119 @@ def _nearest(src: list, dst: list) -> list[int]:
     return out
 
 
-def build(map_spec: str, glb: Path, log=print) -> tuple[str, bytes, dict[int, Geo]]:
-    """(archive path, the map's model with the glTF file's edits, the edits)."""
+def _safe_name(s: str) -> str:
+    return re.sub(r"[^a-z0-9_]+", "_", s.lower()).strip("_") or "new"
+
+
+def nearest_template(mm: MapModel, pos: list) -> int:
+    """The usable template segment (template_problem) with the vertex nearest to the points' centre, opaque
+    materials first."""
+    cx = [sum(p[k] for p in pos) / len(pos) for k in range(3)]
+    best = None
+    for s in mm.segments:
+        if template_problem(mm, s):
+            continue
+        # the nearest vertex, not the bounds: the sky dome's bounds hold the whole map
+        dist = min(sum((p[k] - cx[k]) ** 2 for k in range(3)) for p in mm.positions(s))
+        key = ("opaque" not in s.material_name, dist)
+        if best is None or key < best[0]:
+            best = (key, s.number)
+    if best is None:
+        raise ValueError("no segment of this map can be a template for new ones")
+    return best[1]
+
+
+def light_under(mm: MapModel, pos: list) -> tuple:
+    """The map's baked light (vertex colour) on the surface under the points' centre: the colour inside the triangle
+    straight below or above it (map y is vertical) nearest the points' height range; neutral (128/255) if none."""
+    cx = sum(p[0] for p in pos) / len(pos)
+    cz = sum(p[2] for p in pos) / len(pos)
+    ylo, yhi = min(p[1] for p in pos), max(p[1] for p in pos)
+    best = None
+    for s in mm.segments:
+        if not s.editable or "Color" not in s.keys:
+            continue
+        g = mm.read(s)
+        vs, cs = g.streams["Vertex"], g.streams["Color"]
+        for t in range(0, len(g.indices) - 2, 3):
+            a, b, c = (vs[i] for i in g.indices[t:t + 3])
+            den = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
+            if abs(den) < 1e-9:
+                continue
+            u = ((b[2] - c[2]) * (cx - c[0]) + (c[0] - b[0]) * (cz - c[2])) / den
+            v = ((c[2] - a[2]) * (cx - c[0]) + (a[0] - c[0]) * (cz - c[2])) / den
+            w = 1 - u - v
+            if min(u, v, w) < 0:
+                continue
+            y = u * a[1] + v * b[1] + w * c[1]
+            gap = max(0.0, ylo - y, y - yhi)
+            if best is None or gap < best[0]:
+                ca, cb, cc = (cs[i] for i in g.indices[t:t + 3])
+                best = (gap, tuple(u * p + v * q + w * r for p, q, r in zip(ca, cb, cc)))
+    return best[1] if best else (128 / 255, 128 / 255, 128 / 255, 1.0)
+
+
+def build(map_spec: str, glb: Path, log=print) -> tuple[str, bytes, dict[int, Geo], list[tuple[str, bytes]]]:
+    """(archive path, the map's model with the glTF file's edits, the edits, other files: [(archive path, bytes)]).
+
+    An object with no segment but an `ffxo_texture` (a PNG, relative to the glTF file) becomes a new segment with a
+    material and a texture of its own (add_segments). Its template is `ffxo_like` (a segment number) if given, else
+    the nearest usable segment. Without vertex colours (the game's baked light) it takes the light of the surface
+    under it (light_under). Its texture is listed in the map's asset header (<map>.ahwin32), which is then one of
+    the other files, with the new textures (.dds.phyre, in the template texture's format)."""
+    import texture as tx
     path, d = load(map_spec)
     mm = MapModel(path, d)
-    edits = edits_from_glb(mm, read_glb(glb.read_bytes()), log)
-    return path, mm.rebuild(edits), edits
+    meshes = read_glb(glb.read_bytes())
+    new = [m for m in meshes if m.segment is None and m.extras.get("ffxo_texture")]
+    edits = edits_from_glb(mm, [m for m in meshes if not any(m is n for n in new)], log)
+    if not new:
+        return path, mm.rebuild(edits), edits, []
+    area_map = path.lower().split("/map/", 1)[1].split("/mdl/", 1)[0]       # "nagi/nagi00"
+    specs, geos, pngs = [], [], {}
+    for m in new:
+        pos, attrs, idx = _from_parts([m])
+        if not idx:
+            log(f"  {m.name!r}: no triangles; left out")
+            continue
+        if not attrs.get("COLOR_0") or all(c is None for c in attrs["COLOR_0"]):
+            attrs["COLOR_0"] = [light_under(mm, pos)] * len(pos)
+        png = (glb.parent / m.extras["ffxo_texture"]).resolve()
+        ref = f"PS3Data/map/{area_map}/tex/ffxo_{_safe_name(png.stem)}.dds"
+        pngs.setdefault(ref, png)
+        like = m.extras.get("ffxo_like")
+        t = int(like) if like is not None else nearest_template(mm, pos)
+        specs.append(NewSegment(t, ref, f"ffxo_{_safe_name(m.name)}"))
+        geos.append((pos, attrs, idx))
+        log(f"  {m.name!r}: a new segment like segment {t} ({mm.segments[t].material_name}), texture {png.name}")
+    if not specs:
+        return path, mm.rebuild(edits), edits, []
+    d2 = add_segments(path, d, specs)
+    mm2 = MapModel(path, d2)
+    seen: dict[int, int] = {}
+    numbers = []
+    for sp in specs:                         # the new segments follow their mesh's others, in order
+        mesh = mm.segments[sp.template].mesh
+        numbers.append(mm2.meshes[mesh][len(mm.meshes[mesh]) + seen.get(mesh, 0)])
+        seen[mesh] = seen.get(mesh, 0) + 1
+    edits2 = {mm2.meshes[mm.segments[n].mesh][mm.meshes[mm.segments[n].mesh].index(n)]: g for n, g in edits.items()}
+    for sp, n, (pos, attrs, idx) in zip(specs, numbers, geos):
+        tmpl = mm2.segments[mm2.meshes[mm.segments[sp.template].mesh][mm.meshes[mm.segments[sp.template].mesh]
+                                                                       .index(sp.template)]]
+        edits2[n] = _geo_for(mm2.segments[n], mm2.read(tmpl), pos, attrs, idx)
+    files = []
+    mat_tex = mm.material_textures()
+    for ref, png in pngs.items():
+        sp = next(x for x in specs if x.texture == ref)
+        tp, td = load(base_texture(mat_tex[mm.segments[sp.template].material_name]))
+        w, h, rgba = tx.png_read(png)
+        t = tx.read(td, tp)
+        files.append((texture_archive_path(ref), rename_texture(tx.make(t, w, h, rgba), ref)))
+        log(f"  texture {texture_archive_path(ref).rsplit('/', 1)[1]}: {png.name} ({w}x{h}) as {t.fmt}")
+    hp = f"ffx_data/gamedata/ps3data/map/{area_map}/{area_map.split('/')[1]}.ahwin32"
+    _, hd = load(hp)
+    files.append((hp, asset_header_with(hd, [texture_archive_path(r) for r in pngs])))
+    return path, mm2.rebuild(edits2), edits2, files
 
 
 # ================================================================ commands

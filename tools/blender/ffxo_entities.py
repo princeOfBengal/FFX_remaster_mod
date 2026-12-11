@@ -366,6 +366,15 @@ def texture_geometry(loc: str, m: dict, objs: list) -> None:
     game = geo_mod.export_textures(seg_tex.values(), MAPS / loc / "game_textures", log=lambda _m: None)
     mats: dict[str, bpy.types.Material] = {}
     for o in objs:
+        if o.get("ffxo_texture"):            # a new object with a texture of its own (export_geometry)
+            png = MAPS / loc / o["ffxo_texture"]
+            key = f"own {png.name}"
+            if key not in mats and png.exists():
+                mats[key] = image_material(f"ffxo {png.stem}", png, False)
+            if key in mats:
+                o.data.materials.clear()
+                o.data.materials.append(mats[key])
+            continue
         n = o.get("ffxo_segment")
         if n is None:
             hit = re.match(r"s(\d+)", o.name)
@@ -376,23 +385,60 @@ def texture_geometry(loc: str, m: dict, objs: list) -> None:
         stem = geo_mod.texture_stem(tp)
         if stem not in mats:
             png = own.get(stem, game[tp])
-            mat = bpy.data.materials.new(f"ffxo {stem}")
-            mat.use_nodes = True
-            nt = mat.node_tree
-            bsdf = next(nd for nd in nt.nodes if nd.type == "BSDF_PRINCIPLED")
-            img = nt.nodes.new("ShaderNodeTexImage")
-            img.image = bpy.data.images.load(str(png), check_existing=True)
-            img.location = (-400, 200)
-            nt.links.new(img.outputs["Color"], bsdf.inputs["Base Color"])
-            if any("transparent" in ms.name for ms in o.material_slots if ms.material):
-                nt.links.new(img.outputs["Alpha"], bsdf.inputs["Alpha"])
-            bsdf.inputs["Roughness"].default_value = 0.9
-            mat["ffxo_texture"] = stem
-            mats[stem] = mat
+            alpha = any("transparent" in ms.name for ms in o.material_slots if ms.material)
+            mats[stem] = image_material(f"ffxo {stem}", png, alpha)
+            mats[stem]["ffxo_game_texture"] = stem
         o.data.materials.clear()
         o.data.materials.append(mats[stem])
     print(f"FFXO scene: {len(mats)} textures on the geometry"
           + (f" ({len([s for s in mats if s in own])} of the location's own)" if own else ""))
+
+
+def image_material(name: str, png: Path, alpha: bool) -> bpy.types.Material:
+    """A material showing one image (UV map 1), its alpha too if `alpha`."""
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    bsdf = next(nd for nd in nt.nodes if nd.type == "BSDF_PRINCIPLED")
+    img = nt.nodes.new("ShaderNodeTexImage")
+    img.image = bpy.data.images.load(str(png), check_existing=True)
+    img.location = (-400, 200)
+    nt.links.new(img.outputs["Color"], bsdf.inputs["Base Color"])
+    if alpha:
+        nt.links.new(img.outputs["Alpha"], bsdf.inputs["Alpha"])
+    bsdf.inputs["Roughness"].default_value = 0.9
+    return mat
+
+
+def mark_new_objects(loc: str, objs: list) -> int:
+    """Each geometry object that is no segment of the map (a new one) gets "ffxo_texture": the image of its material's
+    first Image Texture node, as a path relative to the location's folder. An image with no file there yet (made or
+    painted in Blender) is saved there as a PNG first. tools/maps/geometry.py turns these objects into new segments
+    with materials of their own."""
+    own = MAPS / loc
+    n = 0
+    for o in objs:
+        if o.type != "MESH" or o.get("ffxo_segment") is not None or re.match(r"s\d+", o.name):
+            continue
+        img = None
+        for ms in o.material_slots:
+            if ms.material and ms.material.use_nodes:
+                img = next((nd.image for nd in ms.material.node_tree.nodes
+                            if nd.type == "TEX_IMAGE" and nd.image is not None), None)
+            if img:
+                break
+        if img is None:
+            print(f"FFXO export: {o.name!r} is not a segment of the map and has no image texture; left out")
+            continue
+        src = Path(bpy.path.abspath(img.filepath)) if img.filepath else None
+        if src is None or not src.exists() or img.is_dirty or own not in src.resolve().parents:
+            src = own / f"{re.sub(r'[^A-Za-z0-9_]+', '_', Path(img.name).stem)}.png"
+            img.filepath_raw = str(src)
+            img.file_format = "PNG"
+            img.save()
+        o["ffxo_texture"] = src.resolve().relative_to(own.resolve()).as_posix()
+        n += 1
+    return n
 
 
 def export_geometry(loc: str, m: dict) -> Path | None:
@@ -401,6 +447,9 @@ def export_geometry(loc: str, m: dict) -> Path | None:
     if coll is None or "geometry" not in m:
         return None
     out = MAPS / loc / m["geometry"]
+    new = mark_new_objects(loc, list(coll.all_objects))
+    if new:
+        print(f"FFXO export: {new} new objects with textures of their own")
     bpy.ops.object.select_all(action="DESELECT")
     for o in coll.all_objects:
         o.select_set(True)

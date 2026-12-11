@@ -7,7 +7,8 @@
 content/maps/<location>.json may name, beside it in content/maps/<location>/:
   "walkmesh": an OBJ floor      -> the map's mapout.vpa with that floor (tools/maps/vpa.py)
   "geometry": a glTF binary     -> the map's HD model (.dae.phyre) with the segments the file changes
-                                    (tools/maps/geometry.py)
+                                    (tools/maps/geometry.py), and for new objects with textures of their own, the
+                                    textures and the map's asset header (.ahwin32) listing them
   "textures": {name: PNG}       -> the map's textures of those names (.dds.phyre, e.g. "12544_20_000_000_4_256_256")
                                     with new images, in their own formats (tools/phyre/texture.py)
   "script":   an .atel listing   -> the source event's .ebp with the workers in the listing rebuilt (tools/maps/ebp.py)
@@ -76,13 +77,18 @@ def build(loc: str) -> int:
         glb = own / m["geometry"]
         notes: list[str] = []
         try:
-            path, data, edits = geometry.build(map_name, glb, log=notes.append)
+            path, data, edits, extra = geometry.build(map_name, glb, log=notes.append)
         except ValueError as e:
             print(f"location {loc}: {glb.name}: {e}")
             return 1
         out = out_root / path.lower()
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(data)
+        for xp, xd in extra:                 # new textures and the asset header listing them
+            xo = out_root / xp.lower()
+            xo.parent.mkdir(parents=True, exist_ok=True)
+            xo.write_bytes(xd)
+            notes.append(f"{xo.relative_to(ROOT)}: {len(xd)} bytes")
         verts = sum(len(g.streams["Vertex"]) for g in edits.values())
         tris = sum(len(g.indices) for g in edits.values()) // 3
         print(f"{out.relative_to(ROOT)}: HD model of {map_name} from {glb.name}: {len(edits)} segments changed "
