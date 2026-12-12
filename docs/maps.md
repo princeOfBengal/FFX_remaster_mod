@@ -1174,6 +1174,70 @@ places.
   plain map's gives 0 pixels after the first walk and 3 (of 1080) after the second, where Tidus stood about 4 units
   further on. The same view before the camera move was off by 30 or more.
 
+## Cameras placed in Blender (C3, sixth part)
+
+Status: built and **tried in game 2026-12-12: works** (results below). Code: tools/maps/cameras.py,
+tools/blender/ffxo_entities.py (cameras in the scene and in `export`), tools/maps/location.py (`"cameras"`).
+
+Moving every camera with the map ("camera_move") fits a map that is moved or raised. A map whose shape changes needs
+its cameras placed one by one. A location that names a cameras file
+
+```json
+"cameras": "cameras.json"
+```
+
+gets the source event's cameras in its Blender scene (`ffxo_entities.py -- scene <location>`), in the collection
+"ffxo cameras", one collection per worker function that sets a camera ("w70 f13"):
+- an eye position (`camSetPos`) is a Blender camera, aimed at its look-at point (or at the middle of its filters). Its
+  lens comes from the function's screen depth, so looking through it (Numpad 0) shows roughly the game's view;
+- an eye set by angles and a distance from a look-at point (`camSetPolar`) is a camera there too. Moving it or the
+  look-at point changes the angles and distance;
+- a look-at point (`refSetPos`) is an empty;
+- a filter line is an edge, a height range two vertices, a hypot point an empty;
+- a spline or a block of data points is a line of vertices, in the collection itself ("data 0x3dc0 (spline)").
+
+Each object names its call in `ffxo_call` (for example `w70 f13 camSetPos 0`: the first `camSetPos` in function 13 of
+worker 70, numbered as in the game's file; `cameras.py list <event>` lists them all) or its block in `ffxo_data`.
+Move them, or their vertices in Edit Mode. `export` then writes every call and block that now differs from the game's
+(moved by `"camera_move"`, if given) into the cameras file, as values in game units. The build sets those outright
+and moves the rest. A block keeps its number of points. A camera that follows an actor with fixed angles (refSetAct
+with camSetPolar) moves with the actor and isn't shown, and neither are calls the script computes.
+
+**What the calls mean** (decompiled, docs/re/ffx-exe.md): `camSetPolar (yaw, pitch, distance)` puts the eye at
+look-at + distance × (cos pitch cos yaw, sin pitch, cos pitch sin yaw), angles in degrees, absolutely
+(`camSetPolarOffset` adds to the current ones). `camSetScrDpt` is the screen depth: the field of view's half height
+has a tangent of 224 / depth (measured in game, below).
+
+**Finding a map's camera:** many functions set up the same camera, and only the camera worker's calls are shown. In
+nagi0000, `camSetPos(-637.2, 1.4, -201)` with its filters is in workers 63, 70, 144 and 146; only worker 70 (the camera
+worker) set it at entrance 4. The mod's ATEL trace logs every camera call with its worker, in the core log
+(`ATEL w70 6002...`).
+
+**Offline check** (`cameras.py check`): in each of the 396 events, the first call of each kind with constant values
+and the first data block are set outright, and the rest are moved. Each set call must read back as given, each moved
+coordinate moved, every other line the same, and the shared data the same apart from the points written. All 396
+pass: 2,522 calls and blocks set, 67,981 coordinates and 5,007 points moved. Through Blender, a scene exported without
+changes writes no edits (polar cameras included). A polar camera moved 30 units up exports angles that put it there to
+the third decimal.
+
+**Test location `calm_cameras`:** the plain Calm Lands with three edits made in its Blender scene: the agency's fixed
+eye (`w70 f13 camSetPos 0`) moved 120 up and 60 along x, the eye path at entrance 0 (`data 0x3dc0`, the spline of
+`w70 f6`) raised 60, and a polar camera moved up 30. Compare each place with the plain map.
+
+### Results (2026-12-12, save 87, nothing saved)
+
+- The location serves its own `nagi0000.ebp`.
+- Entrance 0: the eye rides the raised path. The camera looks down on Tidus from above the gorge; the plain map's looks
+  along it at his height.
+- Entrance 4: the first try edited worker 63's copy of the agency camera, and the view stayed the game's. The trace
+  showed worker 70 setting it, so the edit moved to `w70 f13` (rebuilt and copied in, then `maps`). After that, the
+  trace shows `camSetPos(-577.176, -118.556, -200.97)`, the value placed in Blender, and the view looks down on the
+  agency from high on its left.
+- Field of view: with Tidus 17 units tall and the field of view's half height at 224 / screen depth, he should be 290
+  and 143 pixels tall (of 1080) in the plain and edited views. He measures 287 and 145. His feet sit about 40 pixels
+  higher than predicted in both, so the look-at point is a little lower than 13 units above his feet.
+- Not done: no polar camera was seen in game (none is set where the test went).
+
 Note: a location's files are read from the deployed mod (`fahrenheit/mods/ffxo.core/resources/maps/`), not the repo.
 A rebuild needs a deploy, or a copy into that folder and the `maps` command, before the game sees it.
 
@@ -1183,7 +1247,7 @@ A rebuild needs a deploy, or a copy into that folder and the `maps` command, bef
   spheres and chests (in 101 of the 107 maps with chests; items, gil, key items and equipment) can be placed in
   Blender now, and an exit can lead into another mod location.
 - **Geometry (C3).** Done: geometry and textures of a location's own, new objects with textures of their own (new
-  segments and materials), swaying segments, and cameras moved with a moved map. Next part: cameras placed one by one
-  (in Blender) for a map whose shape changes, not only its place.
+  segments and materials), swaying segments, cameras moved with a moved map, and cameras placed in Blender. Not
+  looked at yet: the map's lights and effects, which stay where they were.
 - **Unused host rooms.** The exe still has unused developer rooms (`test01`…`test39`, `sample01`, `camtest0`) that
   could host locations without sharing a real map's room.

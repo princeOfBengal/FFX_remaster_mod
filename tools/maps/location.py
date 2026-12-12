@@ -19,6 +19,9 @@ content/maps/<location>.json may name, beside it in content/maps/<location>/:
   "camera_move": [x, y, z]       -> the source event's cameras moved by that much, in game units as `where` prints
                                     them (y down: [0, -20, 0] for a map raised 20), for a moved or raised map
                                     (tools/maps/cameras.py); workers in "script" are taken as they are
+  "cameras": a cameras.json        -> the source event's camera calls and spline/data blocks it names placed there
+                                    outright (written by tools/blender/ffxo_entities.py export from the cameras
+                                    placed in Blender); the rest moved by "camera_move", if given
 The map is "map" if given, else the source event's (nagi0000 -> nagi00). The output goes to
 content/maps/<location>/build/<archive path>, which the mod serves while the location is the current scene. It is made
 from the game's own files (read from FFX_Data.vbf), so it stays out of git; the folder is emptied before each build.
@@ -113,7 +116,7 @@ def build(loc: str) -> int:
             out.write_bytes(data)
             print(f"{out.relative_to(ROOT)}: {note}")
             made += 1
-    if "script" in m or "entities" in m or "camera_move" in m:
+    if "script" in m or "entities" in m or "camera_move" in m or "cameras" in m:
         path, d = ebp.load(source)
         ev = ebp.parse(path, d)
         listing, names = "", []
@@ -134,12 +137,16 @@ def build(loc: str) -> int:
                 listing += gen
                 names.append(f"{m['entities']} ({len(ents)} entities)")
             cam = None
-            if "camera_move" in m:
-                mv = m["camera_move"]
+            if "camera_move" in m or "cameras" in m:
+                mv = m.get("camera_move", [0, 0, 0])
                 if not (isinstance(mv, list) and len(mv) == 3 and all(isinstance(v, (int, float)) for v in mv)):
                     raise ValueError(f'"camera_move" must be [x, y, z], not {mv!r}')
-                data, cam, res = cameras.build_moved(ev, tuple(float(v) for v in mv), listing)
-                names.append(f"camera_move {mv}")
+                calls, cdata = cameras.load_edits(own / m["cameras"]) if "cameras" in m else ({}, {})
+                data, cam, res = cameras.build_edited(ev, tuple(float(v) for v in mv), listing, calls, cdata)
+                if "camera_move" in m:
+                    names.append(f"camera_move {mv}")
+                if "cameras" in m:
+                    names.append(f"{m['cameras']} ({len(calls)} calls, {len(cdata)} blocks)")
             else:
                 res = ebp.build(ev, listing)
                 data = res.data
@@ -183,11 +190,11 @@ def build(loc: str) -> int:
         if lines:
             parts.append(f"{len(lines)} new line{'s' * (len(lines) > 1)} ({first}..{first + len(lines) - 1})")
         if cam is not None:
-            parts.append("its cameras moved")
+            parts.append("its cameras moved or placed")
         print(f"{out.relative_to(ROOT)}: script of {source} with {', '.join(parts)} from {' + '.join(names)} "
               f"({len(data) - len(d):+} bytes)")
         if cam is not None:
-            print(f"  cameras moved by {m['camera_move']}: {cameras.summary(cam)}")
+            print(f"  cameras: {cameras.summary(cam)}")
         moved = {o: n for o, n in res.new_of.items() if o != n}
         if moved:
             print(f"  renumbered: {', '.join(f'{o}->{n}' for o, n in moved.items())}; "
@@ -195,7 +202,7 @@ def build(loc: str) -> int:
         made += 1
     if not made:
         print(f"location {loc}: nothing to build (no \"walkmesh\", \"geometry\", \"textures\", \"script\", "
-              f"\"entities\" or \"camera_move\")")
+              f"\"entities\", \"camera_move\" or \"cameras\")")
     return 0
 
 

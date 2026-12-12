@@ -1,0 +1,6 @@
+{
+  "display": "Calm Lands (cameras placed in Blender)",
+  "source": "nagi0000",
+  "cameras": "cameras.json",
+  "note": "C3 test: the plain Calm Lands travel agency map with some of its cameras placed in Blender: the fixed eye near the agency (entrance 4, w70 f13 camSetPos 0) moved up and to the side, the eye path near entrance 0 (the spline 0x3dc0 of w70 f6) raised 60 units, and one polar camera (w63 f6 camSetPolar 0) moved up 30, to test the angle conversion. Made by: blender -b -P tools/blender/ffxo_entities.py -- scene calm_cameras; the cameras moved in Blender; export calm_cameras; then tools/maps/location.py build calm_cameras (docs/maps.md, \"Cameras placed in Blender\"). The .blend holds the game's floor and stays out of git."
+}

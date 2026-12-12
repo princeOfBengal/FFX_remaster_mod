@@ -48,6 +48,23 @@ segment of the map's HD model (its name starts "s<number>"; ffxo_segment holds t
 faces, or join new ones into it (Ctrl+J) to give them its material. A deleted object leaves its segment as the game's;
 an object with no faces left empties it. The file holds the game's geometry, so it stays out of git.
 
+Cameras (plan milestone C3, docs/maps.md "Cameras placed in Blender"): if the location names "cameras" (a .json beside
+it), `scene` also shows the source event's cameras, as a build makes them (moved by "camera_move", with the edits in
+that file), in the collection "ffxo cameras", one collection per worker function that sets a camera ("w70 f11"); each
+object holds the call it stands for in ffxo_call (tools/maps/cameras.py names them) or a data block in ffxo_data:
+  camSetPos       a camera at the eye, aimed at its look-at point (or at its filters' middle), its lens from the
+                  function's screen depth (camSetScrDpt), so looking through it (Numpad 0) shows the game's view
+  camSetPolar     a camera at the eye it puts at its distance and angles from the function's look-at point
+                  (refSetPos); moving it or the look-at point changes the angles and distance
+  refSetPos       an empty at the look-at point
+  …Filter, …Filter2   an edge (vertices 0 and 1): a line on the ground the look-at point is kept to one side of
+  …FilterY, …FilterY2 two vertices whose heights are the range the look-at point is kept in
+  …Hypot…          an empty at the point (for the x, z forms only its ground position counts)
+  data 0x…        the points of a spline or a block of data points (vertices in order)
+Move them (or their vertices in Edit Mode); `export` writes every call and block that differs from the game's (moved)
+into the cameras file. Calls the script computes are not shown, and neither are cameras that follow an actor
+(refSetAct with camSetPolar), which move with it.
+
 Axes: the scene is Z up, in game units; Blender (X, Y, Z) = game (x, -z, -y) (the game's y grows downwards), the same
 as importing the floor OBJ from tools/maps/vpa.py with "Y up". A game yaw a faces (cos a, 0, sin a); a marker turned by
 r about Z faces game yaw -r - pi/2.
@@ -64,6 +81,7 @@ import bpy
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT / "tools" / "maps"))
+import cameras as cam_mod  # noqa: E402
 import ebp  # noqa: E402
 import entities as ents_mod  # noqa: E402
 import geometry as geo_mod  # noqa: E402
@@ -71,6 +89,9 @@ import vpa  # noqa: E402
 
 MAPS = ROOT / "content" / "maps"
 FLOOR, REFERENCE, ENTITIES, GEOMETRY = "ffxo floor", "ffxo reference", "ffxo entities", "ffxo geometry"
+CAMERAS = "ffxo cameras"
+SCREEN_HEIGHT = 448.0         # the screen depth (camSetScrDpt) is a focal length in these units of screen height
+CAMERA_TOLERANCE = 2e-3       # game units (and degrees for polar angles): what export counts as a change
 PERSON_HEIGHT = 16.0          # marker size, game units
 GATE_HEIGHT = 20.0
 
@@ -294,6 +315,7 @@ def scene(loc: str) -> Path:
         o = add_marker(f"entrance {i}", ref, (x, y, z), yaw, am)
         o.hide_select = True
     n_geo = import_geometry(loc, m) if "geometry" in m else 0
+    n_cam = import_cameras(loc, m, ev) if "cameras" in m else 0
     own = collection(ENTITIES, "COLOR_01")
     pm = person_mesh("ffxo person")
     ef = MAPS / loc / m.get("entities", "entities.json")
@@ -333,7 +355,172 @@ def scene(loc: str) -> Path:
     out.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=str(out))
     print(f"FFXO scene: {out} ({len(floor.data.polygons)} floor triangles, {len(ref.objects)} reference objects, "
-          f"{len(own.objects)} entities" + (f", {n_geo} geometry objects" if n_geo else "") + ")")
+          f"{len(own.objects)} entities" + (f", {n_geo} geometry objects" if n_geo else "")
+          + (f", {n_cam} camera objects" if n_cam else "") + ")")
+    return out
+
+
+def camera_move(m: dict) -> tuple[float, float, float]:
+    mv = m.get("camera_move", [0, 0, 0])
+    return (float(mv[0]), float(mv[1]), float(mv[2]))
+
+
+def look_at(o: bpy.types.Object, target) -> None:
+    from mathutils import Vector
+    direction = Vector(target) - o.location
+    if direction.length > 1e-6:
+        o.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+
+
+def camera_object(name: str, coll: bpy.types.Collection, eye, scr_depth: float) -> bpy.types.Object:
+    cam = bpy.data.cameras.new(name)
+    cam.sensor_fit = "VERTICAL"
+    cam.sensor_height = SCREEN_HEIGHT / 10        # Blender keeps sensor sizes small: both in tenths
+    cam.lens = scr_depth / 10
+    cam.display_size = 10.0
+    cam.clip_start, cam.clip_end = 1.0, 20000.0
+    o = bpy.data.objects.new(name, cam)
+    o.location = to_blender(*eye)
+    coll.objects.link(o)
+    return o
+
+
+def point_mesh(name: str, coll: bpy.types.Collection, pts: list, edges: list) -> bpy.types.Object:
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([to_blender(*p) for p in pts], edges, [])
+    o = bpy.data.objects.new(name, me)
+    coll.objects.link(o)
+    return o
+
+
+def import_cameras(loc: str, m: dict, ev: ebp.Event) -> int:
+    """The source event's cameras, as a build makes them, into the collection "ffxo cameras"."""
+    cf = MAPS / loc / m["cameras"]
+    calls, data = cam_mod.load_edits(cf) if cf.exists() else ({}, {})
+    vals, pts = cam_mod.values_as_built(ev, camera_move(m), calls, data)
+    top = collection(CAMERAS, "COLOR_06")
+    n = 0
+    for off, ps in sorted(pts.items()):
+        kind = next((s.data[off] for s in cam_mod.shots(ev) if off in s.data), "spline")
+        o = point_mesh(f"data {off:#x} ({kind})", top, ps, [(i, i + 1) for i in range(len(ps) - 1)])
+        o["ffxo_data"] = f"{off:#x}"
+        n += 1
+    for shot in cam_mod.shots(ev):
+        sc = bpy.data.collections.new(f"w{shot.worker} f{shot.func}")
+        made: list[bpy.types.Object] = []
+        depth = next((float(c.inputs[0][2]) for c in shot.calls if c.name == "camSetScrDpt"
+                      and c.inputs[0][0] == "const"), 1024.0)
+        filt = [vals[c.id] for c in shot.calls if c.id in vals and c.name.endswith(("SetFilter", "SetFilter2"))]
+        fy = next((vals[c.id][0] for c in shot.calls if c.id in vals and c.name.endswith(("FilterY", "FilterY2"))), None)
+        looks: list[tuple[str, tuple]] = []
+        mid_xz = ((sum(f[0] + f[2] for f in filt) / (2 * len(filt)), sum(f[1] + f[3] for f in filt) / (2 * len(filt)))
+                  if filt else None)
+        eyes = []
+        for c in shot.calls:
+            if c.id not in vals:
+                continue
+            v = vals[c.id]
+            if c.name == "refSetPos":
+                o = bpy.data.objects.new(c.id, None)
+                o.empty_display_type, o.empty_display_size = "SPHERE", 3.0
+                o.location = to_blender(*v)
+                sc.objects.link(o)
+                looks.append((c.id, tuple(v)))
+            elif c.name == "camSetPos":
+                o = camera_object(c.id, sc, v, depth)
+                eyes.append(o)
+            elif c.name == "camSetPolar":
+                if not looks:
+                    continue                       # it follows an actor (refSetAct): nothing to place
+                lid, lp = looks[-1]
+                o = camera_object(c.id, sc, cam_mod.polar_eye(lp, *v), depth)
+                o["ffxo_look"] = lid
+                look_at(o, to_blender(*lp))
+            elif c.name.endswith(("SetFilter", "SetFilter2")):
+                y = fy if fy is not None else (looks[-1][1][1] if looks else 0.0)
+                o = point_mesh(c.id, sc, [(v[0], y, v[1]), (v[2], y, v[3])], [(0, 1)])
+            elif c.name.endswith(("FilterY", "FilterY2")):
+                x, z = mid_xz or ((looks[-1][1][0], looks[-1][1][2]) if looks else (0.0, 0.0))
+                o = point_mesh(c.id, sc, [(x, v[0], z), (x, v[1], z)], [(0, 1)])
+            elif "Hypot" in c.name or c.name in cam_mod.COORDS:
+                o = bpy.data.objects.new(c.id, None)
+                o.empty_display_type, o.empty_display_size = "PLAIN_AXES", 4.0
+                p = (v[0], fy if fy is not None else 0.0, v[1]) if c.axes == "xz" else tuple(v[:3])
+                o.location = to_blender(*p)
+                sc.objects.link(o)
+            else:
+                continue
+            o["ffxo_call"] = c.id
+            made.append(o)
+        k = 0
+        for o in eyes:                                # the k-th eye looks at the k-th look-at point (or the last)
+            if looks:
+                look_at(o, to_blender(*looks[min(k, len(looks) - 1)][1]))
+            elif mid_xz:
+                look_at(o, to_blender(mid_xz[0], fy if fy is not None else 0.0, mid_xz[1]))
+            k += 1
+        if made:
+            top.children.link(sc)
+            n += len(made)
+        else:
+            bpy.data.collections.remove(sc)
+    return n
+
+
+def export_cameras(loc: str, m: dict) -> Path | None:
+    """The collection "ffxo cameras" to the location's cameras file: every call and data block that differs from
+    the game's (moved by "camera_move")."""
+    coll = bpy.data.collections.get(CAMERAS)
+    if coll is None or "cameras" not in m:
+        return None
+    path, d = ebp.load(m["source"])
+    ev = ebp.parse(path, d)
+    base, base_pts = cam_mod.values_as_built(ev, camera_move(m))
+    objs = list(coll.all_objects)
+    by_id = {str(o["ffxo_call"]): o for o in objs if "ffxo_call" in o}
+    world = lambda o: to_game(*o.matrix_world.translation)             # noqa: E731
+    verts = lambda o: [to_game(*(o.matrix_world @ v.co)) for v in o.data.vertices]   # noqa: E731
+    calls, data = {}, {}
+    for cid, o in sorted(by_id.items()):
+        if cid not in base:
+            raise SystemExit(f"FFXO export: {cid} is no camera call of {m['source']}")
+        name, b = cid.split()[2], base[cid]
+        if name == "camSetPolar":
+            look = by_id.get(str(o.get("ffxo_look", "")))
+            if look is None:
+                raise SystemExit(f"FFXO export: {cid} has no look-at object ({o.get('ffxo_look')})")
+            new = cam_mod.polar_of(world(look), world(o))
+            dyaw = (new[0] - b[0] + 180) % 360 - 180
+            if abs(dyaw) <= CAMERA_TOLERANCE and all(abs(new[i] - b[i]) <= CAMERA_TOLERANCE for i in (1, 2)):
+                continue
+            new[0] = b[0] + dyaw
+        else:
+            axes = cam_mod.EDITS[name].replace("-", "")
+            if o.type == "MESH":
+                ps = verts(o)
+                if len(ps) < 2:
+                    raise SystemExit(f"FFXO export: {cid} needs its two vertices")
+                new = ([ps[0][0], ps[0][2], ps[1][0], ps[1][2]] if axes == "xzxz" else
+                       [ps[0][1], ps[1][1]] if axes == "yy" else list(ps[0]))
+            else:
+                p = world(o)
+                new = [p[0], p[2]] if axes == "xz" else list(p)
+            if all(abs(x - y) <= CAMERA_TOLERANCE for x, y in zip(new, b)):
+                continue
+        calls[cid] = [round(x, 4) for x in new]
+    for o in objs:
+        if "ffxo_data" not in o:
+            continue
+        off = int(str(o["ffxo_data"]), 16)
+        ps = verts(o)
+        if len(ps) != len(base_pts.get(off, [])):
+            raise SystemExit(f"FFXO export: {o.name} has {len(ps)} points, not {len(base_pts.get(off, []))} "
+                             f"(a block keeps its number of points)")
+        if any(abs(p[a] - q[a]) > CAMERA_TOLERANCE for p, q in zip(ps, base_pts[off]) for a in range(3)):
+            data[f"{off:#x}"] = [[round(c, 4) for c in p] for p in ps]
+    out = MAPS / loc / m["cameras"]
+    out.write_text(json.dumps({"calls": calls, "data": data}, indent=1) + "\n", encoding="utf-8")
+    print(f"FFXO export: {out} ({len(calls)} camera calls and {len(data)} data blocks placed)")
     return out
 
 
@@ -463,9 +650,10 @@ def export_geometry(loc: str, m: dict) -> Path | None:
 def export(loc: str) -> Path:
     m = json.loads((MAPS / f"{loc}.json").read_text(encoding="utf-8"))
     geo = export_geometry(loc, m)
-    if "entities" not in m and geo is not None:
-        print(f"FFXO export: {loc}.json names no \"entities\"; only the geometry was written")
-        return geo
+    cams = export_cameras(loc, m)
+    if "entities" not in m and (geo or cams) is not None:
+        print(f"FFXO export: {loc}.json names no \"entities\"; only the geometry and cameras were written")
+        return geo or cams
     coll = bpy.data.collections.get(ENTITIES)
     if coll is None:
         raise SystemExit(f"FFXO export: no collection '{ENTITIES}' in this file")
