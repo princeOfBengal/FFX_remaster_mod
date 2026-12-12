@@ -17,8 +17,9 @@ units of the model's surface).
 A rebuild keeps every object of the cluster as it is and writes the buffers again: an edited segment gets its new
 vertices and triangles (its blocks keep their streams and strides; counts, offsets and sizes are rewritten), the other
 segments their own bytes, and each instance of an edited mesh new bounds. With nothing edited the file comes back byte
-for byte (`roundtrip`). What cannot be edited (yet): a segment whose blocks another segment shares, and the meshes an
-animation modifier drives (morphs: their targets would no longer match).
+for byte (`roundtrip`). A swaying segment (grass, foliage: a morph, see Morph) can be edited too: its morph target and
+the two copies of its positions kept in the cluster are written with it (MapModel.rebuild). What cannot be edited (yet):
+a segment whose blocks another segment shares, a morph target on its own, and meshes other animation modifiers drive.
 
 The glTF file (`export`): one node per editable segment, named "s<number> <material>", with the segment's number in
 its extras (ffxo_segment); positions in game units (map space x 10), so Blender's importer puts them where
@@ -132,6 +133,19 @@ class Block:
 
 
 @dataclass
+class Morph:
+    """How the game sways a segment (grass, foliage): a PModifierNetworkDynamicMesh blends, per vertex, between two
+    copies of its positions kept in the cluster (PDynamicDataBlock: stride 12, the data in the list's array region),
+    by weights an animation drives. The first copy is the segment's own positions, the second those of its target:
+    the segment at the same place in the next mesh, which no instance draws (same vertices and triangles). Where
+    nothing sways, the two are equal. Checked in all 54 map models with such meshes (2189 segments)."""
+    target: int         # the target segment's number
+    base_block: int     # PDynamicDataBlock objects: the segment's positions,
+    target_block: int   # and the target's
+    desc: int           # its PDynamicSegmentDesc (m_elementCount at +8 = its vertex count)
+
+
+@dataclass
 class Segment:
     number: int         # position in the segment list
     li: int
@@ -149,6 +163,8 @@ class Segment:
     ibytes: int
     editable: bool = True
     why: str = ""
+    morph: Morph | None = None      # a swaying segment's morph (its target is rewritten with it)
+    morph_of: int | None = None     # a morph target: the segment it belongs to
 
     @property
     def vcount(self) -> int:
@@ -228,14 +244,19 @@ class MapModel:
             if len(users) > 1:
                 for u in users:
                     self.segments[u].editable, self.segments[u].why = False, "shares a vertex block"
-        # meshes an animation modifier refers to (morph targets)
+        # meshes an animation modifier drives: the swaying ones (Morph) can be edited, their targets go with them
+        morphed = self._morphs()
+        for n, mo in morphed.items():
+            self.segments[n].morph = mo
+            t = self.segments[mo.target]
+            t.morph_of, t.editable, t.why = n, False, f"the morph target of segment {n} (rewritten with it)"
         driven = set()
         for f in c.fixups["pointer"]:
             if f.dest_list == self.mesh_list and c.lists[f.list_index].cls.name.startswith("PModifier"):
                 driven.add(f.dest_object)
         for mi in driven:
             for n in self.meshes[mi]:
-                if self.segments[n].editable:
+                if self.segments[n].editable and n not in morphed:
                     self.segments[n].editable, self.segments[n].why = False, "animated (modifier)"
         self.instances: list[Instance] = []
         il = lists.get("PMeshInstance", [None])[0]
@@ -251,6 +272,39 @@ class MapModel:
                 for n in nums:
                     if self.segments[n].editable:
                         self.segments[n].editable, self.segments[n].why = False, "no instance draws it (a morph target?)"
+
+    def _morphs(self) -> dict[int, Morph]:
+        """The swaying segments (see Morph), by number. A dynamic mesh that doesn't have this shape is left out (its
+        segments stay not editable)."""
+        g, c = self.g, self.c
+        lists = g.lists_by_class
+        if not all(k in lists for k in ("PModifierNetworkDynamicMesh", "PDynamicDataBlock", "PDynamicSegmentDesc")):
+            return {}
+        (dml,), (dbl,), (sdl,) = (lists[k] for k in ("PModifierNetworkDynamicMesh", "PDynamicDataBlock",
+                                                      "PDynamicSegmentDesc"))
+        out: dict[int, Morph] = {}
+        for dm in range(c.lists[dml].count):
+            mf = g.pointer(dml, dm, 4)
+            sd = g.pointer(dml, dm, 0x10)
+            ins = sorted(g.ptr.get((dml, dm, 0x1C), []), key=lambda f: f.array_index or 0)
+            if mf is None or sd is None or mf.dest_list != self.mesh_list or mf.dest_object + 1 >= len(self.meshes):
+                continue
+            segs, tgts = self.meshes[mf.dest_object], self.meshes[mf.dest_object + 1]
+            if len(ins) != 2 * len(segs) or len(tgts) != len(segs) or (sd.array_index or 0) != len(segs) \
+                    or any(f.dest_list != dbl for f in ins):
+                continue
+            found = {}
+            for k, (n, t) in enumerate(zip(segs, tgts)):
+                b0, b1 = ins[2 * k].dest_object, ins[2 * k + 1].dest_object
+                seg, tgt = self.segments[n], self.segments[t]
+                if not (g.u32(dbl, b0, 0) == g.u32(dbl, b1, 0) == 12 and
+                        g.u32(dbl, b0, 4) == g.u32(dbl, b1, 4) == seg.vcount == tgt.vcount == g.u32(sdl, sd.dest_object + k, 8)
+                        and seg.icount == tgt.icount and tgt.keys == ["Vertex"]):
+                    break
+                found[n] = Morph(t, b0, b1, sd.dest_object + k)
+            else:
+                out.update(found)
+        return out
 
     # ---- names
     def _material_names(self) -> dict[tuple[int, int], str]:
@@ -324,7 +378,88 @@ class MapModel:
 
     # ---- writing
     def rebuild(self, edits: dict[int, Geo]) -> bytes:
-        """The file with the segments in `edits` (by number) replaced; everything else kept."""
+        """The file with the segments in `edits` (by number) replaced; everything else kept. A swaying segment
+        (Morph) brings its target along: each new vertex sways as the nearest old one did, once the segment's move as
+        a whole is taken out (the target gets the new
+        position plus that vertex's old target offset), and both copies of the positions in the cluster are written
+        again (morph_blocks)."""
+        if not any(self.segments[n].morph for n in edits):
+            return self._rebuild(edits)
+        edits = dict(edits)
+        for n in [n for n in edits if self.segments[n].morph]:
+            seg, mo = self.segments[n], self.segments[n].morph
+            geo = edits[n]
+            if not geo.streams["Vertex"]:          # emptied: as _rebuild does it, one vertex and no triangles
+                geo = edits[n] = Geo({k: v[:1] for k, v in self.read(seg).streams.items()}, [])
+            old = self.positions(seg)
+            old_t = self.positions(self.segments[mo.target])
+            new = [p[:3] for p in geo.streams["Vertex"]]
+            if new == old:
+                tpos = old_t
+            else:
+                # matched as they are, and after taking out the segment's move as a whole (_shift), the
+                # nearer of the two: a raised or moved clump keeps its sway vertex for vertex, and so does what an
+                # edit left in place
+                d2 = lambda a, b: sum((a[k] - b[k]) ** 2 for k in range(3))
+                t = _shift(old, new)
+                moved = [tuple(p[k] - t[k] for k in range(3)) for p in new]
+                near = [j if d2(p, old[j]) <= d2(q, old[i]) else i
+                        for p, q, j, i in zip(new, moved, _nearest(old, new), _nearest(old, moved))]
+                tpos = [tuple(p[k] + old_t[j][k] - old[j][k] for k in range(3)) for p, j in zip(new, near)]
+            edits[mo.target] = Geo({"Vertex": tpos}, list(geo.indices))
+        # (the model in between has the new morph copies but not yet the new vertices, so it doesn't see the morphs:
+        # the segments were checked here)
+        return MapModel(self.path, self.morph_blocks(edits))._rebuild(edits, checked=set(edits))
+
+    def morph_blocks(self, edits: dict[int, Geo]) -> bytes:
+        """The cluster with the morph copies of the edited swaying segments (and their targets, which `edits` must
+        hold) written again: each PDynamicDataBlock's data (in the list's array region, so later data moves and so do
+        the array records and the pointers into it), element count and byte count, and the segment's
+        PDynamicSegmentDesc element count. The vertex and index buffers are _rebuild's."""
+        import cluster_write as cw
+        g, c = self.g, self.c
+        (dbl,), (sdl,) = g.lists_by_class["PDynamicDataBlock"], g.lists_by_class["PDynamicSegmentDesc"]
+        morphs = [(self.segments[n].morph, geo) for n, geo in edits.items() if self.segments[n].morph]
+        if all(len(geo.streams["Vertex"]) == self.segments[n].vcount for n, geo in edits.items()
+               if self.segments[n].morph):
+            # the same sizes: the data in place, so the rest of the file keeps its bytes (the writer would pack
+            # the fixups anew)
+            out = bytearray(self.d)
+            for mo, geo in morphs:
+                for b, pts in ((mo.base_block, geo.streams["Vertex"]), (mo.target_block,
+                                                                       edits[mo.target].streams["Vertex"])):
+                    base = c.lists[dbl].arrays_start + g.arr[(dbl, b, 0x14)][0].offset
+                    for i, p in enumerate(pts):
+                        struct.pack_into("<3f", out, base + 12 * i, *p[:3])
+            return bytes(out)
+        e = cw.Editable(self.d, self.path)
+        l, size = e.lists[dbl], e.lists[dbl].obj_size()
+
+        def put(b: int, pts: list) -> None:
+            (af,) = e.find("array", dbl, b, 0x14)
+            off, old_len = af.offset, struct.unpack_from("<I", l.objects, b * size + 0x10)[0]
+            data = b"".join(struct.pack("<3f", *p[:3]) for p in pts)
+            l.arrays[off: off + old_len] = data
+            delta = len(data) - old_len
+            struct.pack_into("<I", l.objects, b * size + 4, len(pts))
+            struct.pack_into("<I", l.objects, b * size + 0x10, len(data))
+            af.count = len(data)
+            if delta:
+                for f in l.fixups["array"]:
+                    if f.offset > off:
+                        f.offset += delta
+                for f in e.all_fixups("pointer"):
+                    if f.dest_list == dbl and f.dest_offset is not None and f.dest_offset > off:
+                        f.dest_offset += delta
+
+        for mo, geo in morphs:
+            put(mo.base_block, geo.streams["Vertex"])
+            put(mo.target_block, edits[mo.target].streams["Vertex"])
+            struct.pack_into("<I", e.lists[sdl].objects, mo.desc * e.lists[sdl].obj_size() + 8,
+                             len(geo.streams["Vertex"]))
+        return e.write()
+
+    def _rebuild(self, edits: dict[int, Geo], checked: set[int] = frozenset()) -> bytes:
         d, c = self.d, self.c
         head = bytearray(d[:c.buffers_start])
         old_ib = d[c.index_buffer: c.index_buffer + c.h["index_buffer_size"]]
@@ -334,7 +469,7 @@ class MapModel:
         new_index: dict[int, tuple[bytes, int, int, int]] = {}   # segment number -> (bytes, count, min, max)
         for n, geo in edits.items():
             seg = self.segments[n]
-            if not seg.editable:
+            if not seg.editable and seg.morph_of not in edits and n not in checked:
                 raise ValueError(f"segment {n} cannot be edited ({seg.why})")
             nv = len(geo.streams["Vertex"])
             if nv == 0:                   # emptied: one vertex and no triangles (the game has segments like that)
@@ -429,6 +564,8 @@ def template_problem(mm: MapModel, seg: Segment) -> str | None:
     """Why a segment cannot be a template for new ones (None: it can)."""
     if not seg.editable:
         return seg.why
+    if seg.morph:
+        return "it sways (a morph keeps one target per segment of its mesh)"
     insts = [i for i in mm.instances if i.mesh == seg.mesh]
     if len(insts) != 1:
         return f"its mesh is drawn by {len(insts)} instances"
@@ -823,6 +960,7 @@ def to_glb(mm: MapModel, raise_by: float = 0.0, everything: bool = False, textur
         meshes.append({"name": f"s{seg.number:03d}", "primitives": [prim]})
         nodes.append({"name": f"s{seg.number:03d} {seg.material_name}"[:63], "mesh": len(meshes) - 1,
                       "extras": {"ffxo_segment": seg.number if seg.editable else -1, "ffxo_mesh": seg.mesh,
+                                 **({"ffxo_sways": True} if seg.morph else {}),
                                  **({} if seg.editable else {"ffxo_not_editable": seg.why})}})
     gltf = {"asset": {"version": "2.0", "generator": "FFXO tools/maps/geometry.py"},
             "scene": 0, "scenes": [{"nodes": list(range(len(nodes)))}], "nodes": nodes, "meshes": meshes,
@@ -1095,6 +1233,30 @@ def _geo_for(seg: Segment, orig: Geo, pos: list, attrs: dict, idx: list[int]) ->
     return Geo(streams, idx)
 
 
+def _shift(old: list, new: list) -> list[float]:
+    """How far a set of points moved as a whole, without knowing which new point is which old one. Tries none, the
+    mean's shift, and the shifts of the bounds' centre and corners (a vertex added at an edge moves only one side of
+    the bounds), keeps the one whose matches lie closest (median distance), then refines it once to the median
+    offset of its matches."""
+    if not old or not new:
+        return [0.0, 0.0, 0.0]
+    lo_o, hi_o = [min(p[k] for p in old) for k in range(3)], [max(p[k] for p in old) for k in range(3)]
+    lo_n, hi_n = [min(p[k] for p in new) for k in range(3)], [max(p[k] for p in new) for k in range(3)]
+    cands = [[0.0] * 3,
+             [sum(p[k] for p in new) / len(new) - sum(p[k] for p in old) / len(old) for k in range(3)],
+             [(lo_n[k] + hi_n[k] - lo_o[k] - hi_o[k]) / 2 for k in range(3)],
+             [lo_n[k] - lo_o[k] for k in range(3)], [hi_n[k] - hi_o[k] for k in range(3)]]
+
+    def matches(t):
+        moved = [tuple(p[k] - t[k] for k in range(3)) for p in new]
+        pairs = list(zip(new, _nearest(old, moved)))
+        ds = sorted(sum((p[k] - t[k] - old[j][k]) ** 2 for k in range(3)) for p, j in pairs)
+        return ds[len(ds) // 2], pairs
+
+    _, pairs = min((matches(t) for t in cands), key=lambda x: x[0])
+    return [sorted(p[k] - old[j][k] for p, j in pairs)[len(pairs) // 2] for k in range(3)]
+
+
 def _nearest(src: list, dst: list) -> list[int]:
     """For each point of dst, the index of the nearest point of src (grid search)."""
     if not src:
@@ -1105,14 +1267,19 @@ def _nearest(src: list, dst: list) -> list[int]:
     grid: dict[tuple, list[int]] = {}
     for i, p in enumerate(src):
         grid.setdefault(tuple(int((p[k] - lo[k]) // cell) for k in range(3)), []).append(i)
+    gmax = [max(key[k] for key in grid) for k in range(3)]          # cells run from 0 to gmax on each axis
     out = []
     for q in dst:
         c = tuple(int((q[k] - lo[k]) // cell) for k in range(3))
-        best, bd, r = 0, float("inf"), 0
+        best, bd = 0, float("inf")
+        # shells of cells around q's, from the first that reaches the grid, each only where the grid has cells
+        # (a point far outside it, such as one of a raised clump, would otherwise walk through empty shells)
+        r = r0 = max(max(-c[k], c[k] - gmax[k], 0) for k in range(3))
         while True:
-            for dx in range(-r, r + 1):
-                for dy in range(-r, r + 1):
-                    for dz in range(-r, r + 1):
+            rng = [range(max(-r, -c[k]), min(r, gmax[k] - c[k]) + 1) for k in range(3)]
+            for dx in rng[0]:
+                for dy in rng[1]:
+                    for dz in rng[2]:
                         if max(abs(dx), abs(dy), abs(dz)) != r:
                             continue
                         for i in grid.get((c[0] + dx, c[1] + dy, c[2] + dz), ()):
@@ -1120,7 +1287,7 @@ def _nearest(src: list, dst: list) -> list[int]:
                             dd = (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2
                             if dd < bd:
                                 best, bd = i, dd
-            if bd < float("inf") and (r * cell) ** 2 >= bd or r > 64:
+            if bd < float("inf") and (r * cell) ** 2 >= bd or r > r0 + 64:
                 break
             r += 1
         out.append(best)

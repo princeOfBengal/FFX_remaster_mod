@@ -835,9 +835,10 @@ textures beside it (`tex/`, `fp/tex/`; their names are PS2 texture pages). The c
   its vertices' extents (all 8,860 instances of the 357 models agree). **Map space = game space / 10, mirrored in x,
   y up: map (x, y, z) = game (−x/10, −y/10, z/10).** Found by fitting nagi00's floor to the model: of the eight axis
   signs only this one puts every sampled floor vertex within 3 game units of the visible ground (500 of 500).
-- Not editable (yet): meshes an animation modifier drives (`PModifierNetwork…`: 16 in nagi00, morphing, with their
-  16 target meshes that no instance draws), and vertex blocks shared by two segments (none seen). Of 30,459 segments
-  in all maps, 28,270 can be edited.
+- Swaying meshes (grass, foliage: `PModifierNetworkDynamicMesh`, 16 in nagi00) can be edited too, since
+  2026-12-11 ("Swaying segments" below). Their target meshes, which no instance draws, are rewritten with them.
+  Not editable: vertex blocks shared by two segments (none seen). Of 30,459 segments in all maps, 28,270 can be
+  edited: all but the 2,189 morph targets.
 
 **How a location gets its own.** `geometry.py` rebuilds the cluster keeping every object as it is: an edited segment
 gets new vertex blocks (same streams and strides, new counts, sizes and offsets) and a new index list; every other
@@ -870,8 +871,8 @@ cannot be edited, for reference). Reading it back:
 - **UV sets:** 26 of nagi00's segments have two. In 23 of them the first is (0, 0) everywhere and the texture uses the
   second, so the tool puts the set that varies first (`TEXCOORD_0`, Blender's first UV map) and maps it back.
 
-Limits: at most 65,535 vertices per segment (16-bit indices); new geometry needs one of the map's materials (no new
-materials or textures yet); the map's cameras, lights and effects are not moved with it; the floor is separate (C2).
+Limits: at most 65,535 vertices per segment (16-bit indices); the map's cameras, lights and effects are not moved with
+it; the floor is separate (C2). New materials and textures came later ("New objects with textures of their own").
 
 **Test location `calm_geometry`:** the Calm Lands agency map with its floor and all its editable geometry raised 20
 units (`vpa.py export … --raise 20`, `geometry.py export … --raise 20`), and a 15-unit box made in Blender on the ground
@@ -1071,6 +1072,52 @@ texture.
 - **Fixed** by the list alignment above. With both crates (templates 108 and 186, one texture), `calm_geometry` loads.
   Both crates draw with their texture, the second stacked on the first. `warp nagi0000 0` shows the plain map.
 
+## Swaying segments (C3, fourth part)
+
+The grass and foliage that sway in the wind are morphs. A `PModifierNetworkDynamicMesh` blends each vertex between
+two copies of its mesh's positions, by weights an animation drives (`PMorphModifierWeightsUserDataObject`, two
+weights). Found in nagi00 and checked in all 54 map models that have such meshes (2,189 segments, `geometry.Morph`):
+- The two copies are kept in the cluster itself, not the vertex buffer: one `PDynamicDataBlock` each (stride 12,
+  positions only; the data sits in the list's array region). The dynamic mesh points at them in pairs, through
+  `m_modifierNetworkInputs` (pointers into that array region, at each block's data).
+- For segment k of the drawn mesh, the first copy is the segment's own positions. The second is the positions of
+  segment k of the next mesh, which no instance draws and which has the same vertices and triangles (its target).
+  Where a segment doesn't sway, the two copies are equal.
+- Its `PDynamicSegmentDesc` holds its vertex count (`m_elementCount`).
+
+**Editing one** (`MapModel.rebuild`, done for every edited swaying segment):
+- The target gets the same triangles. Each new vertex sways as the nearest old one did: its target position is its
+  new position plus that vertex's old offset. Vertices are matched both as they are and after taking out the
+  segment's move as a whole, whichever is nearer. So a raised or moved clump keeps its sway vertex for vertex, and
+  so does what an edit leaves in place. The move as a whole (`_shift`) is found without knowing which vertex is
+  which: of no move and the shifts of the mean and of the bounds' centre and corners, the one whose matches lie
+  closest, refined to the median offset of its matches. One alone isn't enough: a vertex added at an edge moves the
+  bounds and the mean.
+- The nearest-vertex search (`_nearest`) starts at the first ring of grid cells that reaches the old vertices, so a
+  clump moved far away is matched as fast as one left in place.
+- Both copies, their element and byte counts, and the segment's count are written again (`morph_blocks`). If the
+  vertex count changes, the cluster writer moves the later data and the array records and pointers into it.
+  Otherwise the copies are rewritten in place, so all 357 models still round-trip byte for byte.
+- A swaying segment can't be a template for new objects: the morph keeps one target per segment of its mesh.
+
+**Offline check:** in every one of the 54 models, every swaying segment raised 5 units, with one more vertex and
+triangle each. Each result must pass the writer's check. Both copies must equal the segment and its target, with
+the right counts, and every input pointer must land on its block's data. Each old vertex must keep its sway offset.
+All 54 models pass (2,189 segments, about 3 minutes). 6 of 915,583 old vertices take another vertex's sway: vertices
+at the same place that sway differently, where either match is as good.
+
+**Test:** `calm_geometry`'s swaying segments, which were left out of the 20-unit raise before, raised with the rest
+(exported raised from the game's model and added to the Blender scene).
+
+### Results (2026-12-11, save 87, nothing saved)
+
+- `calm_geometry` loads with all 32 swaying segments edited (168 segments changed in all).
+- Walking north onto the plain, the see-through grass edge lies on the raised checker ground. Before, it would have
+  been hidden 20 units underneath.
+- It still sways. Over four frames 0.8 s apart, the grass edge changed by 1.01, 0.21 and 1.19 (mean grey level)
+  against the first frame, while rock and checker beside it stayed at 0.0.
+- `warp nagi0000 0` shows the plain map.
+
 Note: a location's files are read from the deployed mod (`fahrenheit/mods/ffxo.core/resources/maps/`), not the repo.
 A rebuild needs a deploy, or a copy into that folder and the `maps` command, before the game sees it.
 
@@ -1079,7 +1126,7 @@ A rebuild needs a deploy, or a copy into that folder and the `maps` command, bef
 - **Blender entities.** People (kind 1, lines of their own in any of the game's languages), exits (kind 2), save
   spheres and chests (in 101 of the 107 maps with chests; items, gil, key items and equipment) can be placed in
   Blender now, and an exit can lead into another mod location.
-- **Geometry (C3).** Done: geometry and textures of a location's own, and new objects with textures of their own
-  (new segments and materials). Next parts: the animated meshes, and cameras for a reshaped map.
+- **Geometry (C3).** Done: geometry and textures of a location's own, new objects with textures of their own (new
+  segments and materials), and swaying segments. Next part: cameras for a reshaped map.
 - **Unused host rooms.** The exe still has unused developer rooms (`test01`…`test39`, `sample01`, `camtest0`) that
   could host locations without sharing a real map's room.
