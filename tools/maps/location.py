@@ -22,6 +22,12 @@ content/maps/<location>.json may name, beside it in content/maps/<location>/:
   "cameras": a cameras.json        -> the source event's camera calls and spline/data blocks it names placed there
                                     outright (written by tools/blender/ffxo_entities.py export from the cameras
                                     placed in Blender); the rest moved by "camera_move", if given
+  "effect_move": [x, y, z]       -> the map's effect emitters moved by that much (as "camera_move"), in its mapout.vpa
+                                    (with "walkmesh", the same file); emitters a script binds are offsets and stay
+                                    (tools/maps/effects.py)
+  "effects": an effects.json     -> the emitters it names placed there outright (written by
+                                    tools/blender/ffxo_entities.py export from the effects placed in Blender); the
+                                    rest moved by "effect_move", if given
 The map is "map" if given, else the source event's (nagi0000 -> nagi00). The output goes to
 content/maps/<location>/build/<archive path>, which the mod serves while the location is the current scene. It is made
 from the game's own files (read from FFX_Data.vbf), so it stays out of git; the folder is emptied before each build.
@@ -38,6 +44,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import ebp  # noqa: E402
 import cameras  # noqa: E402
+import effects  # noqa: E402
 import entities  # noqa: E402
 import geometry  # noqa: E402
 import text  # noqa: E402
@@ -63,21 +70,41 @@ def build(loc: str) -> int:
         shutil.rmtree(out_root)
     source = m.get("source", "")
     made = 0
-    if "walkmesh" in m:
+    if "walkmesh" in m or "effect_move" in m or "effects" in m:
         map_name = m.get("map") or source[:6]
         path, d = vpa.load(map_name)
-        f = vpa.read_floor(d)
-        if f is None:
-            print(f"location {loc}: {path} has no floor")
-            return 1
-        obj = own / m["walkmesh"]
-        g = vpa.from_obj(obj.read_text(encoding="utf-8"), f)
+        vd, notes = d, []
+        if "walkmesh" in m:
+            f = vpa.read_floor(d)
+            if f is None:
+                print(f"location {loc}: {path} has no floor")
+                return 1
+            obj = own / m["walkmesh"]
+            g = vpa.from_obj(obj.read_text(encoding="utf-8"), f)
+            vd = vpa.replace_floor(d, g)
+            open_edges = sum(1 for t in g.tris for n in t[3:6] if n == vpa.NONE)
+            notes.append(f"floor from {obj.name}: {len(g.verts)} vertices, {len(g.tris)} triangles, "
+                         f"{open_edges} open edges")
+        if "effect_move" in m or "effects" in m:
+            mv = m.get("effect_move", [0, 0, 0])
+            try:
+                if not (isinstance(mv, list) and len(mv) == 3 and all(isinstance(v, (int, float)) for v in mv)):
+                    raise ValueError(f'"effect_move" must be [x, y, z], not {mv!r}')
+                places = effects.load_places(own / m["effects"]) if "effects" in m else {}
+                fx = effects.build(map_name, vd, tuple(float(v) for v in mv), places,
+                                   effects.map_events(map_name, [source]))
+            except ValueError as e:
+                print(f"location {loc}: effects: {e}")
+                return 1
+            vd = fx.data
+            src = [f"effect_move {mv}"] * ("effect_move" in m) + ([m["effects"]] if "effects" in m else [])
+            notes.append(f"effects from {' + '.join(src)}: {effects.summary(fx)}")
         out = out_root / path
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(vpa.replace_floor(d, g))
-        open_edges = sum(1 for t in g.tris for n in t[3:6] if n == vpa.NONE)
-        print(f"{out.relative_to(ROOT)}: floor of {map_name} from {obj.name}: {len(g.verts)} vertices, "
-              f"{len(g.tris)} triangles, {open_edges} open edges")
+        out.write_bytes(vd)
+        print(f"{out.relative_to(ROOT)}: {map_name}'s floor and effects file with")
+        for n in notes:
+            print(f"  {n}")
         made += 1
     if "geometry" in m:
         map_name = m.get("map") or source[:6]
@@ -202,7 +229,7 @@ def build(loc: str) -> int:
         made += 1
     if not made:
         print(f"location {loc}: nothing to build (no \"walkmesh\", \"geometry\", \"textures\", \"script\", "
-              f"\"entities\", \"camera_move\" or \"cameras\")")
+              f"\"entities\", \"camera_move\", \"cameras\", \"effect_move\" or \"effects\")")
     return 0
 
 
@@ -220,7 +247,8 @@ def main() -> None:
         text.FHDEDIT = args.fhdedit
     if args.all:
         locs = [f.stem for f in sorted(MAPS.glob("*.json"))
-                if {"walkmesh", "geometry", "textures", "script", "entities"} & json.loads(f.read_text(encoding="utf-8")).keys()]
+                if {"walkmesh", "geometry", "textures", "script", "entities", "camera_move", "cameras", "effect_move",
+                    "effects"} & json.loads(f.read_text(encoding="utf-8")).keys()]
     elif args.location:
         locs = [args.location]
     else:

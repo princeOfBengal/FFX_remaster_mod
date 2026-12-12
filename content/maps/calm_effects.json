@@ -1,0 +1,6 @@
+{
+  "display": "Calm Lands (effects test)",
+  "source": "nagi0000",
+  "effects": "effects.json",
+  "note": "C3 test: the plain Calm Lands with its two always-running effect emitters placed in its Blender scene (tools/blender/ffxo_entities.py) where the travel agency camera at entrance 4 sees them: emitter 6 (steam) in front of the counter, emitter 8 (floating lights) to the right of the player. In the plain map neither is in that view. Made by: ffxo_entities.py -- scene calm_effects, the two empties moved in Blender, ffxo_entities.py -- export calm_effects, then tools/maps/location.py build calm_effects."
+}

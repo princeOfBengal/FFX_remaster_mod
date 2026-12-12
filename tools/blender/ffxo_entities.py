@@ -65,6 +65,13 @@ Move them (or their vertices in Edit Mode); `export` writes every call and block
 into the cameras file. Calls the script computes are not shown, and neither are cameras that follow an actor
 (refSetAct with camSetPolar), which move with it.
 
+Effects (plan milestone C3, docs/maps.md "Effects for a reshaped map"): if the location names "effects" (a .json
+beside it), `scene` also shows the map's effect emitters (glows, smoke, sparkles: tools/maps/effects.py), as a build
+makes them (moved by "effect_move", with the places in that file), in the collection "ffxo effects": an empty per
+emitter, "fx <index> (effect <number>)", holding the index in ffxo_emitter. Move them; `export` writes every emitter
+that is not where the build would put it into the effects file. Emitters a script binds to an actor or a part of the
+map are offsets from it, and are not shown.
+
 Axes: the scene is Z up, in game units; Blender (X, Y, Z) = game (x, -z, -y) (the game's y grows downwards), the same
 as importing the floor OBJ from tools/maps/vpa.py with "Y up". A game yaw a faces (cos a, 0, sin a); a marker turned by
 r about Z faces game yaw -r - pi/2.
@@ -83,6 +90,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT / "tools" / "maps"))
 import cameras as cam_mod  # noqa: E402
 import ebp  # noqa: E402
+import effects as fx_mod  # noqa: E402
 import entities as ents_mod  # noqa: E402
 import geometry as geo_mod  # noqa: E402
 import vpa  # noqa: E402
@@ -90,6 +98,7 @@ import vpa  # noqa: E402
 MAPS = ROOT / "content" / "maps"
 FLOOR, REFERENCE, ENTITIES, GEOMETRY = "ffxo floor", "ffxo reference", "ffxo entities", "ffxo geometry"
 CAMERAS = "ffxo cameras"
+EFFECTS = "ffxo effects"
 SCREEN_HEIGHT = 448.0         # the screen depth (camSetScrDpt) is a focal length in these units of screen height
 CAMERA_TOLERANCE = 2e-3       # game units (and degrees for polar angles): what export counts as a change
 PERSON_HEIGHT = 16.0          # marker size, game units
@@ -316,6 +325,7 @@ def scene(loc: str) -> Path:
         o.hide_select = True
     n_geo = import_geometry(loc, m) if "geometry" in m else 0
     n_cam = import_cameras(loc, m, ev) if "cameras" in m else 0
+    n_fx = import_effects(loc, m) if "effects" in m else 0
     own = collection(ENTITIES, "COLOR_01")
     pm = person_mesh("ffxo person")
     ef = MAPS / loc / m.get("entities", "entities.json")
@@ -356,7 +366,7 @@ def scene(loc: str) -> Path:
     bpy.ops.wm.save_as_mainfile(filepath=str(out))
     print(f"FFXO scene: {out} ({len(floor.data.polygons)} floor triangles, {len(ref.objects)} reference objects, "
           f"{len(own.objects)} entities" + (f", {n_geo} geometry objects" if n_geo else "")
-          + (f", {n_cam} camera objects" if n_cam else "") + ")")
+          + (f", {n_cam} camera objects" if n_cam else "") + (f", {n_fx} effect emitters" if n_fx else "") + ")")
     return out
 
 
@@ -524,6 +534,58 @@ def export_cameras(loc: str, m: dict) -> Path | None:
     return out
 
 
+def effects_as_built(loc: str, m: dict, own: bool = True) -> list:
+    """The map's emitters as a build makes them (moved by "effect_move", and with the effects file's places if own)."""
+    map_name = m.get("map") or m["source"][:6]
+    _, d = vpa.load(map_name)
+    mv = m.get("effect_move", [0, 0, 0])
+    ef = MAPS / loc / m["effects"]
+    places = fx_mod.load_places(ef) if own and ef.exists() else {}
+    built = fx_mod.build(map_name, d, (float(mv[0]), float(mv[1]), float(mv[2])), places,
+                         fx_mod.map_events(map_name, [m["source"]]))
+    return fx_mod.emitters(built.data, {e.effect for e in fx_mod.emitters(d) if e.index in built.bound})
+
+
+def import_effects(loc: str, m: dict) -> int:
+    """The map's free effect emitters, as a build makes them, into the collection "ffxo effects"."""
+    coll = collection(EFFECTS, "COLOR_02")
+    n = 0
+    for e in effects_as_built(loc, m):
+        if e.bound:
+            continue
+        o = bpy.data.objects.new(f"fx {e.index} (effect {e.effect})", None)
+        o.empty_display_type = "SPHERE" if e.effect == 0 else "CIRCLE"
+        o.empty_display_size = 6.0
+        o.location = to_blender(*e.pos)
+        o["ffxo_emitter"] = e.index
+        coll.objects.link(o)
+        n += 1
+    return n
+
+
+def export_effects(loc: str, m: dict) -> Path | None:
+    """The collection "ffxo effects" to the location's effects file: every emitter not where the build would put it
+    (moved by "effect_move")."""
+    coll = bpy.data.collections.get(EFFECTS)
+    if coll is None or "effects" not in m:
+        return None
+    base = {e.index: e for e in effects_as_built(loc, m, own=False)}
+    places = {}
+    for o in sorted(coll.all_objects, key=lambda o: int(o.get("ffxo_emitter", -1))):
+        if "ffxo_emitter" not in o:
+            continue
+        i = int(o["ffxo_emitter"])
+        if i not in base:
+            raise SystemExit(f"FFXO export: {o.name}: the map has no emitter {i}")
+        p = to_game(*o.matrix_world.translation)
+        if any(abs(p[a] - base[i].pos[a]) > CAMERA_TOLERANCE for a in range(3)):
+            places[str(i)] = [round(c, 4) for c in p]
+    out = MAPS / loc / m["effects"]
+    out.write_text(json.dumps({"emitters": places}, indent=1) + "\n", encoding="utf-8", newline="\n")
+    print(f"FFXO export: {out} ({len(places)} effect emitters placed)")
+    return out
+
+
 def import_geometry(loc: str, m: dict) -> int:
     """The location's geometry file into the collection "ffxo geometry" (made from the game's map first if it does not
     exist yet)."""
@@ -651,9 +713,10 @@ def export(loc: str) -> Path:
     m = json.loads((MAPS / f"{loc}.json").read_text(encoding="utf-8"))
     geo = export_geometry(loc, m)
     cams = export_cameras(loc, m)
-    if "entities" not in m and (geo or cams) is not None:
-        print(f"FFXO export: {loc}.json names no \"entities\"; only the geometry and cameras were written")
-        return geo or cams
+    fx = export_effects(loc, m)
+    if "entities" not in m and (geo or cams or fx) is not None:
+        print(f"FFXO export: {loc}.json names no \"entities\"; only the geometry, cameras and effects were written")
+        return geo or cams or fx
     coll = bpy.data.collections.get(ENTITIES)
     if coll is None:
         raise SystemExit(f"FFXO export: no collection '{ENTITIES}' in this file")

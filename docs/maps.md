@@ -516,8 +516,8 @@ events, else 2, 3, 7, 11, 15, 20, 61, 90 or 104). So a new sphere leaves those t
 unless the entity says `"glow": true` (for a location that hides the game's sphere: the new one takes the glow). The
 flash when a sphere is used (`unbindGfx`, `bindGfxToTarget`, `0x8002` in the talk) is bound by each sphere as it is
 used, so both have it. The glow is also the sphere's orb: model 20481 is only the ring and the base, so a sphere
-without the glow is an empty pedestal (the retest below). A second glow would need a new emitter in the map's effect list (where that list is read from,
-and its emitter format, are not yet known).
+without the glow is an empty pedestal (the retest below). A second glow would need a new emitter in the map's effect list (the list and its emitter format
+are now known: "Effects for a reshaped map" below; adding an emitter is not done yet).
 
 In Blender: an octahedron in "ffxo entities" with `ffxo_kind` = `save_sphere`, `ffxo_entrance` (−1: the nearest) and
 `ffxo_glow` (1: take the glow).
@@ -871,7 +871,8 @@ cannot be edited, for reference). Reading it back:
 - **UV sets:** 26 of nagi00's segments have two. In 23 of them the first is (0, 0) everywhere and the texture uses the
   second, so the tool puts the set that varies first (`TEXCOORD_0`, Blender's first UV map) and maps it back.
 
-Limits: at most 65,535 vertices per segment (16-bit indices); the map's lights and effects are not moved with it; the
+Limits: at most 65,535 vertices per segment (16-bit indices); the map's effects are not moved with it (later: "Effects
+for a reshaped map"); the
 floor is separate (C2). New materials and textures came later ("New objects with textures of their own"), and moving
 the cameras with a moved map later still ("Cameras for a reshaped map").
 
@@ -1238,6 +1239,61 @@ eye (`w70 f13 camSetPos 0`) moved 120 up and 60 along x, the eye path at entranc
   higher than predicted in both, so the look-at point is a little lower than 13 units above his feet.
 - Not done: no polar camera was seen in game (none is set where the test went).
 
+## Effects for a reshaped map (C3, seventh part)
+
+Status: built and **tried in game 2026-12-12: works** (results below). Code: tools/maps/effects.py,
+tools/maps/location.py (`"effect_move"`, `"effects"`), tools/blender/ffxo_entities.py (effects in the scene and in
+`export`).
+
+**Where a map's effects are.** The glows, smoke, steam and floating lights of a field map are the PS2 particle system
+("ppp"), and their emitters are a section of the map's `mapout.vpa` (the file that holds the floor): the MAP1 header's
+offset at +0x38, read by `FUN_0072a7f0` (docs/re/ffx-exe.md, "Map effects"). Each emitter (0x50 bytes) has a place in
+game units, a rotation, a scale, a particle program and an effect number. Effect 0 runs all the time (smoke, steam,
+lights in the air); other numbers are started and stopped by the script. A script call can bind an emitter to an
+actor or to a part of the map (the save sphere's orb is effect 1 bound to the sphere); its place is then an offset
+from what it follows. In the 274 field maps that have effects there are 5,630 emitters; 609 are bound by their map's
+scripts.
+
+**Lights:** nothing to move. Characters are lit by `setActorLight` calls in the event script (an index, a colour and
+two angles: directional, 10,291 calls), and the map's own light is baked into its vertex colours. The HD model has no
+light objects.
+
+**Moved with the map:** a location's `"effect_move": [x, y, z]` (in game units, as `"camera_move"`) moves every free
+emitter in its `mapout.vpa`; with `"walkmesh"` it is the same file. Bound emitters stay: they follow their actor. Which
+effect numbers are bound is read from every event of the map (`nagi0000`, …); a bind whose number the script computes
+is reported. `calm_geometry` (raised 20) now has `"effect_move": [0, -20, 0]`: 4 of nagi00's 9 emitters move, and the
+5 bound ones (the save sphere's orb and four effects the script binds) stay.
+
+**Placed in Blender:** a location that names `"effects": "effects.json"` gets the map's free emitters in its Blender
+scene, in the collection "ffxo effects": an empty per emitter, "fx 6 (effect 0)" (a sphere for an always-running
+effect, a circle for one the script starts), with its index in `ffxo_emitter`. Move them; `export` writes every
+emitter that is not where the build would put it into the effects file (`{"emitters": {"6": [x, y, z]}}`), and the
+build puts those there and moves the rest by `"effect_move"`. `python tools/maps/effects.py list <map>` lists a map's
+emitters.
+
+**Offline check** (`effects.py check`): on all 433 `mapout.vpa` files (272 with emitters), every free emitter is moved
+and one placed, the first is taken as bound; each must read back where it should, and no other byte may change. All
+pass. Through Blender, a scene exported without changes writes no emitters.
+
+**Test location `calm_effects`:** the plain Calm Lands with nagi00's two always-running emitters placed in Blender
+where the agency camera (entrance 4) sees them: emitter 6 at (−660, 25, −100), in front of the counter, and emitter 8
+at (−605, 20, −75), to Tidus's right. In the plain map neither is in that view (6 is above the top of the screen, 8 far
+to the left).
+
+### Results (2026-12-12, save 87, nothing saved)
+
+- `calm_effects` serves its own `mapout.vpa`. At entrance 4, steam rises above the counter to Tidus's left (emitter 6)
+  and two glowing blue lights float at the right edge of the screen (emitter 8), where they were placed. The plain
+  map's view has neither.
+- `calm_geometry` (map, floor, cameras and now effects raised 20): at entrance 4 the view matches the plain map's, and
+  the save sphere's orb (a bound emitter, left as it is) is on the sphere.
+- Not seen: a free emitter moved with the raised map. Both of nagi00's are out of view from the places the test
+  reached; a short walk west changed the camera and ended in different places in the two maps, so the views could not
+  be compared. The move writes the same field the placement does.
+- Seen in passing, not from this change: in `calm_geometry` the agency's attendant behind the counter is missing.
+  Most likely she stands off the floor at a height the script gives, which was not raised with the map, so she is
+  under the raised ground (actors placed by the script are not moved with a moved map).
+
 Note: a location's files are read from the deployed mod (`fahrenheit/mods/ffxo.core/resources/maps/`), not the repo.
 A rebuild needs a deploy, or a copy into that folder and the `maps` command, before the game sees it.
 
@@ -1247,7 +1303,8 @@ A rebuild needs a deploy, or a copy into that folder and the `maps` command, bef
   spheres and chests (in 101 of the 107 maps with chests; items, gil, key items and equipment) can be placed in
   Blender now, and an exit can lead into another mod location.
 - **Geometry (C3).** Done: geometry and textures of a location's own, new objects with textures of their own (new
-  segments and materials), swaying segments, cameras moved with a moved map, and cameras placed in Blender. Not
-  looked at yet: the map's lights and effects, which stay where they were.
+  segments and materials), swaying segments, cameras and effects moved with a moved map or placed in Blender (lights
+  have no place to move). Not done: actors the script places at fixed heights are not moved with a moved map, and a
+  map can't get new emitters yet.
 - **Unused host rooms.** The exe still has unused developer rooms (`test01`…`test39`, `sample01`, `camtest0`) that
   could host locations without sharing a real map's room.

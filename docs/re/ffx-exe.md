@@ -411,6 +411,24 @@ too. The struct begins with the OS handle (`+0`) and the VBF file pointer (`+4`)
 loose file by opening it with CreateFileW, storing that handle and clearing the VBF pointer; `Maps` (map_files.cs)
 does the same for a location's own files. Fahrenheit chains several hooks on one function, so both coexist.
 
+## Map effects (`mapout.vpa`) [decomp] [runtime]
+- A field map's `mapout.vpa` starts "MAP1" and 31 u32 offsets; `FUN_00907f00(map, k)` returns the section at
+  `map + u32[map + 0x10 + 4k]`. The map loaders (`FUN_009093b0`, `FUN_009097c0`) give k = 0 and 11 (+0x10, +0x3C) to
+  `FUN_0091aa60` (the PS2 background, `rcBg`), k = 1 (+0x14) to `FUN_0090f8e0`, k = 2 + n (+0x18: the floor) to
+  `FUN_00844bc0`, and **k = 10 (+0x38): the effects** to `FUN_0072a7f0`, which keeps the pointer at VA 0xD2C258.
+- Effects section: +1 u8 particle buffers (8 KB each), +2 u8 packet memory size, +4 u16 emitter count, +0x10.. offsets of
+  the particle data ("pppAccele" etc., relocated by `FUN_00711fa0`), emitters of 0x50 bytes from +0x20: place (x, y, z,
+  1), rotation (4 × s32), scale (x, y, z, 1), +0x30 start (0 running, −4096 stopped), +0x34 particle program, +0x38 three
+  floats (draw distances, for effect 0), +0x44 u16 effect number, +0x4A mode, +0x4B rotation order.
+- `FUN_0072a2e0` makes an emitter's matrix from its rotation, scale and place (the place is the translation).
+  `FUN_00728ac0` composes it with what the emitter follows when the script bound it (flags in the runtime record at VA
+  0xD30260, stride 0x4C: 1 an actor's bone, 2 and 8 other targets), so a bound emitter's place is an offset.
+- Script calls (group 8, table VA 0xC5DC90, 16-byte entries, handler the 4th dword): `bindGfxToTarget` (0x8009 →
+  0x91B070) and the others find the first emitter with the effect number (`FUN_0072a530`: flag 1); `setGfxPosition`
+  (0x805B → 0x91C410 → `FUN_0072a630`) and `bindGfxPosition` (0x800A → 0x91B0A0 → `FUN_00862920`, an actor's effect
+  slots) set offsets.
+- Seen in game (2026-12-12): emitters placed elsewhere in a location's own `mapout.vpa` draw at the new places.
+
 ## Event scripts (`.ebp`) [file, decomp]
 
 `ffx_ps2/ffx/master/jppc/event/obj/<xx>/<event>/<event>.ebp` (396 events, plus `dbg_` copies of some). Layout from
