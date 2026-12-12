@@ -327,6 +327,14 @@ Setting that flag directly, without deactivating and re-opening, leaves the menu
   - Calls come in `cam*` (eye) and `ref*` (look-at) pairs. A `SetPos` stores a destination; `camMove` / `refMove` (frames) start the move.
   - The calls drive the real camera only from the map's camera worker. `FUN_007bb6a0` gives a worker the main camera object when its index equals `[[VA 0x1325BE8] + 0x18]` (nagi0000: worker 70); any other worker gets a private camera that is never shown.
   - At map load the camera worker sets its own camera, e.g. `refSetAct(0, -1, -13)` and `camSetPos(-637, 1.4, -201)`. `camReset` / `refReset` (0x6088 / 0x6087) do not bring that back, so the director records the camera worker's own calls and replays them.
+  - **World positions in the arguments** [decomp] (handlers from the table at VA 0xC43998; each `cam` call passes 1 and its `ref` twin 0 to the same helper). Arguments are popped last first; an int argument is read as a float (`FUN_0086de50`). Used by tools/maps/cameras.py:
+    - `cam/refSetPos (x, y, z)` → `FUN_007bb6a0` → `FUN_007bf940`.
+    - `cam/refSetFilter`, `…Filter2 (x1, z1, x2, z2, k)` → `FUN_007bb2b0` → `FUN_007bf0b0`: stores the line (x2 − x1, z2 − z1), its start, and its length squared.
+    - `cam/refSetFilterY`, `…FilterY2 (y1, y2, k)` → `FUN_007bb370` → `FUN_007bf1f0`.
+    - `cam/refSetHypot (x, z, angle in degrees, p4, p5, p6)` → `FUN_007bb410(…, −1)` → `FUN_007bf330`: x and z go to +0x30 and +0x38 of the target block. `…Hypot2`/`…Hypot3 (x, y, z, p4, p5, p6)` → `FUN_007bb410(…, 0 / 1)` → `FUN_007bf420`: +0x30..+0x38. p4..p6 are not positions (values such as −1900, 38, 4).
+    - `camSetDataPointHypot`, `…2 (data, angle, x, z)` → `FUN_007bf600`; `camSetDataPoint`, `…2 (data, f)` → `FUN_007bf520`.
+    - `refSetSplineFilter (spline, mode)`, `…2 (spline, f, mode)`, `camSetSpline2 (spline, mode)` → `FUN_007bfe70` / `FUN_007bfd90`. A spline of 0 or 1 is one registered with `Reg*Spline` from `SetPos` calls; any other is a script pointer (`FUN_0086c2e0`: bits 25..27 the location, 4 = the worker's shared data, header +0x30).
+    - In the shared data, a spline is a u32 count, 12 bytes, then count × (x, y, z, w); data points are a u32 count, 12 bytes, then count records of 0x30 bytes: (x, y, z, w), (a, b, c, 0), (d, 0, 0, 0).
 - **Director v2 calls** [disasm] (names from FFXDataParser's ScriptCallTargetLib; not all tested yet, see docs/cutscenes.md):
   - Workers: the event header at `[VA 0x1326B28]` holds the worker count (word +0x10); `FUN_0086a830` sends an index past it to worker 0. `FUN_0086ae80(work)` = `[work + 0x9C]`, the worker's CHR. The party leader's worker is the one whose CHR is actor slot 0.
   - Yaw: `FUN_0088b430(x0, z0, x1, z1)` (behind 0x001F destinationToYaw) returns `atan2(z1 - z0, x1 - x0)`, ±pi/2 when dx = 0. So yaw `a` faces `(cos a, 0, sin a)`.

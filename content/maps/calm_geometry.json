@@ -6,5 +6,10 @@
   "textures": {
     "12544_20_000_000_4_256_256": "checker.png"
   },
-  "note": "C3 test: the Calm Lands travel agency map with its HD geometry and its floor both raised 20 units, and a box made in Blender in front of entrance 0 (part of the ground segment under it, so it has the ground's texture; it is not in the floor, so the party walks through it). The ground's grass texture 12544 (the box's too) is replaced by checker.png, a 512x512 test pattern (the game's is 1024x1024). Made by: tools/maps/vpa.py export nagi00 content/maps/calm_geometry/walkmesh.from_game.obj --raise 20; tools/maps/geometry.py export nagi00 content/maps/calm_geometry/geometry.from_game.glb --raise 20; the box added in Blender and the result exported as geometry.glb (docs/maps.md, \"Geometry of its own\"); then tools/maps/location.py build calm_geometry. All of these but checker.png come from the game's files and stay out of git."
+  "camera_move": [
+    0,
+    -20,
+    0
+  ],
+  "note": "C3 test: the Calm Lands travel agency map with its HD geometry and its floor both raised 20 units, its cameras moved up with them (\"camera_move\"), and a box made in Blender in front of entrance 0 (part of the ground segment under it, so it has the ground's texture; it is not in the floor, so the party walks through it). The ground's grass texture 12544 (the box's too) is replaced by checker.png, a 512x512 test pattern (the game's is 1024x1024). Made by: tools/maps/vpa.py export nagi00 content/maps/calm_geometry/walkmesh.from_game.obj --raise 20; tools/maps/geometry.py export nagi00 content/maps/calm_geometry/geometry.from_game.glb --raise 20; the box added in Blender and the result exported as geometry.glb (docs/maps.md, \"Geometry of its own\"); then tools/maps/location.py build calm_geometry. All of these but checker.png come from the game's files and stay out of git."
 }

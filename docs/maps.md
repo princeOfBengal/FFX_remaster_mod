@@ -871,8 +871,9 @@ cannot be edited, for reference). Reading it back:
 - **UV sets:** 26 of nagi00's segments have two. In 23 of them the first is (0, 0) everywhere and the texture uses the
   second, so the tool puts the set that varies first (`TEXCOORD_0`, Blender's first UV map) and maps it back.
 
-Limits: at most 65,535 vertices per segment (16-bit indices); the map's cameras, lights and effects are not moved with
-it; the floor is separate (C2). New materials and textures came later ("New objects with textures of their own").
+Limits: at most 65,535 vertices per segment (16-bit indices); the map's lights and effects are not moved with it; the
+floor is separate (C2). New materials and textures came later ("New objects with textures of their own"), and moving
+the cameras with a moved map later still ("Cameras for a reshaped map").
 
 **Test location `calm_geometry`:** the Calm Lands agency map with its floor and all its editable geometry raised 20
 units (`vpa.py export … --raise 20`, `geometry.py export … --raise 20`), and a 15-unit box made in Blender on the ground
@@ -1118,6 +1119,61 @@ at the same place that sway differently, where either match is as good.
   against the first frame, while rock and checker beside it stayed at 0.0.
 - `warp nagi0000 0` shows the plain map.
 
+## Cameras for a reshaped map (C3, fifth part)
+
+Status: built and **tried in game 2026-12-12: works** (results below). Code: tools/maps/cameras.py, tools/maps/location.py
+(`"camera_move"`).
+
+A map's cameras come from its event script: group 6 calls, mostly from the map's camera worker (docs/re/ffx-exe.md,
+"Camera"). Many of them take world positions, so a map raised or moved in a location kept its old cameras. In
+`calm_geometry`, raised 20 units, the camera sat 20 units too low. A location can now move them with it:
+
+```json
+"camera_move": [0, -20, 0]
+```
+
+in game units, as the mod's `where` prints them (y points down, so a raise of 20 is −20). The build then serves its
+own copy of the source's event with every camera coordinate moved. Workers given in the location's own `"script"` are
+taken as they are; new entities need nothing.
+
+**What moves**, from the decompiled call handlers:
+- `camSetPos` and `refSetPos`: the eye and the point it looks at. Spline paths are registered from these too
+  (`camRegSpline`).
+- The filters that keep the look-at point in an area (`refSetFilter2`: a line on the ground, `refSetFilterY2`: a
+  height range), and the hypot forms (a point on the ground, or a point).
+- Splines and data points kept in the script's shared data (`camSetSpline2`, `refSetSplineFilter2`,
+  `camSetDataPoint…`), which the calls name by pointer: a count, then points (x, y, z, w) or records of 0x30 bytes
+  that start with one.
+- Calls relative to an actor or to the look-at point (`refSetAct`, `camSetPolar`, `camSetBtlPolar`) move with the map
+  by themselves.
+
+Only constants pushed for a call can be moved: the tool follows the stack within straight-line code (as the worker
+renumbering does). A coordinate the script computes or reads from a variable is left alone and reported.
+`python tools/maps/cameras.py list <event>` shows what an event's cameras place.
+
+**Offline check** (`cameras.py check`): every one of the 396 events, its cameras moved by (12.5, −20, −7.25), must
+build. Each found coordinate must move by exactly that (as a 32-bit float), every other line of every worker must
+stay the same, and the shared data must differ only by the moved points. All 396 pass, in 1.5 minutes:
+- 289 events have cameras, with 71,096 coordinates and 5,007 spline and data points moved;
+- 1,073 coordinates are computed (mostly `camSetPos` from variables) and left as they are;
+- 2 data blocks don't have the usual shape and are left as they are.
+
+In nagi0000: 821 coordinates in 10 workers (worker 63 has 635, the camera worker 70 has 65) and 84 points in 7
+blocks, none computed.
+
+**Test:** `calm_geometry` with `"camera_move": [0, -20, 0]`. Compare its views with the plain map's at the same
+places.
+
+### Results (2026-12-12, save 87, nothing saved)
+
+- The location serves its own `nagi0000.ebp` (+9,728 bytes) with its floor, model and textures.
+- At entrance 0, Tidus stands where he does on screen in the plain map, between the same rock walls. Before, the
+  camera sat lower and he stood higher in the frame.
+- After walking north for 3.5 and then 3 more seconds (the camera follows, then a wide view of the plain), the
+  location's views match the plain map's. Searching for the best shift of the location's cliffs and sky onto the
+  plain map's gives 0 pixels after the first walk and 3 (of 1080) after the second, where Tidus stood about 4 units
+  further on. The same view before the camera move was off by 30 or more.
+
 Note: a location's files are read from the deployed mod (`fahrenheit/mods/ffxo.core/resources/maps/`), not the repo.
 A rebuild needs a deploy, or a copy into that folder and the `maps` command, before the game sees it.
 
@@ -1127,6 +1183,7 @@ A rebuild needs a deploy, or a copy into that folder and the `maps` command, bef
   spheres and chests (in 101 of the 107 maps with chests; items, gil, key items and equipment) can be placed in
   Blender now, and an exit can lead into another mod location.
 - **Geometry (C3).** Done: geometry and textures of a location's own, new objects with textures of their own (new
-  segments and materials), and swaying segments. Next part: cameras for a reshaped map.
+  segments and materials), swaying segments, and cameras moved with a moved map. Next part: cameras placed one by one
+  (in Blender) for a map whose shape changes, not only its place.
 - **Unused host rooms.** The exe still has unused developer rooms (`test01`…`test39`, `sample01`, `camtest0`) that
   could host locations without sharing a real map's room.
