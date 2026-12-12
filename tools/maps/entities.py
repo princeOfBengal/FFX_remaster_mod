@@ -41,8 +41,10 @@ menu), with the entrance it records as ours. Loading a save made there puts the 
 (the mod puts a location's party back where it was); it defaults to the entrance nearest the sphere.
 The sphere's idle glow is one of the map's effects, and an effect follows one actor only (the last to bind it). So a
 new sphere leaves the glow on the game's sphere and has none of its own (the glow is the orb: without it the sphere is
-an empty pedestal), unless "glow": true, which moves the glow to the new sphere (for a location that hides the game's). The flash when a sphere is used is bound by each sphere as it is
-used, so both have it.
+an empty pedestal), unless "glow": true, which moves the glow to the new sphere (for a location that hides the game's),
+or "glow": "own": the location's build adds a copy of the glow's emitter to the map under a new effect number
+(tools/maps/effects.py add_emitters) and the new sphere binds that one, so both spheres have an orb. The flash when a
+sphere is used is bound by each sphere as it is used, so both have it.
 
      {"kind": "save_sphere", "name": "sphere", "pos": [-630, 37, -70], "entrance": 4}
 
@@ -154,8 +156,8 @@ def load(path: Path) -> list[dict]:
             point("pos")
             if "entrance" in e and (not isinstance(e["entrance"], int) or e["entrance"] < 0):
                 raise ValueError(f"{where}: entrance must be a number from 0")
-            if not isinstance(e.get("glow", False), bool):
-                raise ValueError(f"{where}: glow must be true or false")
+            if not (isinstance(e.get("glow", False), bool) or e.get("glow") == "own"):
+                raise ValueError(f"{where}: glow must be true, false or \"own\"")
         elif e["kind"] == "chest":
             point("pos")
             if not isinstance(e.get("yaw", 0.0), (int, float)):
@@ -364,6 +366,18 @@ def save_sphere(ev: ebp.Event) -> Sphere:
                      f"{SPHERE_MODEL} whose talk opens the save menu)")
 
 
+_GLOW = r"    pushii (\d+)\n    pushii 0\n    callpopa bindGfxToTarget\n    pushii \1\n    pushii 1\n    callpopa 0x8002[^\n]*\n"
+
+
+def sphere_glow(ev: ebp.Event) -> int:
+    """The effect number of the source map's save sphere glow (bound in its set-up)."""
+    sp = save_sphere(ev)
+    found = re.findall(_GLOW, "\n".join(sp.setup) + "\n")
+    if len(found) != 1:
+        raise ValueError(f"the save sphere's set-up (worker {sp.worker}) does not start its glow as expected")
+    return int(found[0])
+
+
 def sphere_(e: dict, ev: ebp.Event) -> str:
     """The listing of a new kind-1 worker for a save sphere entity."""
     sp = save_sphere(ev)
@@ -378,14 +392,24 @@ def sphere_(e: dict, ev: ebp.Event) -> str:
     talk = "\n".join(sp.talk) + "\n"
     talk = re.sub(r"pushii \d+\n    callpopa 0x016f", f"pushii {ent}\n    callpopa 0x016f", talk)
     setup = "\n".join(sp.setup) + "\n"
-    if not e.get("glow", False):
+    glow = e.get("glow", False)
+    if glow is False:
         # the idle glow: bindGfxToTarget(g, 0) then 0x8002(g, 1), as every save sphere of the game has it
-        glow = r"    pushii (\d+)\n    pushii 0\n    callpopa bindGfxToTarget\n    pushii \1\n    pushii 1\n    callpopa 0x8002[^\n]*\n"
-        setup, n = re.subn(glow, "", setup)
+        setup, n = re.subn(_GLOW, "", setup)
         if n != 1 or re.search(r"Gfx|callpopa 0x80", setup):
             raise ValueError(f"the save sphere's set-up (worker {sp.worker}) does not start its glow as expected")
+    elif glow == "own":
+        if "orb" not in e:
+            raise ValueError(f"entity {e.get('name')}: \"glow\": \"own\" needs the map's new emitter (a location "
+                             f"build adds it)")
+        g = e["orb"]
+        setup, n = re.subn(_GLOW, f"    pushii {g}\n    pushii 0\n    callpopa bindGfxToTarget\n    pushii {g}\n"
+                                  f"    pushii 1\n    callpopa 0x8002\n", setup)
+        if n != 1:
+            raise ValueError(f"the save sphere's set-up (worker {sp.worker}) does not start its glow as expected")
+    note = f", with its own glow (effect {e['orb']})" if glow == "own" else ", with the idle glow" if glow else ""
     return (f"worker new kind 1    ; entity \"{e.get('name', '')}\": save sphere (as the game's worker {sp.worker}), "
-            f"records entrance {ent}{', with the idle glow' if e.get('glow') else ''}\nfunction 0\n" + setup.rstrip("\n") + f"""
+            f"records entrance {ent}{note}\nfunction 0\n" + setup.rstrip("\n") + f"""
     pushf {f(x)}
     pushf {f(y)}
     pushf {f(z)}

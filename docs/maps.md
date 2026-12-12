@@ -516,8 +516,8 @@ events, else 2, 3, 7, 11, 15, 20, 61, 90 or 104). So a new sphere leaves those t
 unless the entity says `"glow": true` (for a location that hides the game's sphere: the new one takes the glow). The
 flash when a sphere is used (`unbindGfx`, `bindGfxToTarget`, `0x8002` in the talk) is bound by each sphere as it is
 used, so both have it. The glow is also the sphere's orb: model 20481 is only the ring and the base, so a sphere
-without the glow is an empty pedestal (the retest below). A second glow would need a new emitter in the map's effect list (the list and its emitter format
-are now known: "Effects for a reshaped map" below; adding an emitter is not done yet).
+without the glow is an empty pedestal (the retest below). A second glow needs a new emitter in the map's effect list: `"glow": "own"` (below, "A second save
+sphere orb").
 
 In Blender: an octahedron in "ffxo entities" with `ffxo_kind` = `save_sphere`, `ffxo_entrance` (−1: the nearest) and
 `ffxo_glow` (1: take the glow).
@@ -1335,6 +1335,37 @@ its 5 entrances move; 863 computed ones follow what they are computed from).
 - `calm_geometry` entrance 4: the attendant stands behind the counter again, at the same place in the picture as in
   the plain map, and so do Tidus and the people around the agency.
 
+## A second save sphere orb: new emitters (C3, ninth part)
+
+Status: built and **tried in game 2026-12-12: works** (results below). Code: tools/maps/effects.py (`add_emitters`,
+`copy_emitter`), tools/maps/entities.py (`"glow": "own"`), tools/maps/location.py, tools/blender/ffxo_entities.py
+(`ffxo_glow` = 2).
+
+A map has one orb: the save sphere's glow is one emitter, and an emitter follows the last actor that binds it ("One
+glow per map" above). A save sphere entity with `"glow": "own"` now gets one of its own: the location build adds a
+copy of the glow's emitter (the first with the source sphere's effect number) to the map's effects under a free effect
+number (one above the highest), and the new sphere's set-up binds and starts that number instead. Several spheres get
+one each. In Blender: `ffxo_glow` = 2.
+
+**Adding an emitter** (`effects.add_emitters`): the emitters are a list at +0x20 of the effects section, and the
+particle data follows it directly. A new record goes at the end of the list, and what follows moves down by 0x50
+bytes (alignment stays 16). The offsets that must follow are those the game relocates on load (`FUN_00711fa0`): the
+header's four tables at +0x10..+0x1C, the program list, the 0x20-byte records' three offsets, the third table and
+the 8-byte records' offsets. Offsets inside a particle program are relative to the program (`FUN_007120f0`), so they
+need nothing. The MAP1 header's later sections move too. The game's list holds 128 emitters, and a list of exactly 40
+switches a mode on (`FUN_0072a7f0`), so the tool refuses those counts.
+
+**Offline check** (`effects.py check`): a copy of the first emitter is added to each of the 272 maps with effects;
+every offset must point at the same bytes as before, and everything else must be the same bytes, moved. All pass.
+
+**Test location `calm_orb`:** the plain Calm Lands with a second save sphere by the agency, at (−625, 37, −75),
+`"glow": "own"`. The build adds emitter 9 (effect 10, a copy of the glow, effect 1) and the sphere binds effect 10.
+
+### Results (2026-12-12, save 87, nothing saved)
+
+- `calm_orb` entrance 4: both spheres have an orb. The game's looks as it does in the plain map; the new one shows
+  the same orb on its own pedestal.
+
 Note: a location's files are read from the deployed mod (`fahrenheit/mods/ffxo.core/resources/maps/`), not the repo.
 A rebuild needs a deploy, or a copy into that folder and the `maps` command, before the game sees it.
 
@@ -1345,7 +1376,7 @@ A rebuild needs a deploy, or a copy into that folder and the `maps` command, bef
   Blender now, and an exit can lead into another mod location.
 - **Geometry (C3).** Done: geometry and textures of a location's own, new objects with textures of their own (new
   segments and materials), swaying segments, cameras and effects moved with a moved map or placed in Blender (lights
-  have no place to move), and the places the script gives (people, exits, entrances) moved with a moved map. Not done:
-  a map can't get new emitters yet (a second save sphere orb).
+  have no place to move), the places the script gives (people, exits, entrances) moved with a moved map, and new
+  emitters (a second save sphere orb). C3's list is done.
 - **Unused host rooms.** The exe still has unused developer rooms (`test01`…`test39`, `sample01`, `camtest0`) that
   could host locations without sharing a real map's room.

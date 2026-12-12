@@ -1,0 +1,6 @@
+{
+  "display": "Calm Lands (second save sphere)",
+  "source": "nagi0000",
+  "entities": "entities.json",
+  "note": "C3 test: the plain Calm Lands with a second save sphere by the travel agency that has an orb of its own (\"glow\": \"own\"): the build adds a copy of the game sphere's glow emitter to the map's effects under a new effect number, and the new sphere binds that one. Both spheres should show an orb. Build: tools/maps/location.py build calm_orb."
+}

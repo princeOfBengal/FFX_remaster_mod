@@ -1,0 +1,15 @@
+{
+  "entities": [
+    {
+      "kind": "save_sphere",
+      "name": "second sphere",
+      "pos": [
+        -625.0,
+        37.0,
+        -75.0
+      ],
+      "entrance": 4,
+      "glow": "own"
+    }
+  ]
+}

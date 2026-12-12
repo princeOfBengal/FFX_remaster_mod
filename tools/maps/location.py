@@ -74,7 +74,13 @@ def build(loc: str) -> int:
         shutil.rmtree(out_root)
     source = m.get("source", "")
     made = 0
-    if "walkmesh" in m or "effect_move" in m or "effects" in m:
+    try:
+        ents = entities.load(own / m["entities"]) if "entities" in m else []
+    except ValueError as e:
+        print(f"location {loc}: {m['entities']}: {e}")
+        return 1
+    orbs = [e for e in ents if e["kind"] == "save_sphere" and e.get("glow") == "own"]
+    if "walkmesh" in m or "effect_move" in m or "effects" in m or orbs:
         map_name = m.get("map") or source[:6]
         path, d = vpa.load(map_name)
         vd, notes = d, []
@@ -103,6 +109,19 @@ def build(loc: str) -> int:
             vd = fx.data
             src = [f"effect_move {mv}"] * ("effect_move" in m) + ([m["effects"]] if "effects" in m else [])
             notes.append(f"effects from {' + '.join(src)}: {effects.summary(fx)}")
+        if orbs:                             # save spheres with an orb of their own: a copy of the glow's emitter each
+            try:
+                g = entities.sphere_glow(ebp.parse(*ebp.load(source)))
+                recs = []
+                for e in orbs:
+                    e["orb"] = effects.free_number(vd, {x["orb"] for x in orbs if "orb" in x})
+                    recs.append(effects.copy_emitter(vd, g, e["orb"]))
+                vd = effects.add_emitters(vd, recs)
+            except ValueError as e:
+                print(f"location {loc}: save sphere orbs: {e}")
+                return 1
+            notes.append(f"{len(orbs)} emitter{'s' * (len(orbs) > 1)} added: the save sphere glow (effect {g}) as "
+                         f"{', '.join(str(e['orb']) + ' for ' + repr(e.get('name', 'sphere')) for e in orbs)}")
         out = out_root / path
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(vd)
@@ -159,7 +178,6 @@ def build(loc: str) -> int:
         own_langs: list[str] = []                      # languages with lines of their own (else English)
         try:
             if "entities" in m:
-                ents = entities.load(own / m["entities"])
                 texts = text.load_all(source)
                 if "en" not in texts:
                     raise ValueError(f"{source} has no English text file")

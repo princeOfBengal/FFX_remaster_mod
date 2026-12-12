@@ -28,7 +28,8 @@ player crosses. Move, turn or stretch the object as a whole (or move those two v
 
   ffxo_kind     = "save_sphere"
   ffxo_entrance = -1                 the entrance a save made there records (-1: the one nearest the sphere)
-  ffxo_glow     = 0                  1: take the idle glow from the game's sphere (a map's glow follows one sphere)
+  ffxo_glow     = 0                  1: take the idle glow from the game's sphere (a map's glow follows one sphere);
+                                     2: an orb of its own (the build adds an emitter for it to the map's effects)
 Its location is where the sphere stands. It is made from the source map's own save sphere (tools/maps/entities.py).
 
   ffxo_kind     = "chest"
@@ -344,7 +345,7 @@ def scene(loc: str) -> Path:
             o = add_marker(e.get("name", "save sphere"), own, e["pos"], 0.0, sphere_mesh("ffxo save sphere"))
             o["ffxo_kind"] = "save_sphere"
             o["ffxo_entrance"] = e.get("entrance", -1)
-            o["ffxo_glow"] = int(bool(e.get("glow", False)))
+            o["ffxo_glow"] = 2 if e.get("glow") == "own" else int(bool(e.get("glow", False)))
             continue
         if e["kind"] == "chest":
             o = add_marker(e["name"], own, e["pos"], e.get("yaw", 0.0), chest_mesh("ffxo chest"))
@@ -746,7 +747,7 @@ def export(loc: str) -> Path:
             if int(o.get("ffxo_entrance", -1)) >= 0:
                 e["entrance"] = int(o["ffxo_entrance"])
             if int(o.get("ffxo_glow", 0)):
-                e["glow"] = True
+                e["glow"] = "own" if int(o["ffxo_glow"]) == 2 else True
             out_ents.append(e)
             continue
         r = o.matrix_world.to_euler().z

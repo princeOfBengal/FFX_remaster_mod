@@ -27,6 +27,11 @@ map (nagi00: nagi0000...); an emitter bound from a variable can't be told and is
 The map's lights have no place to move: characters are lit by setActorLight (a colour and two angles, from the event
 script), and the map's own light is baked into its vertex colours.
 
+add_emitters() adds emitters at the end of the list: the particle data after it moves down, with every offset the game
+relocates on load (FUN_00711fa0: the header's tables at +0x10..+0x1C and the offsets in them; a program's own offsets
+are relative to the program, FUN_007120f0). A save sphere entity with "glow": "own" gets a copy of the map's glow
+emitter this way (tools/maps/entities.py).
+
 An emitter is named by its index in the list ("6"). move() moves the free emitters by (x, y, z); places give an
 emitter's place outright (written by tools/blender/ffxo_entities.py export from the effects placed in Blender).
 """
@@ -160,6 +165,75 @@ def edit(d: bytes, mv: Vec, places: dict[str, list[float]] | None = None, bound:
     return m
 
 
+MAX_EMITTERS = 128           # the runtime list (VA 0xD2C260) has 128 slots of 0x80 bytes
+SPECIAL_COUNT = 0x28         # FUN_0072a7f0 switches a mode on for a list of exactly 40 emitters
+
+
+def offset_fields(d: bytes, s: int) -> list[int]:
+    """The file offsets of every offset in an effects section that is relative to the section (FUN_00711fa0): the
+    header's four tables (+0x10..+0x1C), the program list, the 0x20-byte records' three (+0x14, +0x18, +0x1C), the
+    third table's entries and the 8-byte records' (+4). Offsets inside a program are relative to the program."""
+    a, b, c, e = struct.unpack_from("<4H", d, s + 6)
+    t = struct.unpack_from("<4I", d, s + 0x10)
+    out = [s + 0x10 + 4 * k for k in range(4)]
+    out += [s + t[0] + 4 * i for i in range(a)]
+    out += [s + t[1] + 0x20 * i + k for i in range(b) for k in (0x14, 0x18, 0x1C)]
+    out += [s + t[2] + 4 * i for i in range(c)]
+    out += [s + t[3] + 8 * i + 4 for i in range(e)]
+    return out
+
+
+def add_emitters(d: bytes, records: list[bytes]) -> bytes:
+    """The file with emitters (0x50-byte records) added at the end of the map's list. What follows the list moves
+    down, with the section's offsets and the MAP1 header's later sections."""
+    sec = section(d)
+    if sec is None:
+        raise ValueError("the map has no effects section to add emitters to")
+    s, e = sec
+    n = struct.unpack_from("<H", d, s + 4)[0]
+    total = n + len(records)
+    if total > MAX_EMITTERS or total == SPECIAL_COUNT:
+        raise ValueError(f"{total} emitters: the game takes at most {MAX_EMITTERS}, and not {SPECIAL_COUNT}")
+    if any(len(r) != SIZE for r in records):
+        raise ValueError("an emitter is 0x50 bytes")
+    at = FIRST + n * SIZE                       # relative to the section
+    delta = SIZE * len(records)                 # a multiple of 16: alignment is kept
+    fields = offset_fields(d, s)
+    for f in fields:
+        o = struct.unpack_from("<I", d, f)[0]
+        if 0 < o < at:
+            raise ValueError(f"an offset at {f - s:#x} points into the emitter list ({o:#x})")
+    out = bytearray(d[:s + at] + b"".join(records) + d[s + at:])
+    struct.pack_into("<H", out, s + 4, total)
+    for f in fields:                             # fields after the list moved too
+        f2 = f + delta if f >= s + at else f
+        o = struct.unpack_from("<I", out, f2)[0]
+        if o >= at:
+            struct.pack_into("<I", out, f2, o + delta)
+    for i in range(31):                          # later MAP1 sections
+        o = struct.unpack_from("<I", out, 4 + 4 * i)[0]
+        if o > s:
+            struct.pack_into("<I", out, 4 + 4 * i, o + delta)
+    return bytes(out)
+
+
+def copy_emitter(d: bytes, effect: int, new_effect: int) -> bytes:
+    """A copy of the first emitter with that effect number (the one a script binds), under a new number."""
+    em = next((e for e in emitters(d) if e.effect == effect), None)
+    if em is None:
+        raise ValueError(f"the map has no emitter with effect number {effect}")
+    if any(e.effect == new_effect for e in emitters(d)):
+        raise ValueError(f"effect number {new_effect} is taken")
+    r = bytearray(d[em.at:em.at + SIZE])
+    struct.pack_into("<H", r, 0x44, new_effect)
+    return bytes(r)
+
+
+def free_number(d: bytes, taken: set[int] = frozenset()) -> int:
+    """An effect number no emitter of the map has (above the highest)."""
+    return max([e.effect for e in emitters(d)] + list(taken) + [0]) + 1
+
+
 def build(map_name: str, d: bytes, mv: Vec, places: dict | None, events: list[str]) -> Moved:
     nums, loose = bound_effects(events)
     m = edit(d, mv, places, nums)
@@ -237,6 +311,62 @@ def check_map(path: str, d: bytes, mv: Vec, st: Counter) -> list[str]:
     return bad
 
 
+def check_add(d: bytes, st: Counter) -> list[str]:
+    """Add a copy of the first emitter under a free number; every offset must point at the same bytes, and all else
+    must be the same bytes, moved."""
+    sec = section(d)
+    ems = emitters(d)
+    if not ems:
+        return []
+    s, e = sec
+    if len(ems) + 1 in (SPECIAL_COUNT,) or len(ems) + 1 > MAX_EMITTERS:
+        st["can't add"] += 1
+        return []
+    num = free_number(d)
+    try:
+        out = add_emitters(d, [copy_emitter(d, ems[0].effect, num)])
+    except ValueError as x:
+        return [f"add: {x}"]
+    bad = []
+    at, delta = FIRST + len(ems) * SIZE, SIZE
+    after = emitters(out)
+    if [x.effect for x in after] != [x.effect for x in ems] + [num] or after[-1].pos != ems[0].pos:
+        bad.append("emitter list not as expected")
+    old_f, new_f = offset_fields(d, s), offset_fields(out, s)
+    if len(old_f) != len(new_f):
+        bad.append("offset tables differ")
+    mold, mnew = bytearray(d), bytearray(out)                # the offsets themselves masked
+    for f in old_f:
+        mold[f:f + 4] = b"\0" * 4
+    for g in new_f:
+        mnew[g:g + 4] = b"\0" * 4
+    for f, g in zip(old_f, new_f):
+        o, p = struct.unpack_from("<I", d, f)[0], struct.unpack_from("<I", out, g)[0]
+        if (p - o) != (delta if o >= at else 0):
+            bad.append(f"offset at {f - s:#x}: {o:#x} -> {p:#x}")
+        elif o and mold[s + o:s + o + 16] != mnew[s + p:s + p + 16]:
+            bad.append(f"offset at {f - s:#x} points at other bytes")
+    # everything but the inserted record and the offsets is the same, moved
+    want = bytearray(d[:s + at] + d[s + at:])
+    got = bytearray(out[:s + at] + out[s + at + delta:])
+    for f in old_f:
+        want[f:f + 4] = b"\0" * 4
+    for g in new_f:
+        g2 = g - delta if g >= s + at + delta else g
+        got[g2:g2 + 4] = b"\0" * 4
+    for i in range(31):
+        want[4 + 4 * i:8 + 4 * i] = got[4 + 4 * i:8 + 4 * i] = b"\0" * 4
+    want[s + 4:s + 6] = got[s + 4:s + 6] = b"\0\0"
+    if want != got:
+        first = next(i for i in range(min(len(want), len(got))) if want[i] != got[i]) if len(want) == len(got) else -1
+        bad.append(f"other bytes differ (first at {first:#x})")
+    hd, ho = struct.unpack_from("<31I", d, 4), struct.unpack_from("<31I", out, 4)
+    if any(q - o != (delta if o > s else 0) for o, q in zip(hd, ho)):
+        bad.append("MAP1 header offsets not moved as expected")
+    st["added"] += 1
+    return bad
+
+
 def cmd_check(a) -> None:
     mv = (12.5, -20.0, -7.25)
     st: Counter = Counter()
@@ -247,12 +377,14 @@ def cmd_check(a) -> None:
         files = [(e.path, arc.read(e)) for e in arc.entries if re.search(r"jppc/map/.*/bin/mapout\.vpa$", e.path)]
     probs = 0
     for path, d in files:
-        bad = check_map(path, d, mv, st)
+        bad = check_map(path, d, mv, st) + check_add(d, st)
         if bad:
             probs += 1
             print(f"{path}: {'; '.join(bad[:4])}")
+    full = st["can't add"]
     print(f"{len(files)} files, {st['maps']} with effects: {st['emitters']} emitters, {st['moved']} moved by {mv}, "
-          f"{st['placed']} placed, {st['bound']} bound left as they are; {probs} with problems")
+          f"{st['placed']} placed, {st['bound']} bound left as they are; an emitter added to {st['added']} maps "
+          f"({full} too full for one more); {probs} with problems")
     if probs:
         sys.exit(1)
 
