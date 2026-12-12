@@ -179,6 +179,7 @@ public static unsafe partial class Maps {
         _pending = null;
         _plain_next = false;
         current = v is { source_id: >= 0 } ? v : null;
+        apply_encounters();
         _redirect = current?.source_id ?? -1;
         Npcs.map_changed();   // the CHR system frees every actor when an event ends
         _n_setup ??= new FhCallHandle<d_setup>(new FhCallLocation(EVENT_SETUP, 0)).chain_from(_h_setup!).fnptr;
@@ -240,6 +241,7 @@ public static unsafe partial class Maps {
     public static void after_load() {
         int key = ModSave.get("map.variant");
         current = null;
+        apply_encounters();
         _restore = null;
         _reload_in = 0;
         _plain_next = false;

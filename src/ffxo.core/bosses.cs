@@ -181,6 +181,29 @@ public static unsafe class Bosses {
         return true;
     }
 
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int d_encount(int map, int group, float distance);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate nint d_field_info();
+    private const nint ENCOUNT = 0x380D10;        // FUN_00780d10 (MsBattleEncountExe): the random battle check
+    private const nint FIELD_INFO = 0x385240;     // FUN_00785240: +4 the map id the encounter table is keyed by
+    private static d_encount? _encount;
+    private static d_field_info? _field_info;
+
+    /// <summary>
+    ///     Runs the game's random battle check as if the party had walked <paramref name="distance"/> in encounter
+    ///     group <paramref name="group"/> of the current map: the game's own choice from the encounter table, with its
+    ///     weights (quest command <c>encounter &lt;group&gt; [distance]</c>). Returns the check's result (-1: a battle
+    ///     was chosen).
+    /// </summary>
+    public static int test_encounter(int group, float distance) {
+        _encount ??= new FhCallHandle<d_encount>(new FhCallLocation(ENCOUNT, 0)).fnptr;
+        _field_info ??= new FhCallHandle<d_field_info>(new FhCallLocation(FIELD_INFO, 0)).fnptr;
+        nint info = _field_info!();
+        int map = info == 0 ? 0 : *(ushort*)(info + 4);
+        int r = _encount!(map, group, distance);
+        log?.Invoke($"Encounter check: map 0x{map:X}, group {group}, distance {distance}: {(r == -1 ? "a battle was chosen" : "no battle")}");
+        return r;
+    }
+
     /// <summary>Starts a boss fight from the field. Returns null when it cannot start.</summary>
     public static Fight? start(string boss_id) {
         reload();

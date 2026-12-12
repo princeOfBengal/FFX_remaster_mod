@@ -400,7 +400,8 @@ Map and NPC IDs here are placeholders until Phase 1 produces the real map ID tab
    - C3's list is done.
 4. **C4, encounters and battle maps:** new formations from existing monsters, then new battle backdrops. New monster types are a separate, later effort.
    - **Formations of our own, built and tried in game 2026-12-12: works** (docs/battles.md). A location's `"battles"` file gives the game's fights other monsters (`tools/battle/battles.py`: a fight is a file of its own, `battle/btl/<field>_<nn>.bin`, whose formation is eight monster ids). The location serves its own copies while it is current. All 851 fights with monsters rebuild and swap offline. The mod command `battle <field>:<n>` starts any fight. In game, `calm_battles` fought Dingo, Condor and Water Flan, then three Bombs, in place of the Calm Lands' own.
-   - Next (C4): the encounter table for a location (which fights it has, and how often), then new battle backdrops.
+   - **Encounter tables, built and tried in game 2026-12-12: works** (five random battles in the test location gave only its three fights, each with the location's monsters) (docs/battles.md, "Encounter tables"). A location's `"encounters"` file gives its groups other weights and danger; the build writes a whole `btl.bin`, and the mod points the game's table globals at it while the location is current (the game reads `btl.bin` only at start-up). Finding: the game loads a fight's file by its place in the field's table, not its number, so a group keeps its own fights in their places and only the weights change; `"battles"` gives those fights other monsters. Adding fight numbers or places (the PS2 CD tables) is not done.
+   - Next (C4): new battle backdrops.
 5. **C5, world integration:** reachable from existing maps, and listed as an **airship destination** (the airship's destination menu is a natural place to add new locations late in the game).
 
 ### 7.3 Tooling: `ffxo-blender` add-on

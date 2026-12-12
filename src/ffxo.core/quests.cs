@@ -521,6 +521,10 @@ public static unsafe class Quests {
                 return;
             case "fight" when p.Length == 2: Bosses.start(p[1]); return;   // start a boss fight now
             case "battle" when p.Length == 2: Bosses.start_encounter(p[1]); return;   // start any fight now ("nagi00:3")
+            case "btltable" when p.Length == 2: Maps.log_table(p[1]); return;   // the live encounter table's bytes for a field
+            case "encounter" when p.Length >= 2 && int.TryParse(p[1], out int eg):   // "encounter <group> [distance]": the game's random battle check
+                Bosses.test_encounter(eg, p.Length > 2 && float.TryParse(p[2], System.Globalization.CultureInfo.InvariantCulture, out float ed) ? ed : 5000f);
+                return;
             case "talk" when p.Length >= 2: {   // "talk <worker or quest character> [kind]": as if the player talked to them
                 int w = int.TryParse(p[1], out int n) ? n : all.Select(q => locate(q, p[1]).worker).FirstOrDefault(x => x >= 0, -1);
                 if (w < 0) { log?.Invoke($"Quest cmd: no worker for '{p[1]}'"); return; }
