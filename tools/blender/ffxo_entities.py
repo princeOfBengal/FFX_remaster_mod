@@ -519,7 +519,7 @@ def export_cameras(loc: str, m: dict) -> Path | None:
         if any(abs(p[a] - q[a]) > CAMERA_TOLERANCE for p, q in zip(ps, base_pts[off]) for a in range(3)):
             data[f"{off:#x}"] = [[round(c, 4) for c in p] for p in ps]
     out = MAPS / loc / m["cameras"]
-    out.write_text(json.dumps({"calls": calls, "data": data}, indent=1) + "\n", encoding="utf-8")
+    out.write_text(json.dumps({"calls": calls, "data": data}, indent=1) + "\n", encoding="utf-8", newline="\n")
     print(f"FFXO export: {out} ({len(calls)} camera calls and {len(data)} data blocks placed)")
     return out
 
@@ -695,7 +695,7 @@ def export(loc: str) -> Path:
                 e[key[len("ffxo_"):]] = said
         out_ents.append(e)
     out = MAPS / loc / m.get("entities", "entities.json")
-    out.write_text(json.dumps({"entities": out_ents}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    out.write_text(json.dumps({"entities": out_ents}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     ents_mod.load(out)   # validates
     print(f"FFXO export: {out} ({len(out_ents)} entities)")
     return out
