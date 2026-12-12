@@ -13,6 +13,12 @@ public sealed class MapDef {
     public string? walkmesh;           // OBJ of a new floor, beside this file in <id>/ (tools/maps/vpa.py build)
     public string? map;                // the map whose files are edited (default: from the source event, "nagi0000" -> nagi00)
     public string? script;             // .atel listing of rebuilt workers of the source event (tools/maps/location.py build)
+    /// <summary>
+    ///     An addition to a game map: not a place of its own but the source event's own map with the location's
+    ///     additions (people, exits, chests, ...), set up whenever the game sets up that room plainly. Quests and stages
+    ///     see the event's name, and saves record no location. Its host is the source's own room.
+    /// </summary>
+    public bool addition;
     [System.Text.Json.Serialization.JsonIgnore] public string path = "";
     /// <summary>The location's own copies of game files, by archive path (map_files.cs).</summary>
     [System.Text.Json.Serialization.JsonIgnore] public Dictionary<string, string> files = new();
@@ -127,6 +133,12 @@ public static unsafe partial class Maps {
             if (ids.Contains(m.source) || (m.host != null && ids.Contains(m.host))) {
                 log?.Invoke($"Map {m.id}: skipped, source and host must be events, not other locations"); continue;
             }
+            if (m.addition && m.host != null && m.host != m.source) {
+                log?.Invoke($"Map {m.id}: skipped, an addition is set up in its source's own room (no \"host\")"); continue;
+            }
+            if (m.addition && all.Values.FirstOrDefault(o => o.addition && o.source == m.source) is { } other) {
+                log?.Invoke($"Map {m.id}: skipped, {other.id} is already the addition to {m.source}"); continue;
+            }
             scan_files(m);
             load_chests(m);
             all[m.id] = m;
@@ -166,6 +178,12 @@ public static unsafe partial class Maps {
 
     public static MapDef? find(string id) => all.TryGetValue(id, out var m) ? m : null;
 
+    /// <summary>The addition to the game map of room <paramref name="evt"/>, if a location is one.</summary>
+    private static MapDef? addition_for(int evt) => all.Values.FirstOrDefault(m => m.addition && m.host_id == evt && m.source_id >= 0);
+
+    /// <summary>The place the player is in as quests see it: the current location, null in a game map (one with an addition too).</summary>
+    public static MapDef? place => current is { addition: false } c ? c : null;
+
     private static void set_pending(MapDef? m) { _pending = m; _pending_since = Environment.TickCount64; }
 
     // ================================================================ hooks
@@ -178,6 +196,7 @@ public static unsafe partial class Maps {
         else if (_pending == null && !_plain_next && current is { } c && c.host_id == evt) v = c;   // set up again in the same room (after a battle, a reload)
         _pending = null;
         _plain_next = false;
+        if (v == null || (v.addition && v.host_id != evt)) v = addition_for(evt);   // the game map, with the location's additions if it has some
         current = v is { source_id: >= 0 } ? v : null;
         apply_encounters();
         _redirect = current?.source_id ?? -1;
@@ -185,10 +204,10 @@ public static unsafe partial class Maps {
         _n_setup ??= new FhCallHandle<d_setup>(new FhCallLocation(EVENT_SETUP, 0)).chain_from(_h_setup!).fnptr;
         try { _n_setup!(evt); }
         finally { _redirect = -1; }
-        ModSave.set("map.variant", current?.key ?? 0);
-        log?.Invoke(current != null
-            ? $"Maps: scene {evt} set up as {current.id} (files of {current.source})"
-            : $"Maps: scene {evt} set up");
+        ModSave.set("map.variant", place?.key ?? 0);   // an addition is the game map: a save there is an ordinary save
+        log?.Invoke(current == null ? $"Maps: scene {evt} set up"
+            : current.addition ? $"Maps: scene {evt} set up with the additions of {current.id}"
+            : $"Maps: scene {evt} set up as {current.id} (files of {current.source})");
     }
 
     private static int redirect(int group, int slot) =>
@@ -240,7 +259,8 @@ public static unsafe partial class Maps {
     /// </summary>
     public static void after_load() {
         int key = ModSave.get("map.variant");
-        current = null;
+        // an addition the scene was just set up with stays: it is the game map, whatever the save says
+        current = current is { addition: true } a && scene_event == a.host_id ? a : null;
         apply_encounters();
         _restore = null;
         _reload_in = 0;
@@ -276,7 +296,7 @@ public static unsafe partial class Maps {
         if (_reload_in > 0 && --_reload_in == 0 && _reload_variant is { } v) {
             _reload_variant = null;
             Actor* lead = Globals.actors;
-            if (current == null && scene_event == v.host_id && lead != null && GameAddrs.actor_in_use(lead)) {
+            if ((current == null || current.addition) && scene_event == v.host_id && lead != null && GameAddrs.actor_in_use(lead)) {
                 log?.Invoke($"Maps: the scene was set up before the save's location was known; loading it again as {v.id}");
                 _restore = new Restore { variant = v, scene_before = scenes, pos = Cutscenes.pos_of(lead), yaw = lead->chr_rotation_rad };
                 if (!warp(v.id, 0, fade: false)) _restore = null;
@@ -301,5 +321,5 @@ public static unsafe partial class Maps {
     /// <summary>Lists locations for the command file.</summary>
     public static string describe() =>
         all.Count == 0 ? "no mod locations" :
-        string.Join("; ", all.Values.Select(m => $"{m.id}: {m.source} in {m.host ?? m.source}" + (m == current ? " (here)" : "")));
+        string.Join("; ", all.Values.Select(m => $"{m.id}: {(m.addition ? "additions to " + m.source : $"{m.source} in {m.host ?? m.source}")}" + (m == current ? " (here)" : "")));
 }

@@ -43,6 +43,7 @@ with the mod puts the player back in it. Loading without the mod puts them in th
 | `source` | Event (map script) whose files are loaded, e.g. `nagi0000` |
 | `host` | Room the game believes it is in. Default: the source's own room |
 | `display` | The place's name for the player |
+| `addition` | `true`: not a place of its own but additions to the source's game map (see "Additions to game maps") |
 | `note` | For people |
 
 The id (the file name) is what quests, stages and cutscenes use as the map name while the player is there. Stages fall
@@ -1368,6 +1369,51 @@ every offset must point at the same bytes as before, and everything else must be
 
 Note: a location's files are read from the deployed mod (`fahrenheit/mods/ffxo.core/resources/maps/`), not the repo.
 A rebuild needs a deploy, or a copy into that folder and the `maps` command, before the game sees it.
+
+## Additions to game maps (C5, first part)
+
+Status: built and **tried in game 2026-12-12: works** (results below). Code: [src/ffxo.core/maps.cs](../src/ffxo.core/maps.cs)
+(`addition`, `addition_for`, `place`), [src/ffxo.core/triggers.cs](../src/ffxo.core/triggers.cs) (`event_name`),
+tools/quest/quest.py (`check_location`).
+
+A location so far was only reachable by `warp` or from another location's exit: the game's own maps knew nothing of
+them. **An addition** makes a game map lead into them. A location with `"addition": true` is not a place of its own
+but the source event's own map with the location's additions (people, exits, chests, encounters, geometry, anything a
+location can have), and the mod sets the room up with them **every time the game would set it up plainly**: a walk in
+from a neighbouring map, a `warp` to the event's name, an exit into the "plain room", a save loaded there.
+
+```json
+{
+  "display": "Calm Lands",
+  "source": "nagi0000",
+  "addition": true,
+  "entities": "entities.json"
+}
+```
+
+An exit in its `entities.json` with `"target": "<location id>"` (docs above, "Exits into mod locations") then leads
+from the game's world into that location.
+
+- **It is the game map.** Quests, stages and cutscenes see the event's name (`nagi0000`), not the addition's id, and a
+  save made there is an ordinary save of the room (the mod's save block records no location). Without the mod the
+  same save loads the map as the game has it.
+- **One per map, in its own room.** An addition takes its source's own room (no `host`), and a map has at most one
+  (both would replace the same script); the game skips another and `quest.py` reports it.
+- **Other locations in the same room stay apart.** `calm_people` (also `nagi0000` in room 223) is still set up as
+  itself when asked for; leaving it into the plain room gives the addition.
+
+### Results (2026-12-12, nothing saved)
+
+Test location `calm_gate`: an addition to `nagi0000` with one gate beside entrance 4, where `calm_people`'s "to
+besaid" is, into `besaid_in_calm`.
+- From `calm_battles` (save 91), `warp nagi0000 4`: "scene 223 set up with the additions of calm_gate"; the quest
+  triggers say "left map 223 (calm_battles)", "entered map 223 (nagi0000)".
+- Walking over the gate: "an exit leads to besaid_in_calm", "scene 223 set up as besaid_in_calm"; Besaid village shows,
+  and the triggers say "left map 223 (nagi0000)".
+- After loading save 87 (made in the plain map): "scene 223 set up with the additions of calm_gate", "entered map 223
+  (nagi0000): loaded a save", and the gate again leads into `besaid_in_calm`.
+- Testing note: the title screen's load list now has saves 88 to 91 above 87 (five places down). `atel 0013 0 x y z`
+  puts the party leader at a place, here just beside the gate, to walk over it.
 
 ## Next (C2, C3)
 

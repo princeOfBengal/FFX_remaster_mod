@@ -353,7 +353,8 @@ def conv_handler(ctx, h, where, stage_ids):
 
 # ---------------------------------------------------------------- mod locations (docs/maps.md)
 def check_location(loc_id, m):
-    """The game skips a location named like an event, or whose source or host is another location."""
+    """The game skips a location named like an event, whose source or host is another location, or that is a second
+    addition to a game map, or an addition with another host."""
     errors = []
     if re.fullmatch(r"[a-z]{4}\d{4}", loc_id):
         errors.append("a location cannot have an event's name (it would hide that map); rename the file")
@@ -365,6 +366,14 @@ def check_location(loc_id, m):
             errors.append(f"'{f}' must be an event, not another location ('{v}')")
         elif v and not re.fullmatch(r"[a-z]{4}\d{4}", v):
             errors.append(f"'{f}' '{v}' does not look like an event name (e.g. nagi0000)")
+    if m.get("addition") and m.get("host") not in (None, m.get("source")):
+        errors.append("an addition to a game map is set up in its source's own room: give no 'host'")
+    if m.get("addition"):
+        for f in sorted((CONTENT / "maps").glob("*.json")):
+            if f.stem != loc_id:
+                o = json.loads(f.read_text(encoding="utf-8"))
+                if o.get("addition") and o.get("source") == m.get("source"):
+                    errors.append(f"{f.stem} is already the addition to {m.get('source')} (the game skips one)")
     return errors
 
 

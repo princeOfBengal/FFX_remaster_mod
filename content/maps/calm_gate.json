@@ -1,0 +1,7 @@
+{
+  "display": "Calm Lands",
+  "source": "nagi0000",
+  "addition": true,
+  "entities": "entities.json",
+  "note": "C5 test: an addition to the game's own Calm Lands agency map (nagi0000): every time the game sets that map up (a warp, an exit, a save loaded there), it gets this location's additions, here one gate (entities.json) beside entrance 4, from (-584.6, 34.6, -62.5) to (-600.9, 35.5, -74.2) (where calm_people's 'to besaid' is), into the mod location besaid_in_calm. So a mod location is reachable from the game's own world. Quests and stages still see nagi0000, and a save made there is an ordinary save. Build: tools/maps/location.py build calm_gate."
+}

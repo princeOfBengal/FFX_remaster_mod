@@ -118,10 +118,10 @@ public static unsafe class Triggers {
         0 => "talk", 1 => "scout", 2 => "cross", 3 => "touch", 4 => "e06", 5 => "e07", 6 => "e08", _ => $"kind {kind}",
     };
 
-    /// <summary>The current event (map script) name, e.g. "bjyt0400"; in a mod location, the location's id.</summary>
+    /// <summary>The current event (map script) name, e.g. "bjyt0400"; in a mod location, the location's id (not for an addition to a game map).</summary>
     public static string event_name {
         get {
-            if (Maps.current is { } v) return v.id;
+            if (Maps.place is { } v) return v.id;   // a game map with additions is still the game map
             try {
                 nint p = _event_name == null ? 0 : _event_name((uint)*Globals.event_id);
                 return p == 0 ? "?" : Marshal.PtrToStringAnsi(p) ?? "?";
@@ -206,7 +206,7 @@ public static unsafe class Triggers {
             _announce_at = _announce_map ? _frame + 30 : 0;   // the event id updates a few frames after the load
             _announce_map = false;
             _scenes_seen = Maps.scenes;
-            _variant = Maps.current?.id;
+            _variant = Maps.place?.id;
             _room_changed_at = 0;
             _place_name = event_name;
             return;
@@ -215,7 +215,7 @@ public static unsafe class Triggers {
         if (_announce_at != 0) {   // a load or a new game: the place it starts in is announced once it has settled
             _room = save->current_room_id;
             _scenes_seen = Maps.scenes;
-            _variant = Maps.current?.id;
+            _variant = Maps.place?.id;
             if (_frame >= _announce_at) {
                 _announce_at = 0;
                 fire(TriggerKind.MapEntered, _room, -1, text: _announce_text);
@@ -232,7 +232,7 @@ public static unsafe class Triggers {
             bool room_only = room_changed && (!Maps.installed || _frame - _room_changed_at > 90);
             if (scene || room_only) {
                 _scenes_seen = Maps.scenes;
-                string? variant = Maps.current?.id;
+                string? variant = Maps.place?.id;
                 if (room_changed || variant != _variant) {
                     ushort old = _room;
                     _room = save->current_room_id;
