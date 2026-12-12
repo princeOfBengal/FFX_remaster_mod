@@ -1,0 +1,6 @@
+{
+  "display": "Calm Lands (battles of its own)",
+  "source": "nagi0000",
+  "battles": "battles.json",
+  "note": "C4 test: the plain Calm Lands with two of its fights given formations of our own from the game's monsters (tools/battle/battles.py): nagi00_00 (Skoll, Flame Flan, Mech Scouter in the game) and nagi00_05 (a Malboro). Random battles there, or the mod command `battle nagi00:0`, should show our monsters. Build: tools/maps/location.py build calm_battles."
+}

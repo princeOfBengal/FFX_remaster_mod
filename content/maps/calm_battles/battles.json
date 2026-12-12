@@ -1,0 +1,6 @@
+{
+  "battles": {
+    "nagi00_00": {"monsters": ["m009", "m028", "m016"], "note": "Besaid's Dingo, Condor and Water Flan in the Calm Lands"},
+    "nagi00_05": {"monsters": ["m193", "m193", "m193"], "note": "three Bombs in place of the Malboro"}
+  }
+}

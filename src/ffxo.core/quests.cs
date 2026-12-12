@@ -520,6 +520,7 @@ public static unsafe class Quests {
                 log?.Invoke($"Quests: {(running ?? "idle")}");
                 return;
             case "fight" when p.Length == 2: Bosses.start(p[1]); return;   // start a boss fight now
+            case "battle" when p.Length == 2: Bosses.start_encounter(p[1]); return;   // start any fight now ("nagi00:3")
             case "talk" when p.Length >= 2: {   // "talk <worker or quest character> [kind]": as if the player talked to them
                 int w = int.TryParse(p[1], out int n) ? n : all.Select(q => locate(q, p[1]).worker).FirstOrDefault(x => x >= 0, -1);
                 if (w < 0) { log?.Invoke($"Quest cmd: no worker for '{p[1]}'"); return; }

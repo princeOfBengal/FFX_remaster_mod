@@ -230,6 +230,7 @@ With a Debug deploy and a save in the quest's map, write commands to `fahrenheit
 | `talk <character or worker>` | As if the player pressed confirm at that NPC (quest characters by name) |
 | `fight <boss>` | Starts a boss fight now |
 | `battles [prefix]` | Lists btl.bin fields and formations |
+| `battle <field>:<n>` | Starts that fight now (a location's own formation when it has one; docs/battles.md) |
 | `cs <id>` | Plays a cutscene |
 | `maps` | Lists the mod locations and the current one |
 | `warp <place> [entrance]` | Goes to a mod location or a map |

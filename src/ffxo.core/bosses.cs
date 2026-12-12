@@ -167,6 +167,20 @@ public static unsafe class Bosses {
     }
 
     // ================================================================ fights
+    /// <summary>Starts any fight ("nagi00:3") from the field, as the game's scripted battles start; for testing a
+    ///     location's own formations (tools/battle/battles.py). Returns whether it was asked for.</summary>
+    public static bool start_encounter(string encounter) {
+        uint? enc = resolve(encounter, out string why);
+        if (enc == null) { log?.Invoke($"Battle {encounter}: {why}"); return false; }
+        if (Triggers.in_battle || btl[BATTLE_STATE] != 0 || btl[BTL_LOCK] == 1) {
+            log?.Invoke($"Battle {encounter}: a battle is already under way or pending"); return false;
+        }
+        _battle_label ??= new FhCallHandle<d_battle_label>(new FhCallLocation(BATTLE_LABEL, 0)).fnptr;
+        _battle_label!(enc.Value, 1, 0);
+        log?.Invoke($"Battle {encounter}: 0x{enc.Value:X8} requested");
+        return true;
+    }
+
     /// <summary>Starts a boss fight from the field. Returns null when it cannot start.</summary>
     public static Fight? start(string boss_id) {
         reload();

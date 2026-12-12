@@ -32,6 +32,8 @@ content/maps/<location>.json may name, beside it in content/maps/<location>/:
   "effects": an effects.json     -> the emitters it names placed there outright (written by
                                     tools/blender/ffxo_entities.py export from the effects placed in Blender); the
                                     rest moved by "effect_move", if given
+  "battles": a battles.json      -> the game's fights it names with formations of our own, from the game's monsters
+                                    (tools/battle/battles.py; the game reads them while the location is current)
 The map is "map" if given, else the source event's (nagi0000 -> nagi00). The output goes to
 content/maps/<location>/build/<archive path>, which the mod serves while the location is the current scene. It is made
 from the game's own files (read from FFX_Data.vbf), so it stays out of git; the folder is emptied before each build.
@@ -53,6 +55,8 @@ import entities  # noqa: E402
 import geometry  # noqa: E402
 import text  # noqa: E402
 import vpa  # noqa: E402
+sys.path.insert(0, str(HERE.parent / "battle"))
+import battles  # noqa: E402  (tools/battle/battles.py)
 
 ROOT = HERE.parent.parent
 MAPS = ROOT / "content" / "maps"
@@ -255,9 +259,22 @@ def build(loc: str) -> int:
             print(f"  renumbered: {', '.join(f'{o}->{n}' for o, n in moved.items())}; "
                   f"{len(res.run_refs)} worker references computed at run time are left as they are")
         made += 1
+    if "battles" in m:
+        try:
+            fights = battles.build(battles.load(own / m["battles"]))
+        except ValueError as e:
+            print(f"location {loc}: {m['battles']}: {e}")
+            return 1
+        for path, (data, note) in fights.items():
+            out = out_root / path
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(data)
+            print(f"{out.relative_to(ROOT)}: fight {out.stem} with {note}")
+            made += 1
     if not made:
         print(f"location {loc}: nothing to build (no \"walkmesh\", \"geometry\", \"textures\", \"script\", "
-              f"\"entities\", \"camera_move\", \"cameras\", \"actor_move\", \"effect_move\" or \"effects\")")
+              f"\"entities\", \"camera_move\", \"cameras\", \"actor_move\", \"effect_move\", \"effects\" or "
+              f"\"battles\")")
     return 0
 
 
@@ -276,7 +293,7 @@ def main() -> None:
     if args.all:
         locs = [f.stem for f in sorted(MAPS.glob("*.json"))
                 if {"walkmesh", "geometry", "textures", "script", "entities", "camera_move", "cameras", "actor_move", "effect_move",
-                    "effects"} & json.loads(f.read_text(encoding="utf-8")).keys()]
+                    "effects", "battles"} & json.loads(f.read_text(encoding="utf-8")).keys()]
     elif args.location:
         locs = [args.location]
     else:
