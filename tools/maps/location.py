@@ -35,8 +35,13 @@ content/maps/<location>.json may name, beside it in content/maps/<location>/:
   "battles": a battles.json      -> the game's fights it names with formations of our own, from the game's monsters
                                     (tools/battle/battles.py; the game reads them while the location is current);
                                     "from" starts a fight from another fight's file (its places and script)
-  "encounters": an encounters.json -> the encounter table (btl.bin) with the groups it names given other fights and
-                                    weights; the mod uses it in place of the game's while the location is current
+  "encounters": an encounters.json -> the encounter table (btl.bin) with the groups it names given other weights,
+                                    danger or battle backdrop ("battlefield": "mihn00_a"); the mod uses it in place
+                                    of the game's while the location is current
+  "backdrops": {name: {"geometry": a glTF binary, "textures": {name: PNG}}}
+                                 -> battle backdrops ("nagi00_a"; tools/battle/backdrops.py) with geometry and
+                                    textures of their own, as "geometry" and "textures" do for the map; the location
+                                    serves them while it is current, so its battles on that backdrop show them
 The map is "map" if given, else the source event's (nagi0000 -> nagi00). The output goes to
 content/maps/<location>/build/<archive path>, which the mod serves while the location is the current scene. It is made
 from the game's own files (read from FFX_Data.vbf), so it stays out of git; the folder is emptied before each build.
@@ -173,6 +178,41 @@ def build(loc: str) -> int:
             out.write_bytes(data)
             print(f"{out.relative_to(ROOT)}: {note}")
             made += 1
+    for bname, b in (m.get("backdrops") or {}).items():
+        bname = bname.lower()
+        if not geometry.BACKDROP_NAME.match(bname) or not isinstance(b, dict) or not {"geometry", "textures"} & b.keys():
+            print(f"location {loc}: backdrops: give each by name (\"nagi00_a\", tools/battle/backdrops.py list) with "
+                  f"\"geometry\" and/or \"textures\"")
+            return 1
+        if set(b) - {"geometry", "textures", "note"}:
+            print(f"location {loc}: backdrop {bname}: unknown keys {sorted(set(b) - {'geometry', 'textures', 'note'})}")
+            return 1
+        try:
+            if "geometry" in b:
+                glb = own / b["geometry"]
+                notes = []
+                path, data, edits, extra = geometry.build(bname, glb, log=notes.append)
+                for xp, xd in [(path, data)] + list(extra):
+                    xo = out_root / xp.lower()
+                    xo.parent.mkdir(parents=True, exist_ok=True)
+                    xo.write_bytes(xd)
+                tris = sum(len(g.indices) for g in edits.values()) // 3
+                print(f"{(out_root / path.lower()).relative_to(ROOT)}: battle backdrop {bname} from {glb.name}: "
+                      f"{len(edits)} segments changed ({tris} triangles)" + "".join(f"\n{n}" for n in notes))
+                made += 1
+            for path, data, note in (geometry.build_textures(bname, {k: own / v for k, v in b["textures"].items()})
+                                     if "textures" in b else []):
+                out = out_root / path.lower()
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_bytes(data)
+                print(f"{out.relative_to(ROOT)}: battle backdrop {bname}: {note}")
+                made += 1
+        except (ValueError, OSError) as e:
+            print(f"location {loc}: backdrop {bname}: {e}")
+            return 1
+        except SystemExit as e:              # geometry.load: not in the archive
+            print(f"location {loc}: backdrop {bname}: {e} (backdrops.py list)")
+            return 1
     if "script" in m or "entities" in m or "camera_move" in m or "cameras" in m or "actor_move" in m:
         path, d = ebp.load(source)
         ev = ebp.parse(path, d)
@@ -290,7 +330,7 @@ def build(loc: str) -> int:
     if not made:
         print(f"location {loc}: nothing to build (no \"walkmesh\", \"geometry\", \"textures\", \"script\", "
               f"\"entities\", \"camera_move\", \"cameras\", \"actor_move\", \"effect_move\", \"effects\", "
-              f"\"battles\" or \"encounters\")")
+              f"\"battles\", \"encounters\" or \"backdrops\")")
     return 0
 
 
@@ -309,7 +349,7 @@ def main() -> None:
     if args.all:
         locs = [f.stem for f in sorted(MAPS.glob("*.json"))
                 if {"walkmesh", "geometry", "textures", "script", "entities", "camera_move", "cameras", "actor_move", "effect_move",
-                    "effects", "battles", "encounters"} & json.loads(f.read_text(encoding="utf-8")).keys()]
+                    "effects", "battles", "encounters", "backdrops"} & json.loads(f.read_text(encoding="utf-8")).keys()]
     elif args.location:
         locs = [args.location]
     else:

@@ -364,8 +364,9 @@ ENC_KEYS = {"fights", "danger", "battlefield", "note"}
 def encounters(spec: dict, own_fights: set[str]) -> tuple[bytes, list[str]]:
     """A location's encounters file -> (btl.bin, notes).
     {"fields": {"nagi00": {"0": {"fights": {"nagi00_00": 3, "nagi00_05": 1}, "danger": 50}}}}: the groups it names
-    (by number: the floor's encounter zones) give their own fights with those weights (the rest 0); "danger" (how soon
-    a fight comes) and "battlefield" default to the group's own. A group's fights stay in their places, because the
+    (by number: the floor's encounter zones) give their own fights with those weights (the rest 0; without "fights",
+    the game's); "danger" (how soon a fight comes) and "battlefield" (a backdrop's name, "mihn00_a", or a number;
+    tools/battle/backdrops.py) default to the group's own. A group's fights stay in their places, because the
     game loads a fight's file by its place in the table; "battles" gives them other monsters. own_fights is unused
     and kept for the caller."""
     tab = table()
@@ -400,16 +401,30 @@ def encounters(spec: dict, own_fights: set[str]) -> tuple[bytes, list[str]]:
                 if not isinstance(w, int) or not 0 <= w <= MAX_WEIGHT:
                     raise ValueError(f"{field} group {k}: {name}'s weight is 0 to {MAX_WEIGHT}")
                 weights[int(num)] = w
-            if not any(weights.values()):
+            if "fights" in g and not any(weights.values()):
                 raise ValueError(f"{field} group {k}: no fight has a weight")
-            fights = [(n, weights.get(n, 0)) for n in own]
             danger = g.get("danger", groups[i].danger)
-            bf = g.get("battlefield", groups[i].battlefield)
             if not isinstance(danger, int) or not 0 <= danger <= 255:
                 raise ValueError(f"{field} group {k}: danger is 0 to 255")
-            groups[i] = Group(bf, danger, fights, ours=True)
-            notes.append(f"{field} group {i}: " + ", ".join(f"{field}_{n:02d} x{w}" for n, w in fights if w)
-                         + f" (the group's other fights x0), danger {danger}")
+            try:
+                import backdrops            # tools/battle/backdrops.py: a backdrop's name -> its battlefield number
+                bf = backdrops.number(g.get("battlefield", groups[i].battlefield))
+            except ValueError as e:
+                raise ValueError(f"{field} group {k}: {e}") from None
+            if bf >= backdrops.FIELD_LIMIT and backdrops.name(bf) is None:
+                raise ValueError(f"{field} group {k}: battlefield 0x{bf:X} is no backdrop (backdrops.py list)")
+            if bf >= backdrops.FIELD_LIMIT and not exists(backdrops.hd_model(backdrops.name(bf))):
+                raise ValueError(f"{field} group {k}: {backdrops.name(bf)} has no HD model (backdrops.py list)")
+            where = f", battlefield {backdrops.describe(bf)}" if bf != groups[i].battlefield else ""
+            if "fights" in g:
+                fights = [(n, weights.get(n, 0)) for n in own]
+                groups[i] = Group(bf, danger, fights, ours=True)
+                notes.append(f"{field} group {i}: " + ", ".join(f"{field}_{n:02d} x{w}" for n, w in fights if w)
+                             + f" (the group's other fights x0), danger {danger}{where}")
+            else:                           # the game's fights and weights, as they are
+                old = groups[i]
+                groups[i] = Group(bf, danger, old.fights, ours=False, total=old.total)
+                notes.append(f"{field} group {i}: the game's fights, danger {danger}{where}")
         fields[field] = groups
     return table_with(read(TABLE), fields), notes
 

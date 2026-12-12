@@ -2,6 +2,6 @@
   "display": "Calm Lands (battles of its own)",
   "source": "nagi0000",
   "battles": "battles.json",
-  "note": "C4 test: the plain Calm Lands with fights of its own (tools/battle/battles.py): nagi00_00 (Skoll, Flame Flan, Mech Scouter in the game), nagi00_05 (a Malboro) and nagi00_06 (Coeurl, Mech Scouters) given other monsters, and its own encounter table: the plains give only those three (1:1:2). Random battles there, the mod command `battle nagi00:6`, or `encounter 0` (the game's random check, at encounter level 2) should show them. Build: tools/maps/location.py build calm_battles.",
+  "note": "C4 test: the plain Calm Lands with fights of its own (tools/battle/battles.py): nagi00_00 (Skoll, Flame Flan, Mech Scouter in the game), nagi00_05 (a Malboro) and nagi00_06 (Coeurl, Mech Scouters) given other monsters, and its own encounter table: the plains give only those three (1:1:2), fought on the Mi'ihen Highroad's battle backdrop (mihn00_a). Random battles there, the mod command `battle nagi00:6`, or `encounter 0` (the game's random check, at encounter level 2) should show them. Build: tools/maps/location.py build calm_battles.",
   "encounters": "encounters.json"
 }

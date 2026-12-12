@@ -33,7 +33,8 @@ then show our monsters. The game's own fights elsewhere are not touched.
 - A formation has 1 to 8 monsters, and at most as many as the fight has places for (`places for 3`). For more,
   `"from": "<other fight>"` starts from another fight's file (its places and script) and puts it in the named fight's
   place.
-- The fight's battlefield (backdrop) comes from the encounter table, not from the fight's file, so it stays.
+- The fight's battlefield (backdrop) comes from the encounter table, not from the fight's file, so it stays (see
+  "Battle backdrops" for changing it).
 
 ### How a fight is stored
 
@@ -102,8 +103,9 @@ the game's afterwards.
 }
 ```
 
-- Groups are named by number. `"danger"` (how soon a fight comes) and `"battlefield"` default to the group's own.
-  Groups not named stay as the game has them, byte for byte.
+- Groups are named by number. `"danger"` (how soon a fight comes) and `"battlefield"` (a battle backdrop's name,
+  `"mihn00_a"`, or a number; see "Battle backdrops") default to the group's own. Without `"fights"` a group keeps the
+  game's fights and weights. Groups not named stay as the game has them, byte for byte.
 - **A group gives only its own fights, and they keep their places; only the weights change** (0 to 15; the fights not
   named get 0). The Calm Lands' plains (group 0) has 00 to 06, of which the game uses 00, 02 and 03.
   The game loads a fight's file by its place in the field's table, not by its number: in game, a 3-entry group of
@@ -160,3 +162,53 @@ put it back with `enc 1`). `btltable <field>` logs the live table's bytes for a 
   press after it may reach the field. At entrance 4 that opens the save sphere: it made saves 88 to 91 and once opened
   its menu. Field set-up is not logged after a battle, so it cannot be the signal; look at the screen before each
   press after a battle, or test away from the sphere (`warp calm_battles 0`, a canyon on the plains, is clear).
+
+## Battle backdrops (C4, third part)
+
+Status: built and **tried in game 2026-12-12: works** (results below). Code: tools/battle/backdrops.py, the location
+build's `"backdrops"` and the encounter groups' `"battlefield"`, tools/maps/geometry.py (backdrop names).
+
+A battle backdrop is a map of its own: an HD model with textures (`ffx_data/gamedata/ps3data/btlmap/<area>/<name>/`,
+e.g. `btlmap/nagi/nagi00_a`) and PS2 data (`jppc/btlmap/<area>/<name>/bin/mapout.vpa`). The game has 57 (52 with
+meshes in their HD model; `python tools/battle/backdrops.py list`). A location can:
+
+- **Fight a group's battles on another backdrop**: `"battlefield": "mihn00_a"` in its encounters file.
+- **Give a backdrop geometry and textures of its own**, which its battles on that backdrop show while the location is
+  current:
+
+```jsonc
+// content/maps/calm_backdrop.json
+"backdrops": {
+  "nagi00_a": { "geometry": "backdrop.glb", "textures": { "12032_20_000_000_4_256_256": "checker.png" } }
+}
+```
+
+The geometry is made as a field's is (docs/maps.md, "Geometry of its own"): `tools/maps/geometry.py export nagi00_a
+<out.glb> [--textures]`, edit in Blender (glTF, +Y up), and the location build rebuilds the model with the segments
+the file changes, new objects with textures of their own included. All 52 backdrop models round-trip byte for byte
+(`geometry.py roundtrip` now covers the 357 map models and the backdrops). The textures are named as for a map;
+a backdrop's materials may also use textures of its field's folder (`nagi00_a` uses some of `map/nagi/nagi00`'s), and
+those are made at their own paths.
+
+### The battlefield number
+
+An encounter group's battlefield number picks the backdrop: **0x401 plus the backdrop's place in the PS2 CD name
+table's list of backdrops** (`ffx_ps2/ffx/proj/battle/jp/cddata/cdrom.fnd`, the backdrops in order of each one's first
+`mapout.vpa`). 0x401 is `grid00_a`, 0x425 `nagi00_a` (the Calm Lands' plains), 0x407 `mihn00_a`. All 51 numbers of
+0x400 and above in the table name a backdrop of their own field's area (`backdrops.py check`). A number below 0x400 is
+a field's map id instead (nagi01 is 0x1AA, as its table record): those fights are on the field's own map. `nagi00_b`
+has PS2 data but no HD model, so the build refuses it.
+
+The game opens a backdrop's HD files by path (the mod's file trace, `files on`, now also logs `/btlmap/` and
+`/battle/` paths), so a location's own copies are served as its map files are.
+
+### Results (2026-12-12, save 87, nothing saved)
+
+- `calm_backdrop` (the plains' backdrop with its far cliffs raised 400 units and its grass texture a checker): in a
+  battle the log shows the location serving its own `nagi00_a.dae.phyre` and `12032` texture, and the battle shows
+  the checker ground and the taller cliffs.
+- Straight after, the same fight (`battle nagi00:2`) on the plain map: the game's own files and grass, with the same
+  camera. Nothing of the location's backdrop stays.
+- `calm_battles`, whose plains group now has `"battlefield": "mihn00_a"`: the game's random check (`encounter 0`,
+  encounter level 2) gave our Dingo, Condor and Water Flan on the Mi'ihen Highroad backdrop (the game opened
+  `btlmap/mihn/mihn00_a`).

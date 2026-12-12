@@ -4,7 +4,10 @@ docs/maps.md "Geometry of its own").
 
   python tools/maps/geometry.py info <map>                       its instances, meshes and segments
   python tools/maps/geometry.py export <map> <out.glb> [--raise N] [--all] [--textures]
-  python tools/maps/geometry.py roundtrip [<map> ...]            every map when none is given
+  python tools/maps/geometry.py roundtrip [<map> ...]            every map and battle backdrop when none is given
+
+<map> is a field ("nagi00"), a battle backdrop ("nagi00_a": ps3data/btlmap/<area>/<name>/mdl/d3d11/<name>.dae.phyre,
+the same kind of cluster; tools/battle/backdrops.py), an archive path or a .dae.phyre file.
 
 A field's HD environment is one PhyreEngine cluster, ffx_data/gamedata/ps3data/map/<area>/<map>/mdl/d3d11/<map>.dae.phyre
 (format: docs/re/character-assets.md; reader: tools/phyre/phyre.py). Its meshes are made of segments, each drawn with
@@ -76,13 +79,22 @@ FORMATS = {0: ("f", None), 4: ("e", None), 8: ("I", None), 12: ("H", None), 16: 
            24: ("B", 255.0), 28: ("i", None), 32: ("h", None), 36: ("b", None), 40: ("h", 32767.0), 44: ("b", 127.0)}
 
 
+BACKDROP_NAME = re.compile(r"^[a-z]{4}\d\d_[a-z]$")      # "nagi00_a": a battle backdrop (ps3data/btlmap)
+
+
 def model_path(name: str) -> str:
-    """'nagi00' or 'nagi/nagi00' -> the archive path of its HD model."""
+    """'nagi00' or 'nagi/nagi00' -> the archive path of its HD model; 'nagi00_a' -> a battle backdrop's."""
     name = name.strip("/").lower()
     if "/" not in name:
         name = f"{name[:4]}/{name}"
     m = name.rsplit("/", 1)[1]
-    return f"ffx_data/gamedata/ps3data/map/{name}/mdl/d3d11/{m}.dae.phyre"
+    kind = "btlmap" if BACKDROP_NAME.match(m) else "map"
+    return f"ffx_data/gamedata/ps3data/{kind}/{name}/mdl/d3d11/{m}.dae.phyre"
+
+
+def model_folder(path: str) -> str:
+    """A model's archive path -> its folder under ps3data: "map/nagi/nagi00", "btlmap/nagi/nagi00_a"."""
+    return path.lower().split("ps3data/", 1)[1].split("/mdl/", 1)[0]
 
 
 def load(spec: str) -> tuple[str, bytes]:
@@ -98,9 +110,10 @@ def load(spec: str) -> tuple[str, bytes]:
 
 
 def all_models() -> list[str]:
-    """Archive paths of every HD map model (a map's own, and the extra ones some maps keep in sub-folders)."""
+    """Archive paths of every HD map model (a map's own, the extra ones some maps keep in sub-folders, and the battle
+    backdrops)."""
     return sorted(e.path.lower() for e in vpa.archive().entries
-                  if e.path.lower().startswith("ffx_data/gamedata/ps3data/map/")
+                  if e.path.lower().startswith(("ffx_data/gamedata/ps3data/map/", "ffx_data/gamedata/ps3data/btlmap/"))
                   and e.path.lower().endswith(".dae.phyre"))
 
 
@@ -1362,7 +1375,7 @@ def build(map_spec: str, glb: Path, log=print) -> tuple[str, bytes, dict[int, Ge
     edits = edits_from_glb(mm, [m for m in meshes if not any(m is n for n in new)], log)
     if not new:
         return path, mm.rebuild(edits), edits, []
-    area_map = path.lower().split("/map/", 1)[1].split("/mdl/", 1)[0]       # "nagi/nagi00"
+    folder = model_folder(path)              # "map/nagi/nagi00", "btlmap/nagi/nagi00_a"
     specs, geos, pngs = [], [], {}
     for m in new:
         pos, attrs, idx = _from_parts([m])
@@ -1372,7 +1385,7 @@ def build(map_spec: str, glb: Path, log=print) -> tuple[str, bytes, dict[int, Ge
         if not attrs.get("COLOR_0") or all(c is None for c in attrs["COLOR_0"]):
             attrs["COLOR_0"] = [light_under(mm, pos)] * len(pos)
         png = (glb.parent / m.extras["ffxo_texture"]).resolve()
-        ref = f"PS3Data/map/{area_map}/tex/ffxo_{_safe_name(png.stem)}.dds"
+        ref = f"PS3Data/{folder}/tex/ffxo_{_safe_name(png.stem)}.dds"
         pngs.setdefault(ref, png)
         like = m.extras.get("ffxo_like")
         t = int(like) if like is not None else nearest_template(mm, pos)
@@ -1403,7 +1416,7 @@ def build(map_spec: str, glb: Path, log=print) -> tuple[str, bytes, dict[int, Ge
         t = tx.read(td, tp)
         files.append((texture_archive_path(ref), rename_texture(tx.make(t, w, h, rgba), ref)))
         log(f"  texture {texture_archive_path(ref).rsplit('/', 1)[1]}: {png.name} ({w}x{h}) as {t.fmt}")
-    hp = f"ffx_data/gamedata/ps3data/map/{area_map}/{area_map.split('/')[1]}.ahwin32"
+    hp = f"ffx_data/gamedata/ps3data/{folder}/{folder.rsplit('/', 1)[1]}.ahwin32"
     _, hd = load(hp)
     files.append((hp, asset_header_with(hd, [texture_archive_path(r) for r in pngs])))
     return path, mm2.rebuild(edits2), edits2, files
