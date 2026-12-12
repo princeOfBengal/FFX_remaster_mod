@@ -22,6 +22,10 @@ content/maps/<location>.json may name, beside it in content/maps/<location>/:
   "cameras": a cameras.json        -> the source event's camera calls and spline/data blocks it names placed there
                                     outright (written by tools/blender/ffxo_entities.py export from the cameras
                                     placed in Blender); the rest moved by "camera_move", if given
+  "actor_move": [x, y, z]        -> the places the source event's script gives in the world moved by that much (as
+                                    "camera_move"): where people are put, walk and turn to, exit and trigger lines,
+                                    and the map's entrances (tools/maps/cameras.py ACTORS); workers in "script" and
+                                    entities are taken as they are
   "effect_move": [x, y, z]       -> the map's effect emitters moved by that much (as "camera_move"), in its mapout.vpa
                                     (with "walkmesh", the same file); emitters a script binds are offsets and stay
                                     (tools/maps/effects.py)
@@ -143,7 +147,7 @@ def build(loc: str) -> int:
             out.write_bytes(data)
             print(f"{out.relative_to(ROOT)}: {note}")
             made += 1
-    if "script" in m or "entities" in m or "camera_move" in m or "cameras" in m:
+    if "script" in m or "entities" in m or "camera_move" in m or "cameras" in m or "actor_move" in m:
         path, d = ebp.load(source)
         ev = ebp.parse(path, d)
         listing, names = "", []
@@ -164,14 +168,18 @@ def build(loc: str) -> int:
                 listing += gen
                 names.append(f"{m['entities']} ({len(ents)} entities)")
             cam = None
-            if "camera_move" in m or "cameras" in m:
-                mv = m.get("camera_move", [0, 0, 0])
-                if not (isinstance(mv, list) and len(mv) == 3 and all(isinstance(v, (int, float)) for v in mv)):
-                    raise ValueError(f'"camera_move" must be [x, y, z], not {mv!r}')
+            if "camera_move" in m or "cameras" in m or "actor_move" in m:
+                mv, ma = m.get("camera_move", [0, 0, 0]), m.get("actor_move", [0, 0, 0])
+                for key, v in (("camera_move", mv), ("actor_move", ma)):
+                    if not (isinstance(v, list) and len(v) == 3 and all(isinstance(x, (int, float)) for x in v)):
+                        raise ValueError(f'"{key}" must be [x, y, z], not {v!r}')
                 calls, cdata = cameras.load_edits(own / m["cameras"]) if "cameras" in m else ({}, {})
-                data, cam, res = cameras.build_edited(ev, tuple(float(v) for v in mv), listing, calls, cdata)
+                data, cam, res = cameras.build_edited(ev, tuple(float(v) for v in mv), listing, calls, cdata,
+                                                      tuple(float(v) for v in ma))
                 if "camera_move" in m:
                     names.append(f"camera_move {mv}")
+                if "actor_move" in m:
+                    names.append(f"actor_move {ma}")
                 if "cameras" in m:
                     names.append(f"{m['cameras']} ({len(calls)} calls, {len(cdata)} blocks)")
             else:
@@ -217,11 +225,13 @@ def build(loc: str) -> int:
         if lines:
             parts.append(f"{len(lines)} new line{'s' * (len(lines) > 1)} ({first}..{first + len(lines) - 1})")
         if cam is not None:
-            parts.append("its cameras moved or placed")
+            parts.append("its cameras and places moved or placed")
         print(f"{out.relative_to(ROOT)}: script of {source} with {', '.join(parts)} from {' + '.join(names)} "
               f"({len(data) - len(d):+} bytes)")
         if cam is not None:
             print(f"  cameras: {cameras.summary(cam)}")
+            if "actor_move" in m:
+                print(f"  actors: {cameras.actor_summary(cam)}")
         moved = {o: n for o, n in res.new_of.items() if o != n}
         if moved:
             print(f"  renumbered: {', '.join(f'{o}->{n}' for o, n in moved.items())}; "
@@ -229,7 +239,7 @@ def build(loc: str) -> int:
         made += 1
     if not made:
         print(f"location {loc}: nothing to build (no \"walkmesh\", \"geometry\", \"textures\", \"script\", "
-              f"\"entities\", \"camera_move\", \"cameras\", \"effect_move\" or \"effects\")")
+              f"\"entities\", \"camera_move\", \"cameras\", \"actor_move\", \"effect_move\" or \"effects\")")
     return 0
 
 
@@ -247,7 +257,7 @@ def main() -> None:
         text.FHDEDIT = args.fhdedit
     if args.all:
         locs = [f.stem for f in sorted(MAPS.glob("*.json"))
-                if {"walkmesh", "geometry", "textures", "script", "entities", "camera_move", "cameras", "effect_move",
+                if {"walkmesh", "geometry", "textures", "script", "entities", "camera_move", "cameras", "actor_move", "effect_move",
                     "effects"} & json.loads(f.read_text(encoding="utf-8")).keys()]
     elif args.location:
         locs = [args.location]

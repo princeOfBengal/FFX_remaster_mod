@@ -6,8 +6,8 @@
 In Blender's own Python console or Text Editor the same works with `sys.argv` set, or by calling scene()/export().
 
 `scene` builds a reference scene from the game's files: the location's floor (the map's walkmesh, or the location's
-own floor OBJ if it has one) in the collection "ffxo floor"; in "ffxo reference", a marker for each of the source
-event's people (named "<worker> chr <model>"), a gate for each of its exits ("<worker> exit to <event> <entrance>")
+own floor OBJ if it has one) in the collection "ffxo floor"; in "ffxo reference" (moved by "actor_move", if given, as
+a build moves them), a marker for each of the source event's people (named "<worker> chr <model>"), a gate for each of its exits ("<worker> exit to <event> <entrance>")
 and an arrow for each of its entrances ("entrance <n>", facing the way the player arrives); and the location's
 entities (if entities.json exists) in "ffxo entities". The .blend holds the game's floor, so it stays out of git
 (content/maps/*/*.blend).
@@ -308,20 +308,22 @@ def scene(loc: str) -> Path:
     ev = ebp.parse(path, d)
     ref = collection(REFERENCE, "COLOR_07")
     ref_mesh = person_mesh("reference person")
+    am_ = actor_move(m)
+    shift = lambda p: (p[0] + am_[0], p[1] + am_[1], p[2] + am_[2])     # noqa: E731
     for wi, model, pos, yaw in people(ev):
-        o = add_marker(f"{wi} chr {model}", ref, pos, yaw, ref_mesh)
+        o = add_marker(f"{wi} chr {model}", ref, shift(pos), yaw, ref_mesh)
         o.display_type = "WIRE"
         o.hide_select = True
     names = {i: n for n, i in ebp.event_ids().items()}
     for wi, a, b, room, ent in exits(ev):
         o = bpy.data.objects.new(f"{wi} exit to {names.get(room, room)} {ent}",
-                                 gate_mesh(f"exit {wi}", to_blender(*a), to_blender(*b)))
+                                 gate_mesh(f"exit {wi}", to_blender(*shift(a)), to_blender(*shift(b))))
         o.display_type = "WIRE"
         o.hide_select = True
         ref.objects.link(o)
     am = arrow_mesh("entrance")
     for i, (yaw, x, y, z) in enumerate(ebp.entrances(ev)):
-        o = add_marker(f"entrance {i}", ref, (x, y, z), yaw, am)
+        o = add_marker(f"entrance {i}", ref, shift((x, y, z)), yaw, am)
         o.hide_select = True
     n_geo = import_geometry(loc, m) if "geometry" in m else 0
     n_cam = import_cameras(loc, m, ev) if "cameras" in m else 0
@@ -368,6 +370,11 @@ def scene(loc: str) -> Path:
           f"{len(own.objects)} entities" + (f", {n_geo} geometry objects" if n_geo else "")
           + (f", {n_cam} camera objects" if n_cam else "") + (f", {n_fx} effect emitters" if n_fx else "") + ")")
     return out
+
+
+def actor_move(m: dict) -> tuple[float, float, float]:
+    mv = m.get("actor_move", [0, 0, 0])
+    return (float(mv[0]), float(mv[1]), float(mv[2]))
 
 
 def camera_move(m: dict) -> tuple[float, float, float]:

@@ -122,6 +122,8 @@ def entrances(ev: "Event") -> list[tuple[float, float, float, float]]:
     """The map's entrances (where another map's exit brings the player): yaw, x, y, z. Script header +0x04 .. +0x08,
     0x20 bytes each: u32, u16, u16, then f32 yaw, x, y, z."""
     a, b = U32(ev.s, 4), U32(ev.s, 8)
+    if not a or b < a:               # no entrances (test11, sysfp, ...: the offset is 0)
+        return []
     return [struct.unpack_from("<4f", ev.s, a + 0x20 * i + 8) for i in range((b - a) // 0x20)]
 
 

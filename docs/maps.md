@@ -1291,8 +1291,49 @@ to the left).
   reached; a short walk west changed the camera and ended in different places in the two maps, so the views could not
   be compared. The move writes the same field the placement does.
 - Seen in passing, not from this change: in `calm_geometry` the agency's attendant behind the counter is missing.
-  Most likely she stands off the floor at a height the script gives, which was not raised with the map, so she is
-  under the raised ground (actors placed by the script are not moved with a moved map).
+  She stands off the floor at a height the script gives, which was not raised with the map, so she was under the
+  raised ground. Fixed by "People and places moved with a moved map" below.
+
+## People and places moved with a moved map (C3, eighth part)
+
+Status: built and **tried in game 2026-12-12: works** (results below). Code: tools/maps/cameras.py (`ACTORS`, the
+`da` move), tools/maps/location.py (`"actor_move"`), tools/blender/ffxo_entities.py (the reference markers),
+tools/maps/ebp.py (`entrances`).
+
+The event script puts people and things in the world with plain numbers too. A location's `"actor_move": [x, y, z]`
+(game units, as `"camera_move"`) moves the constants of every call that takes a place in the world:
+
+| Call | What | In all events |
+|---|---|---|
+| `setPosition`, `warpToPoint` (x, y, z) | where an actor is put | 14,363 calls, 12,343 with constant places |
+| `setDestination` (x, y, z) | where it walks to | 15,787, 13,039 |
+| `pointToYaw`, `pointToPitch` (x, y, z) | the angle towards a point (to turn to it) | 9,544, 2,974 |
+| `setNeckFacePoint` (x, y, z) | where its head looks | 34, 34 |
+| `setCollisionEdgePosition` (x1, y1, z1, x2, y2, z2) | an exit or trigger line | 2,035, 2,034 |
+
+and the map's entrances, a table in the script header (`ebp.entrances`). A place the script computes (from an actor's
+position or an entrance, mostly) follows what it is computed from, and is reported. The camera and actor moves are
+made in one pass, since many workers have both. Workers in `"script"` and new entities are taken as they are (they are
+placed for the location already). The Blender scene shows the reference markers (people, exits, entrances) where the
+build puts them.
+
+The game snaps a walking actor to the floor, so a raised map with its floor kept people who walk on it on top. Those
+who stand off the floor, at the height the script gives, need the move: in `calm_geometry` the agency's attendant
+(worker 12, `setPosition(−679.7, 35.6, −38.5)` behind the counter) was under the raised ground.
+
+**Fixed with it:** `ebp.entrances` read a table at offset 0 for the 7 events that have none (test11, sysfp, …).
+
+**Offline check** (`cameras.py check`): in every event, the cameras are moved and edited as before and the actors'
+places moved by another vector (−3, 5, 9.5); each moved call must read back moved, each entrance moved with its yaw
+the same, and every other line the same. All 396 pass: 97,585 actor coordinates and 956 entrances moved.
+
+**Test location:** `calm_geometry` now has `"actor_move": [0, -20, 0]` as well (1,747 coordinates in 89 workers and
+its 5 entrances move; 863 computed ones follow what they are computed from).
+
+### Results (2026-12-12, save 87, nothing saved)
+
+- `calm_geometry` entrance 4: the attendant stands behind the counter again, at the same place in the picture as in
+  the plain map, and so do Tidus and the people around the agency.
 
 Note: a location's files are read from the deployed mod (`fahrenheit/mods/ffxo.core/resources/maps/`), not the repo.
 A rebuild needs a deploy, or a copy into that folder and the `maps` command, before the game sees it.
@@ -1304,7 +1345,7 @@ A rebuild needs a deploy, or a copy into that folder and the `maps` command, bef
   Blender now, and an exit can lead into another mod location.
 - **Geometry (C3).** Done: geometry and textures of a location's own, new objects with textures of their own (new
   segments and materials), swaying segments, cameras and effects moved with a moved map or placed in Blender (lights
-  have no place to move). Not done: actors the script places at fixed heights are not moved with a moved map, and a
-  map can't get new emitters yet.
+  have no place to move), and the places the script gives (people, exits, entrances) moved with a moved map. Not done:
+  a map can't get new emitters yet (a second save sphere orb).
 - **Unused host rooms.** The exe still has unused developer rooms (`test01`…`test39`, `sample01`, `camtest0`) that
   could host locations without sharing a real map's room.

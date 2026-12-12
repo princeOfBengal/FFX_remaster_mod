@@ -33,6 +33,10 @@ move() moves the coordinates by (x, y, z) in game units, as the mod's `where` pr
 raised 20 units is moved by (0, -20, 0)). Edits give a call's coordinate parameters (for camSetPolar: yaw, pitch,
 distance), or a block's points, outright; the rest is moved. A coordinate the script computes or reads from a variable
 can't be moved or edited; those are reported. Workers given in a location's own script listing are taken as they are.
+The same pass moves the places the script gives actors by its own vector (actor_move, docs/maps.md "People and places
+moved with a moved map"): the constants of setPosition, warpToPoint, setDestination, pointToYaw, pointToPitch,
+setNeckFacePoint (x, y, z) and setCollisionEdgePosition (x1, y1, z1, x2, y2, z2), and the map's entrances (the script
+header's table, ebp.entrances).
 """
 from __future__ import annotations
 
@@ -58,6 +62,9 @@ EDITS = dict(COORDS, camSetPolar="ppp")      # what can be given outright ("p": 
 SPLINES = {"refSetSplineFilter", "refSetSplineFilter2", "camSetSpline2"}           # parameter 0
 POINTS = {"camSetDataPoint", "camSetDataPoint2", "camSetDataPointHypot", "camSetDataPointHypot2"}   # parameter 0
 NOTED = {"camSetScrDpt", "refSetAct", "camRegSpline", "refRegSpline"}             # kept for the Blender scene
+ACTORS = {"setPosition": "xyz", "setDestination": "xyz", "warpToPoint": "xyz",     # moved by actor_move
+          "pointToYaw?": "xyz", "pointToPitch?": "xyz", "setNeckFacePoint": "xyz",
+          "setCollisionEdgePosition": "xyzxyz"}
 AXIS = {"x": 0, "y": 1, "z": 2}
 LOC_SHARED = 4
 Vec = tuple[float, float, float]
@@ -74,12 +81,16 @@ class Call:
     @property
     def values(self) -> list[float] | None:
         """Its coordinate parameters (for camSetPolar: yaw, pitch, distance), or None if one is not a constant."""
-        ins = [self.inputs[k] for k, ax in enumerate(EDITS.get(self.name, "")) if ax != "-"]
+        ins = [self.inputs[k] for k, ax in enumerate(axes_of(self.name)) if ax != "-"]
         return [float(v[2]) for v in ins] if all(v[0] == "const" for v in ins) else None
 
     @property
     def axes(self) -> str:
-        return EDITS.get(self.name, "").replace("-", "")
+        return axes_of(self.name).replace("-", "")
+
+
+def axes_of(name: str) -> str:
+    return EDITS.get(name) or ACTORS.get(name, "")
 
 
 @dataclass
@@ -87,6 +98,7 @@ class Found:
     calls: list[Call] = field(default_factory=list)
     data: dict[int, str] = field(default_factory=dict)                # shared data offset -> "spline" / "points"
     loose: Counter = field(default_factory=Counter)                   # what can't be moved, by reason
+    actor_loose: Counter = field(default_factory=Counter)             # the same for the actors' places
 
     @property
     def args(self) -> list[tuple[int, str, str]]:
@@ -132,13 +144,16 @@ def scan(lines: list[str], worker: int = -1) -> Found:
             inputs = [("run", "unknown")] * (n - len(have)) + have
             del stack[len(stack) - len(have):]
             name = ebp.CALL_NAME.get(cid, "")
-            if name in EDITS or name in SPLINES or name in POINTS or name in NOTED:
+            if name in EDITS or name in SPLINES or name in POINTS or name in NOTED or name in ACTORS:
                 k = seen[(func, name)]
                 seen[(func, name)] += 1
                 f.calls.append(Call(f"w{worker} f{func} {name} {k}", name, worker, func, inputs))
             for k, ax in enumerate(COORDS.get(name, "")):
                 if ax != "-" and inputs[k][0] != "const":
                     f.loose[f"{name} {ax} from {inputs[k][1]}"] += 1
+            for k, ax in enumerate(ACTORS.get(name, "")):
+                if inputs[k][0] != "const":
+                    f.actor_loose[f"{name} {ax} from {inputs[k][1]}"] += 1
             if name in SPLINES or name in POINTS:
                 src = inputs[0]
                 if src[0] != "const":
@@ -234,6 +249,10 @@ class Moved:
     sets: list[tuple[int, float]]               # shared data floats: (offset in the script chunk, new value)
     loose: Counter
     bad: list[str]
+    actor_args: int = 0                         # actor coordinates moved (by actor_move)
+    actor_workers: list[int] = field(default_factory=list)
+    actor_loose: Counter = field(default_factory=Counter)
+    entrances: list[tuple[float, float, float]] = field(default_factory=list)    # moved entrances (x, y, z)
 
 
 def scan_event(ev: ebp.Event, skip: set[int] = frozenset()) -> dict[int, tuple[list[str], Found]]:
@@ -242,17 +261,29 @@ def scan_event(ev: ebp.Event, skip: set[int] = frozenset()) -> dict[int, tuple[l
 
 
 def edit(ev: ebp.Event, d: Vec, calls: dict[str, list[float]] | None = None,
-         data: dict[str, list[list[float]]] | None = None, skip: set[int] = frozenset()) -> Moved:
+         data: dict[str, list[list[float]]] | None = None, skip: set[int] = frozenset(),
+         da: Vec = (0.0, 0.0, 0.0)) -> Moved:
     """The camera coordinates of the event's own workers (but those in skip) moved by d, with the calls and data
-    blocks given (by id) set outright: a listing for ebp.build and the shared data values for patch()."""
+    blocks given (by id) set outright, and the actors' places (ACTORS calls and the map's entrances) moved by da: a
+    listing for ebp.build and the shared data and header values for patch()."""
     calls, data = dict(calls or {}), {int(k, 16): v for k, v in (data or {}).items()}
     texts, workers, args, edited, blocks, loose = [], [], 0, 0, {}, Counter()
+    actor_args, actor_loose, actor_workers = 0, Counter(), []
     for w, (lines, f) in scan_event(ev, skip).items():
         loose += f.loose
+        actor_loose += f.actor_loose
         blocks.update(f.data)
-        out, changed = list(lines), False
+        out, changed, cam_changed, act_changed = list(lines), False, False, False
         for c in f.calls:
-            ax = EDITS.get(c.name, "")
+            ax = axes_of(c.name)
+            if c.name in ACTORS:
+                if any(da):
+                    for k, a in enumerate(ax):
+                        if c.inputs[k][0] == "const":
+                            out[c.inputs[k][1]] = _pushf(out[c.inputs[k][1]], c.inputs[k][2] + da[AXIS[a]])
+                            actor_args += 1
+                            changed = act_changed = True
+                continue
             if c.id in calls:
                 vals = calls.pop(c.id)
                 ks = [k for k, a in enumerate(ax) if a != "-"]
@@ -263,16 +294,19 @@ def edit(ev: ebp.Event, d: Vec, calls: dict[str, list[float]] | None = None,
                 for k, v in zip(ks, vals):
                     out[c.inputs[k][1]] = _pushf(out[c.inputs[k][1]], float(v))
                 edited += 1
-                changed = True
+                changed = cam_changed = True
             elif c.name in COORDS and any(d):
                 for k, a in enumerate(ax):
                     if a != "-" and c.inputs[k][0] == "const":
                         out[c.inputs[k][1]] = _pushf(out[c.inputs[k][1]], c.inputs[k][2] + d[AXIS[a]])
                         args += 1
-                        changed = True
+                        changed = cam_changed = True
         if changed:
             texts.append("\n".join(out))
+        if cam_changed:
             workers.append(w)
+        if act_changed:
+            actor_workers.append(w)
     if calls:
         raise ValueError(f"no such camera call: {', '.join(sorted(calls))} (cameras.py list <event>)")
     sets, bad, points = [], [], 0
@@ -297,8 +331,9 @@ def edit(ev: ebp.Event, d: Vec, calls: dict[str, list[float]] | None = None,
         points += len(pts)
     if data:
         raise ValueError(f"no such camera data: {', '.join(f'{o:#x}' for o in data)}")
+    ents = [(x + da[0], y + da[1], z + da[2]) for _, x, y, z in ebp.entrances(ev)] if any(da) else []
     return Moved("\n\n".join(texts) + "\n" if texts else "", workers, args, edited, len(blocks) - len(bad), points,
-                 sets, loose, bad)
+                 sets, loose, bad, actor_args, actor_workers, actor_loose, ents)
 
 
 def move(ev: ebp.Event, d: Vec, skip: set[int] = frozenset()) -> Moved:
@@ -313,21 +348,29 @@ def _pushf(line: str, v: float) -> str:
 def patch(file: bytes, m: Moved, before: ebp.Event) -> bytes:
     """The built event file with the shared data values set. The shared data keeps its contents in a rebuilt script;
     its place is read from the built file."""
-    if not m.sets:
+    if not m.sets and not m.entrances:
         return file
     after = ebp.parse(before.path, file)
-    shift = after.c0 + shared_base(after) - (before.c0 + shared_base(before))
     out = bytearray(file)
+    a = ebp.U32(after.s, 4)                                   # the entrances (ebp.entrances): yaw, x, y, z at +8
+    if m.entrances and len(ebp.entrances(after)) != len(m.entrances):
+        raise ValueError(f"the built script has {len(ebp.entrances(after))} entrances, not {len(m.entrances)}")
+    for i, p in enumerate(m.entrances):
+        struct.pack_into("<3f", out, after.c0 + a + 0x20 * i + 12, *p)
+    if not m.sets:
+        return bytes(out)
+    shift = after.c0 + shared_base(after) - (before.c0 + shared_base(before))
     for o, v in m.sets:
         struct.pack_into("<f", out, before.c0 + o + shift, v)
     return bytes(out)
 
 
 def build_edited(ev: ebp.Event, d: Vec, listing: str = "", calls: dict | None = None,
-                 data: dict | None = None) -> tuple[bytes, Moved, ebp.Built]:
-    """The event with its cameras moved and edited, and the workers of listing (built as they are) in it."""
+                 data: dict | None = None, da: Vec = (0.0, 0.0, 0.0)) -> tuple[bytes, Moved, ebp.Built]:
+    """The event with its cameras moved and edited and its actors' places moved by da, and the workers of listing
+    (built as they are) in it."""
     skip = {b.worker for b in ebp.parse_text(listing) if b.worker is not None}
-    m = edit(ev, d, calls, data, skip)
+    m = edit(ev, d, calls, data, skip, da)
     res = ebp.build(ev, listing + "\n" + m.text)
     return patch(res.data, m, ev), m, res
 
@@ -378,7 +421,7 @@ def values_as_built(ev: ebp.Event, d: Vec, calls: dict | None = None, data: dict
     for w, (_, f) in scan_event(ev).items():
         for c in f.calls:
             v = c.values
-            if v is None:
+            if v is None or c.name not in EDITS:
                 continue
             if c.id in calls:
                 vals[c.id] = [float(x) for x in calls[c.id]]
@@ -407,6 +450,15 @@ def summary(m: Moved) -> str:
     return s
 
 
+def actor_summary(m: Moved) -> str:
+    s = (f"{m.actor_args} actor coordinates moved in {len(m.actor_workers)} workers, "
+         f"{len(m.entrances)} entrances moved")
+    if m.actor_loose:
+        s += (f"; not moved (computed): {sum(m.actor_loose.values())} "
+              f"({', '.join(f'{k} x{n}' for k, n in m.actor_loose.most_common(3))}, ...)")
+    return s
+
+
 # ================================================================ commands
 def cmd_list(a) -> None:
     path, d = ebp.load(a.event)
@@ -425,7 +477,7 @@ def cmd_list(a) -> None:
     print(summary(move(ev, (0.0, 0.0, 0.0))))
 
 
-def check_event(path: str, d: bytes, mv: Vec, st: Counter) -> list[str]:
+def check_event(path: str, d: bytes, mv: Vec, st: Counter, da: Vec = (-3.0, 5.0, 9.5)) -> list[str]:
     ev = ebp.parse(path, d)
     found = scan_event(ev)
     # edit the first editable call of each kind and the first data block outright, move the rest
@@ -433,7 +485,7 @@ def check_event(path: str, d: bytes, mv: Vec, st: Counter) -> list[str]:
     for w, (_, f) in found.items():
         kinds.update(f.data)
         for c in f.calls:
-            if c.values is not None and c.name not in named:
+            if c.values is not None and c.name in EDITS and c.name not in named:
                 named.add(c.name)
                 calls[c.id] = [x + 100.0 + i for i, x in enumerate(c.values)]
     for off, kind in sorted(kinds.items()):
@@ -441,7 +493,9 @@ def check_event(path: str, d: bytes, mv: Vec, st: Counter) -> list[str]:
         if not why:
             data[f"{off:#x}"] = [[1.0 + k, 2.0, 3.0] for k in range(len(pts))]
             break
-    out, m, _ = build_edited(ev, mv, "", calls, data)
+    out, m, _ = build_edited(ev, mv, "", calls, data, da)
+    st["actor coordinates"] += m.actor_args
+    st["entrances"] += len(m.entrances)
     st["events"] += 1
     st["coordinates"] += m.args
     st["data points"] += m.points
@@ -460,9 +514,14 @@ def check_event(path: str, d: bytes, mv: Vec, st: Counter) -> list[str]:
             probs.append(f"worker {w.index}: {len(a)} lines, {len(b)} after")
             continue
         fa, fb = found[w.index][1], scan(b, w.index)
-        touched = {c.inputs[k][1] for c in fa.calls for k, ax in enumerate(EDITS.get(c.name, ""))
-                   if ax != "-" and c.inputs[k][0] == "const" and (c.name in COORDS or c.id in calls)}
+        touched = {c.inputs[k][1] for c in fa.calls for k, ax in enumerate(axes_of(c.name))
+                   if ax != "-" and c.inputs[k][0] == "const" and (c.name in COORDS or c.name in ACTORS
+                                                                     or c.id in calls)}
         for ca, cb in zip(fa.calls, fb.calls):
+            if ca.name in ACTORS and ca.values is not None:
+                want = [f32(x + da[AXIS[a]]) for x, a in zip(ca.values, ca.axes)]
+                if cb.values is None or [f32(x) for x in cb.values] != want:
+                    probs.append(f"{ca.id}: {cb.values}, not {want}")
             if ca.id in want_vals:
                 got = cb.values
                 if got is None or [f32(x) for x in got] != [f32(x) for x in want_vals[ca.id]]:
@@ -479,6 +538,11 @@ def check_event(path: str, d: bytes, mv: Vec, st: Counter) -> list[str]:
         struct.pack_into("<f", want, o - shared_base(ev), v)
     if bytes(want) != out[nb:nb + len(want)]:
         probs.append("shared data differs from the expected")
+    want_ents = [tuple(f32(c + da[k]) for k, c in enumerate(e[1:])) for e in ebp.entrances(ev)]
+    if [tuple(f32(c) for c in e[1:]) for e in ebp.entrances(new)] != want_ents:
+        probs.append("entrances not moved as expected")
+    if [e[0] for e in ebp.entrances(new)] != [e[0] for e in ebp.entrances(ev)]:
+        probs.append("entrance yaws changed")
     for off, ps in want_pts.items():
         got = [read_point(new, p) for p in block_points(new, off, kinds[off])[0]]
         if [tuple(f32(c) for c in p) for p in got] != [tuple(f32(c) for c in p) for p in ps]:
@@ -500,6 +564,7 @@ def cmd_check(a) -> None:
     print(f"{st['events']} events ({st['events with cameras']} with cameras): {st['coordinates']} coordinates and "
           f"{st['data points']} spline/data points moved by {mv} or placed, {st['placed']} calls and blocks placed; "
           f"{st['not moved']} computed coordinates not moved; {st['bad blocks']} blocks left as they are; "
+          f"actors: {st['actor coordinates']} coordinates and {st['entrances']} entrances moved by (-3, 5, 9.5); "
           f"{len(bad)} with problems")
     for p, probs in list(bad.items())[:20]:
         print(f"  {p}: {'; '.join(probs[:3])}")
