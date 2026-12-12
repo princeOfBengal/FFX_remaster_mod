@@ -19,6 +19,8 @@ public sealed class MapDef {
     ///     see the event's name, and saves record no location. Its host is the source's own room.
     /// </summary>
     public bool addition;
+    /// <summary>The location as an airship destination (tools/maps/airship.py builds the NavMap with it).</summary>
+    public AirshipDef? airship;
     [System.Text.Json.Serialization.JsonIgnore] public string path = "";
     /// <summary>The location's own copies of game files, by archive path (map_files.cs).</summary>
     [System.Text.Json.Serialization.JsonIgnore] public Dictionary<string, string> files = new();
@@ -34,6 +36,12 @@ public sealed class MapDef {
             return (int)(h & 0x7FFFFFFF) | 1;
         }
     }
+}
+
+/// <summary>A location's "airship" key (docs/maps.md "Airship destinations"). The rest of it is for the build.</summary>
+public sealed class AirshipDef {
+    /// <summary>"always", or a mod save value's name: the NavMap lists the location while it is not 0.</summary>
+    public string listed = "always";
 }
 
 /// <summary>

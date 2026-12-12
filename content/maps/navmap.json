@@ -1,0 +1,7 @@
+{
+  "display": "Airship",
+  "source": "hiku2100",
+  "addition": true,
+  "navmap": true,
+  "note": "C5 test: the airship's NavMap (hiku2100, map hiku22) with the mod location that has an \"airship\" key (calm_backdrop, 'Calm Basin') as a destination. Built from it (tools/maps/airship.py): the script lists the location's code (12, Bevelle Temple's, which the game never lists) after the game's destinations, every switch on the destination gets a case for it copied from the Calm Lands' (globe position and camera), its jump goes into the location, and code 12's name textures carry the location's name in the game's own letters, cut from its other names at build time. Build: tools/maps/location.py build navmap."
+}

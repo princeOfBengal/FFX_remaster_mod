@@ -44,6 +44,8 @@ with the mod puts the player back in it. Loading without the mod puts them in th
 | `host` | Room the game believes it is in. Default: the source's own room |
 | `display` | The place's name for the player |
 | `addition` | `true`: not a place of its own but additions to the source's game map (see "Additions to game maps") |
+| `airship` | The location as an airship destination: `{"name", "entrance", "near", "listed"}` (see "Airship destinations") |
+| `navmap` | `true` on the addition to `hiku2100` that puts the `airship` location in the NavMap (see "Airship destinations") |
 | `note` | For people |
 
 The id (the file name) is what quests, stages and cutscenes use as the map name while the player is there. Stages fall
@@ -1414,6 +1416,68 @@ besaid" is, into `besaid_in_calm`.
   (nagi0000): loaded a save", and the gate again leads into `besaid_in_calm`.
 - Testing note: the title screen's load list now has saves 88 to 91 above 87 (five places down). `atel 0013 0 x y z`
   puts the party leader at a place, here just beside the gate, to walk over it.
+
+## Airship destinations (C5, second part)
+
+Status: built and **tried in game 2026-12-12: works** (results below). Code: [tools/maps/airship.py](../tools/maps/airship.py),
+tools/maps/location.py (`"navmap"`), [src/ffxo.core/map_calls.cs](../src/ffxo.core/map_calls.cs) (call 0xF002),
+[src/ffxo.core/maps.cs](../src/ffxo.core/maps.cs) (`AirshipDef`).
+
+**How the NavMap works.** The airship's destination menu is the event `hiku2100` (map `hiku22`, room 382). Its script
+(worker 9) builds the list itself: it puts destination codes in an array (`v18`), 15 always and 10 only when a save
+flag says they were found, and shows each code's name as a 2D sprite (`0x801d(layer, code)`). Everything that depends
+on the destination is a switch on the code: the banner sprite and globe target while the cursor is on it (worker 9,
+`j0`), the globe camera (worker 0), the Spiran name and target after choosing it (`j128`) and the jump
+(`j255`: `0x0011(room, entrance)`). `python tools/maps/airship.py list` prints the 25 codes with their rooms.
+The names are textures of the map's 2D layers, one per code: `ps3data/map/hiku/hiku22/2d/tex/d3d11/0_<layer>_<w>_<h>_<code>.dds.phyre`,
+the plain name in each of the 15 list slots (layers 11 to 25, 132x16), the name on a banner (layer 3) and in Spiran
+script (layers 8 and 9). They are stored bottom row first. There are textures for 27 codes; **code 12 (Bevelle
+Temple) has them but is never listed and has no jump**, so a mod location can take it. Adding a code 27 would need
+new layer entries in the 2D layout (`2d/hiku22.ahwin32`); one destination is enough for now.
+
+**A location as a destination.** The location gets an `"airship"` key, and the NavMap gets an addition with
+`"navmap": true` (content/maps/navmap.json); `tools/maps/location.py build navmap` builds it from whichever location
+has the key:
+
+```json
+"airship": {"name": "Calm Basin", "entrance": 4, "near": "Calm Lands", "listed": "always"}
+```
+
+| Key | Meaning |
+|---|---|
+| `name` | The name in the list and on the banner, made from the game's own letters (below) |
+| `entrance` | The entrance of the location's room the airship lands at (here nagi0000's 4, the Calm Lands' own landing) |
+| `near` | A game destination whose globe position and camera the location uses (default Calm Lands) |
+| `listed` | `"always"` (the default), or a mod save value's name: listed while it is not 0 (a quest sets it) |
+| `label`, `banner`, `spiran` | PNGs (512x64, beside the location file) for the list name, the banner and the Spiran name |
+
+The build adds to `hiku2100`: the location's code at the end of the list, behind `0xF002(key)` (the mod answers from
+`listed`); in every switch that has a case for `near`, a case for code 12 copied from it (where the switch has a case
+for 12 already, Bevelle's, its test goes to the copy), with code 12's sprites, and in the jump case `0xF001(key)`
+before `0x0011(host room, entrance)`, as an exit into a location does. It writes code 12's 18 name textures.
+
+**Names from the game's own letters.** `name` is written with letters cut, at build time, from the game's other 25
+names: in the list textures a letter's core is its opaque pixels brighter than 120, in the banners its pixels 100
+brighter than the empty bar, and 25 of the names have every core apart. Each letter is cut halfway to its neighbours,
+keeping its outline and shadow, and set at the game's own spacing (median gaps). The letters known are
+`'.12BCDFGHIKLMOPRSTZabcdeghijklmnoprstuz`; a name with others (no `w`, `f`, `v`, `y`, ...) needs `label` and
+`banner` PNGs. The banner's empty bar is code 0's with its alpha raised to the named banners' (their bar is less
+see-through). The Spiran script is cursive (its letters join), so it cannot be cut: without `spiran` that name is
+blank. `python tools/maps/airship.py label "<name>" out.png` writes both images to look at. Nothing of the game's
+goes into git.
+
+Limits: one destination (code 12); the list shows it last; a name longer than the texture is refused, as is a second
+location with `"airship"`, an entrance the room does not have and an unknown key.
+
+### Results (2026-12-12, save 87, nothing saved)
+
+Test: `calm_backdrop` as "Calm Basin" (`listed: "always"`, entrance 4, near the Calm Lands).
+- `warp hiku2100 0`: "scene 382 set up with the additions of navmap"; the game read our 18 code-12 textures.
+- Opening List: "the NavMap lists calm_backdrop". "Calm Basin" is the last entry, its name indistinguishable from the
+  game's; with the cursor on it the globe turns to the Calm Lands. Choosing it asks "Proceed?" as for any destination;
+  the bar's Spiran name for it is blank.
+- Yes: "an exit leads to calm_backdrop (room 223)", "scene 223 set up as calm_backdrop (files of nagi0000)"; the
+  party stands at the Calm Lands agency.
 
 ## Next (C2, C3)
 

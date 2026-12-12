@@ -1207,3 +1207,8 @@ C057 - unknown p1:unknown
 C058 - unknown p1:unknown
 C05B - unknown p1:unknown
 F002 IsCharacterUnlocked bool character:playerChar
+# The mod's own call group 0xF (src/ffxo.core/map_calls.cs); these replace the source's names for the same ids, which
+# no field script uses (the game leaves group 0xF on its default table).
+F000 modChestOpened int chest:int
+F001 modGoTo int location:int
+F002 modAirshipListed int location:int

@@ -9,5 +9,11 @@
       }
     }
   },
-  "note": "C4 test: the plain Calm Lands, whose battles (the plains' backdrop, nagi00_a) show the location's own backdrop: its far cliffs (mesh 11, segments 47 to 75) raised 400 units, and its grass texture 12032 replaced by checker.png, a test pattern. Random battles there, or the mod command `battle nagi00:0`, should show it. Made by: tools/maps/geometry.py export nagi00_a content/maps/calm_backdrop/backdrop.from_game.glb; the cliffs raised (in Blender, or by script) and saved as backdrop.glb; then tools/maps/location.py build calm_backdrop. All of these but checker.png come from the game's files and stay out of git."
+  "airship": {
+    "name": "Calm Basin",
+    "entrance": 4,
+    "near": "Calm Lands",
+    "listed": "always"
+  },
+  "note": "C4 test: the plain Calm Lands, whose battles (the plains' backdrop, nagi00_a) show the location's own backdrop: its far cliffs (mesh 11, segments 47 to 75) raised 400 units, and its grass texture 12032 replaced by checker.png, a test pattern. Random battles there, or the mod command `battle nagi00:0`, should show it. Made by: tools/maps/geometry.py export nagi00_a content/maps/calm_backdrop/backdrop.from_game.glb; the cliffs raised (in Blender, or by script) and saved as backdrop.glb; then tools/maps/location.py build calm_backdrop. All of these but checker.png come from the game's files and stay out of git. C5: also the airship's destination 'Calm Basin' (\"airship\"; the NavMap addition is navmap.json), landing at nagi0000's entrance 4 as the Calm Lands does."
 }

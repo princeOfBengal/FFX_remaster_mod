@@ -18,6 +18,8 @@ namespace FFXO.Core;
 ///       <item><term>0xF000(K)</term><description>1 if chest K of the current location was opened (map_chests.cs).</description></item>
 ///       <item><term>0xF001(key)</term><description>The next scene is set up as the location with that key
 ///       (<see cref="MapDef.key"/>), or as the plain room if 0. An exit calls it before 0x0011(room, entrance).</description></item>
+///       <item><term>0xF002(key)</term><description>1 if the airship's NavMap lists the location with that key now
+///       (its <see cref="AirshipDef.listed"/>: "always", or a mod save value that is not 0); tools/maps/airship.py.</description></item>
 ///     </list>
 /// </summary>
 public static unsafe partial class Maps {
@@ -29,13 +31,14 @@ public static unsafe partial class Maps {
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int d_reti(nint work, nint storage, nint stack);
     private static d_register? _h_register, _n_register;
     // kept alive: the game holds pointers to them
-    private static readonly d_reti _call_chest_opened = chest_opened, _call_go_to = go_to;
+    private static readonly d_reti _call_chest_opened = chest_opened, _call_go_to = go_to, _call_listed = airship_listed;
     private static nint _table;                                      // our group's table: 0x1000 entries of 16 bytes
 
     internal static bool install_calls(FhModule owner) {
         _table = (nint)NativeMemory.AllocZeroed(0x1000 * 16);
         set_reti(0x000, _call_chest_opened);
         set_reti(0x001, _call_go_to);
+        set_reti(0x002, _call_listed);
         _h_register = h_register;
         bool ok = new FhCallHandle<d_register>(new FhCallLocation(REGISTER_GROUP, 0)).hook(owner, _h_register);
         FhUtil.ptr_at<nint>(GROUP_TABLES)[CALL_GROUP] = _table;      // in case the game registered its groups already
@@ -81,5 +84,19 @@ public static unsafe partial class Maps {
             return 1;
         }
         catch (Exception e) { log?.Invoke($"Maps: exit call: {e.Message}"); return 0; }
+    }
+
+    /// <summary>Call 0xF002(key): 1 if the NavMap lists the location with that key now.</summary>
+    private static int airship_listed(nint work, nint storage, nint stack) {
+        int key = pop_int(stack);
+        try {
+            var m = all.Values.FirstOrDefault(m => m.key == key);
+            string? when = m?.airship?.listed;
+            bool yes = when != null && (when == "always" || ModSave.get(when) != 0);
+            log?.Invoke(m == null ? $"Maps: the NavMap asks for location key {key}, which this mod does not have"
+                                  : $"Maps: the NavMap {(yes ? "lists" : "does not list")} {m.id}");
+            return yes ? 1 : 0;
+        }
+        catch (Exception e) { log?.Invoke($"Maps: NavMap call: {e.Message}"); return 0; }
     }
 }

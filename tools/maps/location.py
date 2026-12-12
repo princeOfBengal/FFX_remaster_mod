@@ -42,6 +42,9 @@ content/maps/<location>.json may name, beside it in content/maps/<location>/:
                                  -> battle backdrops ("nagi00_a"; tools/battle/backdrops.py) with geometry and
                                     textures of their own, as "geometry" and "textures" do for the map; the location
                                     serves them while it is current, so its battles on that backdrop show them
+  "navmap": true                 -> (an addition to hiku2100, the airship's NavMap) the NavMap's script and name
+                                    textures with the location that has an "airship" key as a destination
+                                    (tools/maps/airship.py)
 The map is "map" if given, else the source event's (nagi0000 -> nagi00). The output goes to
 content/maps/<location>/build/<archive path>, which the mod serves while the location is the current scene. It is made
 from the game's own files (read from FFX_Data.vbf), so it stays out of git; the folder is emptied before each build.
@@ -63,6 +66,7 @@ import entities  # noqa: E402
 import geometry  # noqa: E402
 import text  # noqa: E402
 import vpa  # noqa: E402
+import airship  # noqa: E402
 sys.path.insert(0, str(HERE.parent / "battle"))
 import battles  # noqa: E402  (tools/battle/battles.py)
 
@@ -213,13 +217,25 @@ def build(loc: str) -> int:
         except SystemExit as e:              # geometry.load: not in the archive
             print(f"location {loc}: backdrop {bname}: {e} (backdrops.py list)")
             return 1
-    if "script" in m or "entities" in m or "camera_move" in m or "cameras" in m or "actor_move" in m:
+    nav_textures: list[tuple[str, bytes, str]] = []
+    if "script" in m or "entities" in m or "camera_move" in m or "cameras" in m or "actor_move" in m or m.get("navmap"):
         path, d = ebp.load(source)
         ev = ebp.parse(path, d)
         listing, names = "", []
         if "script" in m:
             listing += (own / m["script"]).read_text(encoding="utf-8") + "\n"
             names.append(m["script"])
+        if m.get("navmap"):
+            if source.lower() != airship.NAVMAP or "script" in m:
+                print(f"location {loc}: \"navmap\" is for an addition to {airship.NAVMAP} with no \"script\" of its own")
+                return 1
+            try:
+                nav, nav_textures, nav_notes = airship.build(MAPS)
+            except ValueError as e:
+                print(f"location {loc}: navmap: {e}")
+                return 1
+            listing += nav
+            names.append("the airship destinations")
         lines: list[str] = []
         new_texts: dict[str, tuple[str, bytes]] = {}   # language -> (archive path, its text file with the new lines)
         own_langs: list[str] = []                      # languages with lines of their own (else English)
@@ -301,6 +317,15 @@ def build(loc: str) -> int:
         if moved:
             print(f"  renumbered: {', '.join(f'{o}->{n}' for o, n in moved.items())}; "
                   f"{len(res.run_refs)} worker references computed at run time are left as they are")
+        if nav_textures:
+            for tpath, tdata, _ in nav_textures:
+                tout = out_root / tpath
+                tout.parent.mkdir(parents=True, exist_ok=True)
+                tout.write_bytes(tdata)
+            for note in nav_notes:
+                print(f"  {note}")
+            print(f"  {len(nav_textures)} name textures of code {airship.CODE}: "
+                  f"{', '.join(dict.fromkeys(n.split(' (')[0].rstrip('0123456789 ') for _, _, n in nav_textures))}")
         made += 1
     fights: dict[str, tuple[bytes, str]] = {}
     if "battles" in m:
@@ -330,7 +355,7 @@ def build(loc: str) -> int:
     if not made:
         print(f"location {loc}: nothing to build (no \"walkmesh\", \"geometry\", \"textures\", \"script\", "
               f"\"entities\", \"camera_move\", \"cameras\", \"actor_move\", \"effect_move\", \"effects\", "
-              f"\"battles\", \"encounters\" or \"backdrops\")")
+              f"\"battles\", \"encounters\", \"backdrops\" or \"navmap\")")
     return 0
 
 
@@ -349,7 +374,7 @@ def main() -> None:
     if args.all:
         locs = [f.stem for f in sorted(MAPS.glob("*.json"))
                 if {"walkmesh", "geometry", "textures", "script", "entities", "camera_move", "cameras", "actor_move", "effect_move",
-                    "effects", "battles", "encounters", "backdrops"} & json.loads(f.read_text(encoding="utf-8")).keys()]
+                    "effects", "battles", "encounters", "backdrops", "navmap"} & json.loads(f.read_text(encoding="utf-8")).keys()]
     elif args.location:
         locs = [args.location]
     else:
