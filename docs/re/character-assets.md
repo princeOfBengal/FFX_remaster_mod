@@ -22,6 +22,8 @@ Status: 2026-12-01. Models decoded with our own tools (below); game files extrac
 | [tools/phyre/model.py](../../tools/phyre/model.py) | Skeleton, segments, vertex streams, indices, bone palettes and material slots from a `.dae.phyre` |
 | [tools/phyre/export_gltf.py](../../tools/phyre/export_gltf.py) | `.dae.phyre` → `.glb` (Y-up, metres; `--raw` keeps game units), one node per segment with cloth and palette data in node extras; `--json` writes a summary |
 | [tools/blender/render_preview.py](../../tools/blender/render_preview.py) | Headless Blender: overview (front, side, back) and a grid with each segment highlighted |
+| [tools/phyre/character.py](../../tools/phyre/character.py) | Rebuilds a model from an edited glTF file (see "Rebuilding a model"): `info`, `export`, `build`, `models`, `roundtrip [--glb]` |
+| [tools/blender/model_test_edit.py](../../tools/blender/model_test_edit.py) | Headless Blender: a test edit of an exported character (body subdivided, hair scaled, a hair layer re-weighted), or `--plain` for a no-edit pass |
 
 ```
 .venv\Scripts\python.exe -I tools\phyre\export_gltf.py <model.dae.phyre> F:\FFX_Lab\re\export\c001.glb --json F:\FFX_Lab\re\export\c001.json
@@ -73,6 +75,9 @@ How the links resolve:
 - Vertex streams:
   - Skinned: `SkinnableVertex`, `SkinnableNormal`, `ST`, `SkinnableTangent`, `SkinnableBinormal`, `Color` (float4), `SkinWeights` (float4), `SkinIndices` (4 × u8 into the segment palette).
   - Static: `Vertex`, `Normal`, `ST`, `Tangent`, `Binormal`.
+  - Some segments have a second UV set with its own tangents. The file names it `ST` again (and `SkinnableTangent`, `SkinnableBinormal`); our tools number the second one `ST1`, `SkinnableTangent1`, …. Until 2026-12-13 the exporter kept the second set as the glTF UVs (in n145 nearly every vertex's `ST1` is the same point).
+  - Joint bounds (`m_skeletonBounds`, per skinning joint): min (float3, +0) and size (float3, +0x10) of the vertices weighted to that joint above zero, in its bind space (skeleton matrix × position). The mesh instance's bounds are the extents of all vertices. Both checked against Tidus's file to the last digit.
+  - A few segments have vertices with no weight at all (f072 seg1: 912 of 1824). They are skinned to nothing, so the game draws them collapsed.
 - Joint names are numbers (`SkeletonNode_N`). Tidus's mesh uses 79 hierarchy nodes, including 53 skinning joints, out of the 136 numbered `PNode`s in the file. The numbers probably match the PS2 `.chr` joint indices (to check).
 - Units and axes: Y-down, about 10 cm per unit (Tidus is 18.1 units tall). The exporter rotates to Y-up and scales to metres.
 - **Material names do not describe the part.** They are leftover tool names: the full-body segment uses `c001_hair2`, and there are `cloth_colladafxShader*` names. Identify parts by position (see below), not by name.
@@ -97,6 +102,38 @@ What this means for workstream A:
 - Segments can be hidden one at a time, so a partial replacement is possible (new hair only, say).
 
 Yuna (`c002`): 80 joints and 22 segments. Her large sleeves export sticking out flat behind the arms, probably the cloth rest shape before simulation (not confirmed).
+
+## Rebuilding a model
+Plan milestone A1: an edited character goes back into the game's own file format and is loaded through Fahrenheit's EFL. [tools/phyre/character.py](../../tools/phyre/character.py) does it; the cluster writing is the map tools' ([tools/maps/geometry.py](../../tools/maps/geometry.py), [tools/phyre/cluster_write.py](../../tools/phyre/cluster_write.py)).
+
+```
+.venv\Scripts\python.exe -I tools\phyre\character.py export c001 F:\FFX_Lab\re\export\c001.glb
+  (edit in Blender; export glTF with skins and custom properties)
+.venv\Scripts\python.exe -I tools\phyre\character.py build c001 edited.glb out.dae.phyre
+.venv\Scripts\python.exe -I tools\phyre\character.py models
+```
+
+`models` builds every `content/models/*.json` (`{"replaces": "c001", "glb": "<file>.glb"}`) into `content/models/build/<archive path>`, which the core project ships as `efl/x/<archive path>`. At launch the log shows `Mod ... replaces file ...\c001.dae.phyre`. The glTF files and the builds come from the game's files, so they are gitignored; only the json is committed.
+
+How a segment is rebuilt:
+- **Which segments:** each glTF mesh node names its segment (extras `ffxo_segment`, or a name `seg<number>…`). Several nodes may name one segment and are joined. A segment whose triangles, UVs and weights are all still the game's is left as it is, byte for byte.
+- **Positions** come back through the skin (joint world × inverse bind matrix), so moving or re-orienting bones in Blender doesn't matter. A posed armature is refused. Joints that moved are reported, and the game's skeleton is kept.
+- **Weights:** joints are matched by name (`SkeletonNode_N`). A node that is not a skinning joint gives its weight to its nearest ancestor that is one. The four largest weights are kept and normalised.
+- **Palette:** a joint the segment's palette lacks is appended (new `PSkinBoneRemap` objects, the array grown), up to 101 joints, the largest palette in the game's files (c902 seg1).
+- **Other streams:** normals, UVs and colours from the glTF file where it has them, else from the nearest original vertex. Tangents and binormals are recomputed. The second UV set (`ST1`) and its tangents come from the nearest original vertex.
+- **Bounds:** the joint bounds of every joint the edit touches, and the instance bounds.
+
+Not editable: PhyreEngine cloth segments (`m_clothmodelIndex`/`m_clothIndex` set: the cloth data is per vertex and not decoded), unskinned segments, and the 173 models with more than one mesh. A cloth segment that changed in the glTF file is reported and left as it is.
+
+Checks (`roundtrip --glb`, every model with one mesh):
+- with no edits the file comes back byte for byte;
+- each segment written again from its own streams comes back byte for byte;
+- through glTF, unchanged segments are seen as unchanged, and forced rebuilds keep positions (within 1e-4), triangles and weights;
+- a grown palette passes the cluster checker and reads back with the new joint's weight.
+
+2026-12-13 sweep: all 699 single-mesh models of the 872 pass every check; 630 of them have editable segments and went through glTF.
+
+Tidus test (`content/models/tidus_test.json`, made with [model_test_edit.py](../../tools/blender/model_test_edit.py)): body subdivided once (2,431 → 8,237 vertices, 13,704 triangles), the one-bone hair layers scaled × 1.3, and the lower third of hair layer 0 weighted 0.6 to its own bone and 0.4 to its parent (palette 1 → 2). A Blender pass with no edits rebuilds nothing. In game the replacement loads through EFL (log line above), and Tidus is drawn as edited in the field and in battle (2026-12-13, Calm Lands). The subdivided body shows no spikes in his battle stance. The hair sits off his scalp, but that comes from the test edit: it scaled the hair about the head joint (`SkeletonNode_61`), which is at jaw height, 2.3 units below the top of the hair, so the hair rose by about 0.7 units. A real hair edit keeps the hair's base on the scalp. Not yet looked at closely: running, and the re-weighted hair layer bending with the neck.
 
 ## Faces: texture animation, not bones
 The 23 `c001_anim_*` textures plus `textureanimationchar.ags.phyre` strongly suggest that eyes and mouth are animated by **swapping texture regions**, as on PS2, rather than by face bones. To confirm: decode the `.ags.phyre` and watch which texture index is active while Tidus talks.

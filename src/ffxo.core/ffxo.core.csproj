@@ -25,5 +25,9 @@
         <None Include="..\..\content\maps\*.json" Link="resources\maps\%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
         <!-- a location's own game files, made by tools/maps/vpa.py build (not in git): content/maps/<id>/build/... -->
         <None Include="..\..\content\maps\**\build\**\*" Link="resources\maps\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+        <!-- character models of our own (plan A1, docs/re/character-assets.md), made by tools/phyre/character.py models
+             (not in git): content/models/build/<archive path> -> efl/x/<archive path>, where Fahrenheit's file loader
+             gives them to the game in place of its own -->
+        <None Include="..\..\content\models\build\**\*" Link="efl\x\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 </Project>

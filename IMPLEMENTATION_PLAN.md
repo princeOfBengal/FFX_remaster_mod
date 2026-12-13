@@ -228,6 +228,10 @@ These are art targets and performance guides, not limits imposed by the 32-bit p
 
 ### 5.4 Milestones
 1. **A1 Tier 1:** Tidus re-export through `phyre-inspect` round trip, loaded via EFL. Proves the skeleton and weights.
+   - *Status:* built (`tools/phyre/character.py`, `content/models/`); see docs/re/character-assets.md, "Rebuilding a model".
+     - Offline: all 699 single-mesh character models round-trip (byte for byte with no edits; through glTF with positions, triangles and weights kept; palette growth checked).
+     - In game: an edited Tidus (subdivided body, bigger hair, a re-weighted hair layer) replaces `c001.dae.phyre` through EFL, per the log. It is drawn as edited in the field and in battle, with no spikes in the body. The hair sits off the scalp because the test edit scaled it about the head joint at jaw height, not because of the rebuild. Not yet checked closely: running, and the re-weighted hair bending with the neck.
+     - Not editable: PhyreEngine cloth segments, unskinned segments, and models with more than one mesh.
 2. **A2 Render hook:** draw a static debug mesh at Tidus's position with correct depth occlusion in field, battle and cutscene.
 3. **A3 Skinned replacement:** Tidus's original draw hidden, our skinned model following game animation in every context.
 4. **A4 Shading:** skin, eyes, hair; lighting matched per map.

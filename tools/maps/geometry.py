@@ -187,6 +187,12 @@ class Segment:
     def keys(self) -> list[str]:
         return [s.key for b in self.blocks for s in b.streams]
 
+    @property
+    def pos_key(self) -> str:
+        """The positions' stream: "Vertex", or "SkinnableVertex" in a skinned segment (character models,
+        tools/phyre/character.py)."""
+        return "SkinnableVertex" if "SkinnableVertex" in self.keys else "Vertex"
+
 
 @dataclass
 class Instance:
@@ -248,7 +254,7 @@ class MapModel:
                               blocks, ib, icount, ibytes // icount if icount else 2, imin, imax, ioff, ibytes)
                 if g.i32(sl, si, 0x10) != 2:
                     seg.editable, seg.why = False, f"primitive type {g.i32(sl, si, 0x10)}"
-                elif "Vertex" not in seg.keys:
+                elif seg.pos_key not in seg.keys:
                     seg.editable, seg.why = False, "no positions"
                 nums.append(seg.number)
                 self.segments.append(seg)
@@ -387,7 +393,7 @@ class MapModel:
         return Geo(streams, idx)
 
     def positions(self, seg: Segment) -> list[tuple]:
-        return [p[:3] for p in self.read(seg).streams["Vertex"]]
+        return [p[:3] for p in self.read(seg).streams[seg.pos_key]]
 
     # ---- writing
     def rebuild(self, edits: dict[int, Geo]) -> bytes:
@@ -484,8 +490,8 @@ class MapModel:
             seg = self.segments[n]
             if not seg.editable and seg.morph_of not in edits and n not in checked:
                 raise ValueError(f"segment {n} cannot be edited ({seg.why})")
-            nv = len(geo.streams["Vertex"])
-            if nv == 0:                   # emptied: one vertex and no triangles (the game has segments like that)
+            nv = len(geo.streams[seg.pos_key])
+            if nv == 0:                  # emptied: one vertex and no triangles (the game has segments like that)
                 geo = Geo({k: v[:1] for k, v in self.read(seg).streams.items()}, [])
                 nv = 1
             if seg.isize == 2 and nv > 0xFFFF:
@@ -555,7 +561,8 @@ class MapModel:
             if inst.mesh in edited_meshes and inst.bounds_addr is not None:
                 pts = []
                 for n in self.meshes[inst.mesh]:
-                    pts += [p[:3] for p in edits[n].streams["Vertex"]] if n in edits else self.positions(self.segments[n])
+                    pts += ([p[:3] for p in edits[n].streams[self.segments[n].pos_key]] if n in edits
+                            else self.positions(self.segments[n]))
                 lo = [min(p[k] for p in pts) for k in range(3)]
                 hi = [max(p[k] for p in pts) for k in range(3)]
                 struct.pack_into("<3f", head, inst.bounds_addr, *lo)

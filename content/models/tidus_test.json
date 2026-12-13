@@ -1,0 +1,5 @@
+{
+  "replaces": "c001",
+  "glb": "tidus_test.glb",
+  "note": "The test of plan milestone A1: Tidus with his body subdivided, his hair 30% larger and part of it weighted to the neck. tidus_test.glb is made from the game's model, so it is not in git: python tools/phyre/character.py export c001 <c001.glb>, then blender -b --factory-startup -P tools/blender/model_test_edit.py -- <c001.glb> content/models/tidus_test.glb. Remove this file to have the game's Tidus back."
+}

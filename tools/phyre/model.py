@@ -170,8 +170,13 @@ def extract(c: Cluster) -> Model:
                 # PVertexStream: +0 offset, +4 m_renderDataType (user fixup string), +8 type
                 s_off, s_type = g.u32(st_list, s, 0), g.u8(st_list, s, 8)
                 semantic = g.user_value(g.pointer(st_list, s, 4)) or f"stream{s}"
+                # a second set of the same kind (a second UV set and its tangents) has the same name in the file:
+                # number it ST1, SkinnableTangent1, ... as tools/maps/geometry.py does, so "ST" stays the first set
+                key, n = semantic, 1
+                while key in streams:
+                    key, n = f"{semantic}{n}", n + 1
                 comps, values = _decode_stream(c.d, c.vertex_buffer + vb_off + s_off, count, stride, s_type)
-                streams[semantic] = Stream(semantic, s_type, comps, values)
+                streams[key] = Stream(semantic, s_type, comps, values)
         ib = g.obj_addr(seg_list, si) + 0x30
         icount, itype = struct.unpack_from("<I", c.d, ib + 8)[0], c.d[ib + 0x0C]
         ioff, isize = struct.unpack_from("<I", c.d, ib + 0x2C)[0], struct.unpack_from("<I", c.d, ib + 0x34)[0]
