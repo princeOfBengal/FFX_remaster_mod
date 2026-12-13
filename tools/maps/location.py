@@ -45,6 +45,9 @@ content/maps/<location>.json may name, beside it in content/maps/<location>/:
   "navmap": true                 -> (an addition to hiku2100, the airship's NavMap) the NavMap's script and name
                                     textures with the location that has an "airship" key as a destination
                                     (tools/maps/airship.py)
+Quest people (a quest character with "new", docs/quests.md "New people") whose map is the location, or for an
+addition its source event, are added as persons beside the entities (quest_people); tools/quest/quest.py builds the
+location after the quest, and makes an addition for a game map that has none.
 The map is "map" if given, else the source event's (nagi0000 -> nagi00). The output goes to
 content/maps/<location>/build/<archive path>, which the mod serves while the location is the current scene. It is made
 from the game's own files (read from FFX_Data.vbf), so it stays out of git; the folder is emptied before each build.
@@ -78,6 +81,35 @@ def count_s(n: int) -> str:
     return f"{n} line{'s' * (n != 1)}"
 
 
+QUESTS = ROOT / "content" / "quests"
+PERSON_FIELDS = {"model", "pos", "yaw", "lines", "stages", "when", "note"}
+
+
+def person_id(quest: str, name: str) -> str:
+    """A quest person's id; the mod hashes it as it does a location's id (QuestPeople.key, MapDef.key)."""
+    return f"{quest}.{name}"
+
+
+def quest_people(loc: str, m: dict) -> list[dict]:
+    """The new people of the quests (content/quests/*.json, as tools/quest/quest.py builds them) who stand here: each
+    character with "new" whose map is this location or, for an addition, its source event. They become persons of
+    the location's script that ask the mod whether they are there (entities.absent)."""
+    maps = {loc.lower()} | ({m.get("source", "").lower()} if m.get("addition") else set())
+    out = []
+    for f in sorted(QUESTS.glob("*.json")):
+        q = json.loads(f.read_text(encoding="utf-8"))
+        for name, c in q.get("characters", {}).items():
+            p = c.get("new")
+            if not isinstance(p, dict) or str(c.get("map", "")).lower() not in maps:
+                continue
+            pid = person_id(q.get("id", f.stem), name)
+            out.append({"kind": "person", "name": pid, "model": p.get("model"), "pos": p.get("pos"),
+                        "yaw": p.get("yaw", 0.0), "lines": p.get("lines", []),
+                        **{k: v for k, v in p.items() if k.startswith("lines_")},
+                        "present_key": entities.location_key(pid)})
+    return out
+
+
 def build(loc: str) -> int:
     src = MAPS / f"{loc}.json"
     if not src.exists():
@@ -95,6 +127,14 @@ def build(loc: str) -> int:
     except ValueError as e:
         print(f"location {loc}: {m['entities']}: {e}")
         return 1
+    people = quest_people(loc, m)
+    try:
+        entities.check(ents + people, "quest people")
+    except ValueError as e:
+        print(f"location {loc}: {e}")
+        return 1
+    ents += people
+    ents_label = " + ".join(([m["entities"]] if "entities" in m else []) + ([f"{len(people)} quest people"] if people else []))
     orbs = [e for e in ents if e["kind"] == "save_sphere" and e.get("glow") == "own"]
     if "walkmesh" in m or "effect_move" in m or "effects" in m or orbs:
         map_name = m.get("map") or source[:6]
@@ -218,7 +258,7 @@ def build(loc: str) -> int:
             print(f"location {loc}: backdrop {bname}: {e} (backdrops.py list)")
             return 1
     nav_textures: list[tuple[str, bytes, str]] = []
-    if "script" in m or "entities" in m or "camera_move" in m or "cameras" in m or "actor_move" in m or m.get("navmap"):
+    if "script" in m or ents or "camera_move" in m or "cameras" in m or "actor_move" in m or m.get("navmap"):
         path, d = ebp.load(source)
         ev = ebp.parse(path, d)
         listing, names = "", []
@@ -240,14 +280,14 @@ def build(loc: str) -> int:
         new_texts: dict[str, tuple[str, bytes]] = {}   # language -> (archive path, its text file with the new lines)
         own_langs: list[str] = []                      # languages with lines of their own (else English)
         try:
-            if "entities" in m:
+            if ents:
                 texts = text.load_all(source)
                 if "en" not in texts:
                     raise ValueError(f"{source} has no English text file")
                 first = text.count(texts["en"][1])
+                names.append(f"{ents_label} ({len(ents)} entities)")
                 gen, lines = entities.listing(ents, ev, first)
                 listing += gen
-                names.append(f"{m['entities']} ({len(ents)} entities)")
             cam = None
             if "camera_move" in m or "cameras" in m or "actor_move" in m:
                 mv, ma = m.get("camera_move", [0, 0, 0]), m.get("actor_move", [0, 0, 0])
@@ -285,7 +325,7 @@ def build(loc: str) -> int:
         out = out_root / path
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(data)
-        box = entities.chests(ents) if "entities" in m else []
+        box = entities.chests(ents)
         if box:
             cout = out_root / "chests.json"
             cout.write_text(json.dumps(box, indent=1) + "\n", encoding="utf-8")
@@ -317,6 +357,9 @@ def build(loc: str) -> int:
         if moved:
             print(f"  renumbered: {', '.join(f'{o}->{n}' for o, n in moved.items())}; "
                   f"{len(res.run_refs)} worker references computed at run time are left as they are")
+        if people:
+            print(f"  quest people (the mod learns their workers when they ask whether they are there): "
+                  f"{', '.join(p['name'] for p in people)}")
         if nav_textures:
             for tpath, tdata, _ in nav_textures:
                 tout = out_root / tpath
@@ -355,7 +398,7 @@ def build(loc: str) -> int:
     if not made:
         print(f"location {loc}: nothing to build (no \"walkmesh\", \"geometry\", \"textures\", \"script\", "
               f"\"entities\", \"camera_move\", \"cameras\", \"actor_move\", \"effect_move\", \"effects\", "
-              f"\"battles\", \"encounters\", \"backdrops\" or \"navmap\")")
+              f"\"battles\", \"encounters\", \"backdrops\" or \"navmap\", and no quest people)")
     return 0
 
 
@@ -374,7 +417,8 @@ def main() -> None:
     if args.all:
         locs = [f.stem for f in sorted(MAPS.glob("*.json"))
                 if {"walkmesh", "geometry", "textures", "script", "entities", "camera_move", "cameras", "actor_move", "effect_move",
-                    "effects", "battles", "encounters", "backdrops", "navmap"} & json.loads(f.read_text(encoding="utf-8")).keys()]
+                    "effects", "battles", "encounters", "backdrops", "navmap"} & (d := json.loads(f.read_text(encoding="utf-8"))).keys()
+                or quest_people(f.stem, d)]
     elif args.location:
         locs = [args.location]
     else:

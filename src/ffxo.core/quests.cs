@@ -109,13 +109,14 @@ public static unsafe class Quests {
     /// <summary>Map and worker of a quest character: its own worker, or its cast entry (or stand-in) in the map's stage.</summary>
     public static (string? map, int worker) locate(QuestDef q, string name) {
         if (!q.characters.TryGetValue(name, out var c)) return (null, -2);
+        if (c.person != null) return (c.map, QuestPeople.worker(QuestPeople.id(q, name)) ?? -2);   // a new person: learned in game
         if (c.worker is int w) return (c.map, w);
         string? cast = c.stand_in ?? c.cast ?? name;
         if (Cutscenes.stage(c.map) is { } st && st.cast.TryGetValue(cast, out var a)) return (c.map, a.worker);
         return (c.map, -2);
     }
 
-    private static int stage_index(string quest, string stage) => find(quest)?.index_of(stage) ?? -1;
+    internal static int stage_index(string quest, string stage) => find(quest)?.index_of(stage) ?? -1;
 
     private static bool holds(QuestDef q, Cond? c) => c == null || c.test(stage_index);
 
@@ -140,6 +141,8 @@ public static unsafe class Quests {
 
     private static readonly LinkedList<Job> _jobs = new();
     public static bool busy => _jobs.Count > 0;
+    /// <summary>A swap-mode talk is under way, or its actions wait for the NPC's script to give control back.</summary>
+    public static bool talking => _swap != null || _after_talk != null;
     public static string? running => _jobs.First?.Value is { } j ? $"{j.quest.id}: {j.why} (action {j.next}/{j.actions.Count})" : null;
 
     private static void run(QuestDef q, QuestHandler h, string why) {
@@ -468,6 +471,7 @@ public static unsafe class Quests {
         if (_frame == 2) { Bosses.reload(); Maps.reload(); reload(); }
         Maps.update();
         Npcs.update();
+        QuestPeople.update();
         check_after_talk();
         if (_enter_check_at != 0 && _frame >= _enter_check_at) check_enter();
         step_jobs();
@@ -556,6 +560,7 @@ public static unsafe class Quests {
                 return;
             }
             case "despawn": Npcs.despawn_all(); return;
+            case "people": log?.Invoke($"Quest cmd: {QuestPeople.describe()}"); return;   // new quest people of this scene
             case "files" when p.Length == 2:   // "files on|off": log every map and event file the game opens
                 Maps.trace_files = p[1] == "on"; log?.Invoke($"Quest cmd: file trace {(Maps.trace_files ? "on" : "off")}"); return;
             case "maps": Maps.reload(); log?.Invoke($"Quest cmd: {Maps.describe()}"); return;

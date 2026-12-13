@@ -1,0 +1,60 @@
+{
+  "id": "new_face_ask",
+  "note": "Mira asks Tidus for a Potion.",
+  "map": "nagi0000",
+  "people": {
+    "mira": "new_face.mira"
+  },
+  "hold": [
+    "mira"
+  ],
+  "tracks": {
+    "script": [
+      {
+        "actor": "mira",
+        "face": "tidus"
+      },
+      {
+        "actor": "tidus",
+        "face": "mira"
+      },
+      {
+        "shot": "medium",
+        "on": "mira",
+        "angle": 20,
+        "frames": 1
+      },
+      {
+        "t": 11,
+        "actor": "mira",
+        "look_at": "tidus"
+      },
+      {
+        "t": 11,
+        "text": "Oh, a guardian! Sorry to bother you...{LF}I twisted my ankle on the way here.",
+        "speaker": "Mira"
+      },
+      {
+        "t": 12,
+        "shot": "close",
+        "on": "mira",
+        "frames": 1,
+        "angle": -15
+      },
+      {
+        "t": 12,
+        "text": "Could you spare a Potion?{LF}The agency's counter is sold out.",
+        "speaker": "Mira"
+      },
+      {
+        "t": 13,
+        "actor": "mira",
+        "look_at": "none"
+      },
+      {
+        "t": 13,
+        "reset": true
+      }
+    ]
+  }
+}

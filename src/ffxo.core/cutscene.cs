@@ -145,6 +145,7 @@ public sealed class Cutscene {
     public string? map;                // event name the cutscene belongs to, e.g. "nagi0000" (null = any)
     public bool lock_control = true;   // take player control for the duration
     public Dictionary<string, int>? cast;   // extra names -> worker (-1 = the party leader); the stage's cast applies too
+    public Dictionary<string, string>? people;   // names -> new quest people ("quest.name"), found in game (QuestPeople)
     public List<string>? keep_motion;  // cast names whose own scripts keep animating them (e.g. someone who stays seated)
     public List<string>? hold;         // cast names kept still for the scene without being directed (wanderers nearby)
     public Dictionary<string, List<CutsceneKey>> tracks = new();

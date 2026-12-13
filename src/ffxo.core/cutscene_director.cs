@@ -57,6 +57,8 @@ public static unsafe partial class Cutscenes {
         var cast = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["player"] = -1 };
         if (stage(cs.map ?? Triggers.event_name) is { } st) foreach (var (n, a) in st.cast) cast[n] = a.worker;
         if (cs.cast != null) foreach (var (n, w) in cs.cast) cast[n] = w;
+        // new quest people: their workers are known once they asked whether they are there (this scene)
+        if (cs.people != null) foreach (var (n, id) in cs.people) if (QuestPeople.worker(id) is int pw) cast[n] = pw;
         return cast;
     }
 

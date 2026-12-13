@@ -35,7 +35,7 @@ KEY_FIELDS = {
     "label", "goto", "if_flag", "equals", "set_flag", "value", "end",
     "play", "channel", "volume", "loop", "stop", "sfx", "bgm_fade",
 }
-CUTSCENE_FIELDS = {"id", "note", "map", "lock_control", "cast", "keep_motion", "hold", "tracks"}
+CUTSCENE_FIELDS = {"id", "note", "map", "lock_control", "cast", "people", "keep_motion", "hold", "tracks"}
 SHOTS = {"extreme_close", "close", "medium", "full", "wide", "over_shoulder", "two_shot"}
 AUTO_BONES = {"head", "neck", "chest", "spine"} | {f"{s}_{b}" for s in "lr" for b in ("shoulder", "upper_arm", "forearm", "hand")}
 BEAT_FIELDS = {"do", "say", "line", "hold", "overlap", "note", "label", "goto"}
@@ -124,6 +124,9 @@ def cast_of(cs, stage):
             cast[name.lower()] = {"worker": a.get("worker"), "chr": a.get("chr")}
     for name, w in (cs.get("cast") or {}).items():
         cast[name.lower()] = {"worker": w, "chr": None}
+    # new quest people (docs/quests.md "New people"): workers the map build adds, which the mod finds in game
+    for name in (cs.get("people") or {}):
+        cast[name.lower()] = {"worker": None, "chr": None}
     return cast
 
 
@@ -377,7 +380,7 @@ def key_duration(k):
 
 
 def build(beats_doc):
-    cs = {f: beats_doc[f] for f in ("id", "note", "map", "lock_control", "cast", "keep_motion", "hold") if f in beats_doc}
+    cs = {f: beats_doc[f] for f in ("id", "note", "map", "lock_control", "cast", "people", "keep_motion", "hold") if f in beats_doc}
     names = {n.lower(): v for n, v in (beats_doc.get("names") or {}).items()}
     tracks: dict[str, list] = {}
 

@@ -1212,3 +1212,4 @@ F002 IsCharacterUnlocked bool character:playerChar
 F000 modChestOpened int chest:int
 F001 modGoTo int location:int
 F002 modAirshipListed int location:int
+F003 modQuestPersonPresent int person:int

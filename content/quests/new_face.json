@@ -1,0 +1,93 @@
+{
+  "id": "new_face",
+  "title": "A New Face",
+  "summary": "You brought Mira, a traveller resting at the Calm Lands travel agency, a Potion. She thanked you with a Phoenix Down and went on her way.",
+  "note": "B4 test quest for new people (docs/quests.md \"New people\"): Mira is not in the game's map at all. The map build adds her to the script of nagi0000's addition (calm_gate) as a person of her own, there while the quest is at 'ask' or 'fetch'; she leaves once it is done.",
+  "order": 20,
+  "characters": {
+    "mira": {
+      "display": "Mira",
+      "new": {
+        "model": 8280,
+        "pos": [
+          -660.0,
+          39.026,
+          -82.0
+        ],
+        "yaw": 1.2192,
+        "lines": [
+          "{LF}The Calm Lands go on for ever, don't they?"
+        ],
+        "stages": [
+          "ask",
+          "fetch"
+        ]
+      },
+      "map": "nagi0000"
+    }
+  },
+  "stages": [
+    {
+      "id": "ask",
+      "on": [
+        {
+          "talk": "mira",
+          "do": [
+            {
+              "cutscene": "new_face_ask"
+            },
+            {
+              "goto": "fetch"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fetch",
+      "objective": "Bring Mira a Potion at the Calm Lands travel agency.",
+      "on": [
+        {
+          "talk": "mira",
+          "if": {
+            "has": 8192
+          },
+          "do": [
+            {
+              "take": 8192
+            },
+            {
+              "message": "Thank you! That's much better.{LF}I'll be on my way now. Take this.",
+              "speaker": "Mira"
+            },
+            {
+              "goto": "done"
+            }
+          ]
+        },
+        {
+          "talk": "mira",
+          "if": {
+            "lacks": 8192
+          },
+          "do": [
+            {
+              "message": "No Potion yet? The shops in the plains{LF}might have some.",
+              "speaker": "Mira"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "done",
+      "complete": true,
+      "on": []
+    }
+  ],
+  "rewards": [
+    {
+      "give": 8198
+    }
+  ]
+}

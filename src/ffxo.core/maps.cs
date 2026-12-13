@@ -209,6 +209,7 @@ public static unsafe partial class Maps {
         apply_encounters();
         _redirect = current?.source_id ?? -1;
         Npcs.map_changed();   // the CHR system frees every actor when an event ends
+        QuestPeople.scene_changed();   // the new scene's people ask again (call 0xF003) as they are set up
         _n_setup ??= new FhCallHandle<d_setup>(new FhCallLocation(EVENT_SETUP, 0)).chain_from(_h_setup!).fnptr;
         try { _n_setup!(evt); }
         finally { _redirect = -1; }

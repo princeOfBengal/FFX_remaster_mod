@@ -3,13 +3,15 @@
 
 Commands:
   build <src.quest.json>    build a quest: its cutscenes (content/cutscenes/<quest>_<name>.json) and the quest file the
-                            game reads (content/quests/<id>.json); check everything and print the quest as an outline
+                            game reads (content/quests/<id>.json); check everything and print the quest as an outline;
+                            with new people ("new"), also build the location their map's people go in
+                            (tools/maps/location.py; it reads the game's files, so run from the repo's .venv)
   check <src.quest.json>    the same checks and outline, writing nothing
   boss <bosses/<id>.json>   check a boss file
   items [filter]            item names usable in give / take / has / item
   maps                      maps with a stage file, their cast and marks (what quests can refer to)
 
-Only the standard library is used. Paths default to this repository's content/ folder.
+Paths default to this repository's content/ folder.
 """
 from __future__ import annotations
 
@@ -23,6 +25,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "cutscene"))
 import cutscene as cst  # noqa: E402  (tools/cutscene/cutscene.py)
+sys.path.insert(0, str(HERE.parent / "maps"))
+import location as loc_tool  # noqa: E402  (tools/maps/location.py: builds the maps quest people stand in)
+import entities  # noqa: E402  (tools/maps/entities.py)
 
 ROOT = cst.ROOT
 CONTENT = cst.CONTENT
@@ -30,7 +35,7 @@ ITEMS = {k: v for k, v in json.loads((HERE / "items.json").read_text(encoding="u
 
 QUEST_FIELDS = {"id", "title", "summary", "note", "order", "map", "requires", "characters", "cutscenes", "stages",
                 "rewards", "voice_dir"}
-CHAR_FIELDS = {"map", "cast", "worker", "display", "model", "stand_in", "note"}
+CHAR_FIELDS = {"map", "cast", "worker", "display", "model", "stand_in", "new", "note"}
 STAGE_FIELDS = {"id", "objective", "complete", "failed", "on", "note"}
 EVENTS = ("talk", "touch", "enter", "leave", "item", "treasure", "cutscene_end", "begin", "when", "near")
 HANDLER_FIELDS = set(EVENTS) | {"lines", "if", "do", "once", "note", "radius"}
@@ -82,9 +87,18 @@ def stage_of(map_name):
     return cst.load_stage(map_name)
 
 
+def is_new(ctx, name):
+    """A new person of the quest's own (a character with "new"): a worker the map build adds, found at run time."""
+    return isinstance(ctx.q.get("characters", {}).get(name, {}).get("new"), dict)
+
+
+def char_map(ctx, name):
+    return ctx.q.get("characters", {}).get(name, {}).get("map") or ctx.q.get("map")
+
+
 def char_worker(ctx, name):
     c = ctx.q.get("characters", {}).get(name)
-    if c is None:
+    if c is None or is_new(ctx, name):
         return None
     if "worker" in c:
         return c["worker"]
@@ -106,6 +120,9 @@ def check_characters(ctx):
         if not m:
             ctx.errors.append(f"{where}: no map (set 'map' on the character or the quest)")
             continue
+        if "new" in c:
+            check_new_person(ctx, name, c, m)
+            continue
         st = stage_of(m)
         if st is None:
             ctx.errors.append(f"{where}: no stage file content/stages/{m}.json; make one in game (F10, Stage tab)")
@@ -120,6 +137,40 @@ def check_characters(ctx):
                                 f"{who or 'their worker'} stands in" + ("" if folder.exists() else f"; content/models/{c['model']}/ does not exist yet"))
         if c.get("stand_in") and not c.get("model"):
             ctx.warnings.append(f"{where}: stand_in without a model: '{c['stand_in']}' plays them as is")
+
+
+def check_new_person(ctx, name, c, m):
+    """A character with "new": a person who is not in the map at all, added to its script by the map build."""
+    where = f"character {name}"
+    p = c["new"]
+    if not isinstance(p, dict):
+        ctx.errors.append(f"{where}: 'new' must be an object (model, pos, yaw, lines, stages, when)"); return
+    for f in ("cast", "worker", "stand_in"):
+        if f in c:
+            ctx.errors.append(f"{where}: a new person has no '{f}' (they are not in the map's own script)")
+    for f in p:
+        if f not in loc_tool.PERSON_FIELDS and not f.startswith("lines_"):
+            ctx.errors.append(f"{where}: new: unknown field '{f}' ({', '.join(sorted(loc_tool.PERSON_FIELDS))}, lines_<language>)")
+    if not (re.fullmatch(r"[a-z]{4}\d{4}", m) or (CONTENT / "maps" / f"{m}.json").exists()):
+        ctx.errors.append(f"{where}: map '{m}' is neither an event name (such as nagi0000) nor a location in content/maps")
+    if (CONTENT / "maps" / f"{m}.json").exists() and cst.load_json(CONTENT / "maps" / f"{m}.json").get("addition"):
+        ctx.errors.append(f"{where}: map '{m}' is an addition: give its source event ('{cst.load_json(CONTENT / 'maps' / f'{m}.json').get('source')}')")
+    try:
+        entities.check([{"kind": "person", "name": name, **{k: v for k, v in p.items() if k not in ("stages", "when", "note")}}], where)
+    except ValueError as e:
+        ctx.errors.append(str(e).replace(f"{where}: entity 0 ({name})", f"{where}: new"))
+    stage_ids = [s.get("id") for s in ctx.q.get("stages", [])]
+    st = p.get("stages")
+    if st is not None and (not isinstance(st, list) or not st):
+        ctx.errors.append(f"{where}: new: stages must be a list of the quest's stage ids (where they are there)")
+    for s in st or []:
+        if s not in stage_ids:
+            ctx.errors.append(f"{where}: new: no stage '{s}' (stages: {', '.join(map(str, stage_ids))})")
+    if "when" in p:
+        conv_cond(ctx, p["when"], f"{where}: new: when")
+    if c.get("model"):
+        ctx.warnings.append(f"{where}: new model '{c['model']}' is not drawn yet (plan workstream A); "
+                            f"they show as model {p.get('model')}, one of the map's people")
 
 
 def resolve_audio(ctx, name, where):
@@ -153,9 +204,13 @@ def build_cutscenes(ctx):
         doc["names"] = {**names, **(doc.get("names") or {})}
         # quest characters played by someone else (a stand-in, a cast entry under another name) get cutscene cast entries
         cast = dict(doc.get("cast") or {})
+        people = dict(doc.get("people") or {})
         st = stage_of(doc.get("map"))
         for n, c in q.get("characters", {}).items():
             if (c.get("map") or q.get("map")) != doc.get("map"):
+                continue
+            if is_new(ctx, n):                 # their worker is known only in game (they ask the mod at set-up)
+                people.setdefault(n, loc_tool.person_id(q["id"], n))
                 continue
             if st and n in st.get("cast", {}) and not c.get("stand_in"):
                 continue
@@ -164,10 +219,13 @@ def build_cutscenes(ctx):
                 cast.setdefault(n, w)
         if cast:
             doc["cast"] = cast
+        if people:
+            doc["people"] = people
         # the quest's people in this map stand still for the scene, so nobody wanders into a shot
         hold = list(doc.get("hold") or [])
         for n, c in q.get("characters", {}).items():
-            if (c.get("map") or q.get("map")) == doc.get("map") and n not in hold and char_worker(ctx, n) not in (None, -1):
+            if (c.get("map") or q.get("map")) == doc.get("map") and n not in hold and (
+                    is_new(ctx, n) or char_worker(ctx, n) not in (None, -1)):
                 hold.append(n)
         if hold:
             doc["hold"] = hold
@@ -318,6 +376,10 @@ def conv_handler(ctx, h, where, stage_ids):
     if e in ("talk", "touch"):
         if h[e] not in ctx.q.get("characters", {}):
             ctx.errors.append(f"{where}: '{h[e]}' is not one of the quest's characters")
+        elif is_new(ctx, h[e]):
+            if "lines" in h and not ctx.q["characters"][h[e]]["new"].get("lines"):
+                ctx.errors.append(f"{where}: 'lines' swaps a person's own lines, and the new person '{h[e]}' has none: "
+                                  f"give them 'lines' in 'new', or use 'do' (a message or cutscene)")
         elif char_worker(ctx, h[e]) is None:
             ctx.errors.append(f"{where}: cannot find '{h[e]}' in their map's stage cast")
     if "lines" in h:
@@ -482,12 +544,54 @@ def build_quest(src):
         **({"note": q["note"]} if q.get("note") else {}),
         **({"order": q["order"]} if "order" in q else {}),
         **({"requires": req} if req else {}),
-        "characters": {n: {k: v for k, v in c.items() if k != "note"} | ({"map": c.get("map") or q.get("map")} if (c.get("map") or q.get("map")) else {})
+        "characters": {n: {k: (built_new(ctx, v, f"character {n}: new: when") if k == "new" else v) for k, v in c.items() if k != "note"}
+                       | ({"map": c.get("map") or q.get("map")} if (c.get("map") or q.get("map")) else {})
                        for n, c in q.get("characters", {}).items()},
         "stages": out_stages,
         "rewards": rewards,
     }
     return built, ctx
+
+
+def built_new(ctx, p, where):
+    """A new person as the game reads them: conditions with item ids, no notes."""
+    if not isinstance(p, dict):
+        return p
+    sub = Ctx(ctx.q)                     # errors were reported by check_new_person already
+    return {k: (conv_cond(sub, v, where) if k == "when" else v) for k, v in p.items() if k != "note"}
+
+
+# ---------------------------------------------------------------- the maps new people stand in (docs/quests.md "New people")
+def person_maps(q):
+    return sorted({c.get("map") or q.get("map") for c in q.get("characters", {}).values() if isinstance(c.get("new"), dict)})
+
+
+def location_for(m):
+    """Where the new people of map m are built: m itself if it is a location (content/maps/<m>.json), else the
+    addition to the game map m; returns (location id, the addition to write if there is none yet, else None)."""
+    if (CONTENT / "maps" / f"{m}.json").exists():
+        return m, None
+    for f in sorted((CONTENT / "maps").glob("*.json")):
+        o = json.loads(f.read_text(encoding="utf-8"))
+        if o.get("addition") and str(o.get("source", "")).lower() == m.lower():
+            return f.stem, None
+    return f"{m}_people", {
+        "display": m, "source": m, "addition": True,
+        "note": f"Made by tools/quest/quest.py: the game map {m} with the new people of the quests who stand in it "
+                f"(docs/quests.md \"New people\"). Other additions (entities, exits, ...) can go here too."}
+
+
+def build_maps(q, ctx):
+    """Builds each location the quest's new people stand in, so their workers are in its script."""
+    for m in person_maps(q):
+        lid, doc = location_for(m)
+        if doc is not None:
+            out = CONTENT / "maps" / f"{lid}.json"
+            out.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+            print(f"wrote {out.relative_to(ROOT)} (an addition to {m}, for the quest's new people)")
+        print(f"Building location {lid} (new people in {m}):")
+        if loc_tool.build(lid) != 0:
+            ctx.errors.append(f"the build of location {lid} failed (above); the new people in {m} are not in the game yet")
 
 
 def outline(q, ctx):
@@ -499,6 +603,11 @@ def outline(q, ctx):
     print("  Characters:")
     for n, c in q.get("characters", {}).items():
         bits = [f"in {c.get('map') or q.get('map')}"]
+        if isinstance(p := c.get("new"), dict):
+            bits.append(f"a new person (model {p.get('model')}) at {p.get('pos')}")
+            if p.get("stages"): bits.append(f"there at stages {', '.join(p['stages'])}")
+            if p.get("when"): bits.append(f"there when {cond_text(p['when'])}")
+            if p.get("lines"): bits.append(f"{len(p['lines'])} line(s) of their own")
         if c.get("stand_in"): bits.append(f"played by {c['stand_in']}")
         elif c.get("cast") and c["cast"] != n: bits.append(f"cast '{c['cast']}'")
         if c.get("model"): bits.append(f"new model {c['model']} (not drawn yet)")
@@ -606,6 +715,7 @@ def main():
         out = qdir / f"{built['id']}.json"
         out.write_text(json.dumps(built, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         print(f"wrote {out.relative_to(ROOT)}")
+        build_maps(src, ctx)
         for cid, cs in ctx.built.items():
             print(f"Cutscene {cid}:")
             cst.print_timeline(cs)

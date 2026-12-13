@@ -69,7 +69,22 @@ public sealed class QuestChar {
     public string? display;                    // name shown over their lines
     public string? model;                      // a new model (content/models/<model>/): not drawn yet, see docs/quests.md
     public string? stand_in;                   // whose body plays them until the new model can be drawn (a cast name)
+    [JsonPropertyName("new")] public QuestPerson? person;   // a new person of the quest's own, added to the map's script
     public string? note;
+}
+
+/// <summary>
+///     A character's "new": a person not in the map at all. The map build (tools/maps/location.py) adds them to the
+///     script of the map's location or addition; their set-up asks the mod (call 0xF003, QuestPeople) whether they
+///     are there, and the mod shows or hides them as the quest moves on. The rest is for the build.
+/// </summary>
+public sealed class QuestPerson {
+    public int model;                          // one of the map's people's models (shown as)
+    public float[]? pos;                       // game units
+    public float yaw;
+    public string[]? lines;                    // their own talk when no quest handler takes it (English)
+    public List<string>? stages;               // there only at these stages of the quest (null: at every stage)
+    public Cond? when;                         // and only while this holds
 }
 
 public sealed class QuestStage {

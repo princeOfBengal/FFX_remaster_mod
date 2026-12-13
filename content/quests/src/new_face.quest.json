@@ -1,0 +1,55 @@
+{
+  "id": "new_face",
+  "title": "A New Face",
+  "summary": "You brought Mira, a traveller resting at the Calm Lands travel agency, a Potion. She thanked you with a Phoenix Down and went on her way.",
+  "note": "B4 test quest for new people (docs/quests.md \"New people\"): Mira is not in the game's map at all. The map build adds her to the script of nagi0000's addition (calm_gate) as a person of her own, there while the quest is at 'ask' or 'fetch'; she leaves once it is done.",
+  "order": 20,
+  "map": "nagi0000",
+  "characters": {
+    "mira": {
+      "display": "Mira",
+      "new": {
+        "model": 8280,
+        "pos": [-660.0, 39.026, -82.0],
+        "yaw": 1.2192,
+        "lines": ["{LF}The Calm Lands go on for ever, don't they?"],
+        "stages": ["ask", "fetch"],
+        "note": "Where calm_people's merchant stands, facing entrance 4 (the agency). Model 8280: the woman in blue the map's worker 13 uses."
+      }
+    }
+  },
+  "cutscenes": {
+    "ask": {
+      "note": "Mira asks Tidus for a Potion.",
+      "names": { "tidus": "Tidus" },
+      "beats": [
+        { "do": [
+            { "actor": "mira", "face": "tidus" },
+            { "actor": "tidus", "face": "mira" },
+            { "shot": "medium", "on": "mira", "angle": 20, "frames": 1 }
+          ] },
+        { "hold": 10 },
+        { "say": "mira", "line": "Oh, a guardian! Sorry to bother you...{LF}I twisted my ankle on the way here.", "look_at": "tidus" },
+        { "say": "mira", "line": "Could you spare a Potion?{LF}The agency's counter is sold out.", "shot": "close", "angle": -15 },
+        { "do": [ { "actor": "mira", "look_at": "none" }, { "reset": true } ] }
+      ]
+    }
+  },
+  "stages": [
+    { "id": "ask",
+      "on": [
+        { "talk": "mira", "do": [ { "cutscene": "ask" }, { "goto": "fetch" } ] }
+      ] },
+    { "id": "fetch", "objective": "Bring Mira a Potion at the Calm Lands travel agency.",
+      "on": [
+        { "talk": "mira", "if": { "has": "Potion" },
+          "do": [ { "take": "Potion" },
+                  { "message": "Thank you! That's much better.{LF}I'll be on my way now. Take this.", "speaker": "mira" },
+                  { "goto": "done" } ] },
+        { "talk": "mira", "if": { "lacks": "Potion" },
+          "do": [ { "message": "No Potion yet? The shops in the plains{LF}might have some.", "speaker": "mira" } ] }
+      ] },
+    { "id": "done", "complete": true }
+  ],
+  "rewards": [ { "give": "Phoenix Down" } ]
+}

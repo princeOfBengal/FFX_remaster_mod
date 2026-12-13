@@ -1394,7 +1394,8 @@ from a neighbouring map, a `warp` to the event's name, an exit into the "plain r
 ```
 
 An exit in its `entities.json` with `"target": "<location id>"` (docs above, "Exits into mod locations") then leads
-from the game's world into that location.
+from the game's world into that location. Quests' new people (docs/quests.md "New people") go into the addition of
+their map too, beside its own entities; `quest.py` makes one (`<event>_people.json`) for a map that has none.
 
 - **It is the game map.** Quests, stages and cutscenes see the event's name (`nagi0000`), not the addition's id, and a
   save made there is an ordinary save of the room (the mod's save block records no location). Without the mod the

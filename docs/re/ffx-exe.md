@@ -521,6 +521,10 @@ addresses below are VAs; the module offset is VA − 0x400000.
 ## Actors from C# (B4 NPC spawner experiment) [decomp]
 
 Built in `Npcs` (ffxo.core, quest command `spawn <model hex> [x y z]`). **Works (2026-12-05), as a figure without a script.**
+Quests now get people with scripts another way: new workers added to the map's script at build time, which ask the
+mod whether they are there (call 0xF003; docs/quests.md "New people"). The game's own hide/show for a person, used
+there, is `disableFieldInteraction` 0 and 1, `0x500F(1)` (collision off), `0x5008(1)` (hidden), and the reverse
+(the pattern in about 1,500 places across the game's scripts).
 `spawn 202E` in nagi0000 made an actor (actor slot 28, chr 0x202E, with a mesh instance), but it stood at y = 0.0
 instead of the y = 36.8 it was given, under the floor and out of sight.
 - **Why it sank [decomp]:** every frame the actor pass (after `FUN_00835bb0`/`FUN_00835d30`) treats an actor in floor

@@ -21,6 +21,9 @@ letters), so a box is never empty.
 kind "person": a person who stands, turns to the player when talked to, says the lines and turns back. The model must
 be one a person of the source event uses: its motion group, turning motions and the map's shared set-up subroutine are
 taken from that person's set-up (read from the game's file at build time, so nothing of the game's is stored here).
+Quest people (a quest character with "new", docs/quests.md "New people") are persons too, made by location.py from
+the quest files with a "present_key": their set-up ends by asking the mod (call 0xF003) whether they are there now,
+and hides them if not.
 
 kind "exit": a line on the floor that takes the player to another map when they walk over it, as the game's exits do
 (a kind-2 edge trigger: its set-up places the edge, crossing it fades out and calls 0x0011 with the room and entrance).
@@ -126,10 +129,14 @@ def people_models(ev: ebp.Event) -> dict[int, Model]:
 
 def load(path: Path) -> list[dict]:
     data = json.loads(path.read_text(encoding="utf-8"))
-    ents = data.get("entities", [])
+    return check(data.get("entities", []), path.name)
+
+
+def check(ents: list[dict], label: str) -> list[dict]:
+    """Raises ValueError for an entity that cannot be built; returns the list."""
     names = set()
     for n, e in enumerate(ents):
-        where = f"{path.name}: entity {n} ({e.get('name', '?')})"
+        where = f"{label}: entity {n} ({e.get('name', '?')})"
         if e.get("kind") not in KINDS:
             raise ValueError(f"{where}: kind must be one of {sorted(KINDS)}")
         def point(key: str) -> None:
@@ -139,6 +146,8 @@ def load(path: Path) -> list[dict]:
             point("pos")
             if not isinstance(e.get("model"), int):
                 raise ValueError(f"{where}: model must be a number")
+            if not isinstance(e.get("yaw", 0.0), (int, float)):
+                raise ValueError(f"{where}: yaw must be a number")
             if not isinstance(e.get("lines", []), list) or not all(isinstance(s, str) for s in e.get("lines", [])):
                 raise ValueError(f"{where}: lines must be a list of strings")
             for key in [k for k in e if k.startswith("lines_")]:
@@ -257,6 +266,27 @@ def say(line: int, label: str) -> str:
 """
 
 
+PERSON_PRESENT = 0xF003   # the mod's call: 1 if the quest person with this key is there now (src/ffxo.core/quest_people.cs)
+
+
+def absent(key: int) -> str:
+    """End of a quest person's set-up: ask the mod whether they are there now; if not, hide them as the game's people
+    leave a scene (talk and touch off, no collision, hidden). The mod shows or hides them later as the quest moves on."""
+    return f"""    pushi {key}
+    call 0x{PERSON_PRESENT:04x}
+    popxcjmp present
+    pushii 0
+    callpopa disableFieldInteraction
+    pushii 1
+    callpopa disableFieldInteraction
+    pushii 1
+    callpopa 0x500f
+    pushii 1
+    callpopa 0x5008
+present:
+"""
+
+
 def person(e: dict, m: Model, first_line: int) -> str:
     """The listing of a new kind-1 worker for a person entity; its lines are numbered from first_line."""
     x, y, z = e["pos"]
@@ -265,6 +295,7 @@ def person(e: dict, m: Model, first_line: int) -> str:
     jsr {m.setup}
 """ if m.setup is not None else ""
     turns = "".join(f"    pushi {t}\n" for t in m.turn_motions)
+    tail = absent(e["present_key"]) if "present_key" in e else ""
     out = f"""worker new kind 1    ; entity "{e.get('name', '')}": person, model {m.model} (as the game's worker {m.worker})
 function 0
 {setup}    pushii -1
@@ -296,7 +327,7 @@ function 0
     callpopa enableFieldInteraction
     pushii 1
     callpopa enableFieldInteraction
-    ret
+{tail}    ret
 function 1
     callpopa halt
 function 2

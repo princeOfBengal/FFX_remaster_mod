@@ -15,9 +15,11 @@ From the user's message. Ask only for what is missing and cannot be defaulted, i
 
 1. **Where:** the maps (event names, e.g. `nagi0000`). For a place name, find the stage file whose note matches
    (`python tools/quest/quest.py maps`). A map without a stage file needs one made in game first (F10, Stage tab).
-2. **Who:** every character, where they stand, their display name. Each must be in the map's stage cast, or stand in
-   for someone who is (`stand_in`). Say if the description needs someone the map does not have (new NPCs need the
-   NPC spawner, not built yet).
+2. **Who:** every character, where they stand, their display name. Each is in the map's stage cast, stands in for
+   someone who is (`stand_in`), or is a **new person** the map does not have (`"new"`, docs/quests.md "New people"):
+   a place (`pos` in game units, `yaw`), a look (one of the map's people's models:
+   `python tools/maps/entities.py models <event>`), and the stages at which they are there. Ask for the place if the
+   creator gave none in words you can map to a stage mark (a mark's position works as `pos`).
 3. **What the player does,** step by step: this becomes the stages. Each step needs a way to notice it is done (talk,
    reach a place, get an item, win a fight, a condition).
 4. **The story and dialogue** of each scene, and how it plays (camera, movement, feelings, choices).
@@ -61,7 +63,8 @@ From the user's message. Ask only for what is missing and cannot be defaulted, i
 6. Write `content/quests/src/<id>.quest.json`, then build:
    `python tools/quest/quest.py build content/quests/src/<id>.quest.json`
    It writes the quest and its cutscenes, prints the quest as an outline and every cutscene's timeline, and lists
-   errors, warnings and the audio files still needed. Fix every error and every warning that is not deliberate;
+   errors, warnings and the audio files still needed. With new people it also builds the map they stand in (making
+   `content/maps/<event>_people.json` if the game map has no addition yet); run it from the repo's `.venv`. Fix every error and every warning that is not deliberate;
    rebuild until clean.
 7. Read the outline and timelines against the description: every step is a stage, every scene and line appears in
    order, every choice leads where it should, the quest can always be finished (no stage without a way on), rewards
@@ -72,8 +75,8 @@ From the user's message. Ask only for what is missing and cannot be defaulted, i
    - what the creator still has to supply: the audio files list from the build, model folders
      (`content/models/<name>/`) and that new models are not drawn yet (stand-ins play them), the boss stand-in fight
      to confirm;
-   - anything approximated or left out and why (missing marks or cast, new NPCs, key items, effects the director
-     cannot do yet);
+   - anything approximated or left out and why (missing marks or cast, a new person's look borrowed from the map's
+     people, key items, effects the director cannot do yet);
    - how to test it: Debug deploy, load a save in the map, then the steps (talk to X, walk to Y) or commands in
      `fahrenheit/ffxo_quest.cmd`: `quests`, `talk <character>`, `stage <id> <stage>`, `reset <id>`, `fight <boss>`; the quest log is
      the main menu's "Quests" entry.

@@ -20,6 +20,8 @@ namespace FFXO.Core;
 ///       (<see cref="MapDef.key"/>), or as the plain room if 0. An exit calls it before 0x0011(room, entrance).</description></item>
 ///       <item><term>0xF002(key)</term><description>1 if the airship's NavMap lists the location with that key now
 ///       (its <see cref="AirshipDef.listed"/>: "always", or a mod save value that is not 0); tools/maps/airship.py.</description></item>
+///       <item><term>0xF003(key)</term><description>From a new quest person's set-up: the mod learns their worker,
+///       and the call returns 1 if they are there now (<see cref="QuestPeople"/>); tools/maps/entities.py absent.</description></item>
 ///     </list>
 /// </summary>
 public static unsafe partial class Maps {
@@ -31,7 +33,8 @@ public static unsafe partial class Maps {
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int d_reti(nint work, nint storage, nint stack);
     private static d_register? _h_register, _n_register;
     // kept alive: the game holds pointers to them
-    private static readonly d_reti _call_chest_opened = chest_opened, _call_go_to = go_to, _call_listed = airship_listed;
+    private static readonly d_reti _call_chest_opened = chest_opened, _call_go_to = go_to, _call_listed = airship_listed,
+                                   _call_person = person_present;
     private static nint _table;                                      // our group's table: 0x1000 entries of 16 bytes
 
     internal static bool install_calls(FhModule owner) {
@@ -39,6 +42,7 @@ public static unsafe partial class Maps {
         set_reti(0x000, _call_chest_opened);
         set_reti(0x001, _call_go_to);
         set_reti(0x002, _call_listed);
+        set_reti(0x003, _call_person);
         _h_register = h_register;
         bool ok = new FhCallHandle<d_register>(new FhCallLocation(REGISTER_GROUP, 0)).hook(owner, _h_register);
         FhUtil.ptr_at<nint>(GROUP_TABLES)[CALL_GROUP] = _table;      // in case the game registered its groups already
@@ -98,5 +102,12 @@ public static unsafe partial class Maps {
             return yes ? 1 : 0;
         }
         catch (Exception e) { log?.Invoke($"Maps: NavMap call: {e.Message}"); return 0; }
+    }
+
+    /// <summary>Call 0xF003(key) from a new quest person's set-up: 1 if they are there now (QuestPeople).</summary>
+    private static int person_present(nint work, nint storage, nint stack) {
+        int key = pop_int(stack);
+        try { return QuestPeople.asked(Atel.worker_index(work), key); }
+        catch (Exception e) { log?.Invoke($"Maps: quest person call: {e.Message}"); return 0; }
     }
 }

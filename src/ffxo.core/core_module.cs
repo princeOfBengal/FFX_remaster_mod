@@ -49,6 +49,7 @@ public sealed unsafe class CoreModule : FhModule {
         Poses.log = msg => _logger.Info(msg);
         Walkmesh.log = msg => _logger.Info(msg);
         Npcs.log = msg => _logger.Info(msg);
+        QuestPeople.log = msg => _logger.Info(msg);
         Maps.log = msg => _logger.Info(msg);
         Maps.dir = Path.Combine(mod_context.Paths.ResourcesDir.FullName, "maps");
         _logger.Info($"Map hooks {(Maps.install(this) ? "installed" : "FAILED")}");

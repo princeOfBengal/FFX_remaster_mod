@@ -85,6 +85,7 @@ editor (or move a cutscene out of the quest into `content/cutscenes/src` and ref
 | `display` | The name shown over their lines (in quest cutscenes and messages) |
 | `model` | A new model, `content/models/<model>/`, supplied by the creator |
 | `stand_in` | Who plays them until new models can be drawn (a cast name in their map) |
+| `new` | A new person of the quest's own, not in the map at all (below, "New people") |
 
 Quest characters can be used by name in the quest's cutscenes (`say`, `actor`, `on`, `with`, places). A character
 played by a stand-in is added to those cutscenes' cast automatically.
@@ -92,9 +93,63 @@ played by a stand-in is added to those cutscenes' cast automatically.
 **New models are not drawn yet.** Drawing new character models needs the renderer work (plan workstream A). Until then
 a character with a `model` is played by their `stand_in`, and the build lists the model folders it expects.
 
-**New NPCs** (people not in the map at all) need the NPC spawner (plan B4), which is only an untested experiment yet: for now every
-character must be someone already in the map (or stand in for one). Add the person to the map's stage file first
-(F10, Stage tab, "cast from nearby actors").
+### New people
+
+A character with `"new"` is someone the map does not have at all. The quest build adds them to the map's script as a
+person of their own (plan B4), so the game treats them as it does the map's people: they block the way, turn to the
+player, and the quest's talk handlers and cutscenes direct them like anyone in the stage cast.
+
+```jsonc
+"mira": {
+  "display": "Mira",
+  "new": {
+    "model": 8280,                          // one of the map's people's models (entities.py models <event>)
+    "pos": [-660.0, 39.026, -82.0],         // game units, as `where` prints them
+    "yaw": 1.2192,                          // radians; yaw a faces (cos a, 0, sin a)
+    "lines": ["{LF}The Calm Lands go on for ever, don't they?"],   // optional: their talk when no handler takes it
+    "stages": ["ask", "fetch"],             // optional: there only at these stages (default: always)
+    "when": { "story_gte": 2400 }           // optional: and only while this holds
+  }
+}
+```
+
+| `new` field | Meaning |
+|---|---|
+| `model` | How they look: a model one of the map's people uses (until new models can be drawn) |
+| `pos`, `yaw` | Where they stand and face (place them in Blender as an entity person and copy the numbers, or use `where 0` beside the spot) |
+| `lines`, `lines_<lang>` | Their own talk, one message box per line, as an entity person's (docs/maps.md "Entities from Blender"). Needed for a swap-mode (`lines`) talk handler |
+| `stages` | The quest's stages at which they are there |
+| `when` | A condition (as in handlers) that must also hold |
+
+- **The build.** `quest.py build` writes the quest, then builds the location their map's people go in: the map itself
+  if it is a mod location, else the addition to the game map (docs/maps.md "Additions to game maps"), which it makes
+  (`content/maps/<event>_people.json`) if the map has none. A map's people from every quest and the location's own
+  entities all go in. After moving a person to another map, also build the old map's location
+  (`python tools/maps/location.py build --all` builds every one).
+- **There or not.** Their set-up asks the mod (call 0xF003) whether they are there; if not, they are hidden as the
+  game's own people leave a scene (no talk, no collision, not drawn). When the quest moves on, the mod shows or hides
+  them within half a second, but only once no quest actions, cutscene or talk are running, so nobody vanishes
+  mid-conversation. Code: [src/ffxo.core/quest_people.cs](../src/ffxo.core/quest_people.cs).
+- **Their worker** depends on the map's other additions, so the mod learns it in game (when they ask) instead of the
+  quest naming it. Cutscenes list them under `"people"` (written by the build); the `people` test command lists the
+  ones in the current scene.
+- **Limits.** The model must be one the map's people already use. They stand still (no walk route of their own yet).
+
+The older NPC spawner experiment (`spawn`, a figure owned by no script) stays as a test command; new people replace it
+for quests.
+
+**Tried in game 2026-12-12: works** (save 87, nothing saved). Test quest `new_face`: Mira, a new person (model 8280)
+beside the agency in `nagi0000`, built into `calm_gate` (the map's addition, beside its gate) as worker 72.
+- Loading the save: "scene 223 set up with the additions of calm_gate", then "new_face.mira is worker 72, there
+  (stage ask)"; `where 72` gives chr 8280 at (−660.0, 39.0, −82.0), and she stands there on screen.
+- `talk mira`: the quest's cutscene directs her (she turns to Tidus, a medium shot on her, her two lines with
+  "Mira" over them); the quest moves to `fetch` and she stays.
+- Walking Tidus up to her and pressing the action button: the game dispatches the talk to worker 72, the quest takes
+  it over (a Potion taken, her thanks), the quest completes (a Phoenix Down), and **once the message closes she
+  leaves** ("leaves (stage done)"). Tidus then walks through where she stood, and the action button there finds nobody.
+- `warp nagi0000 4` with the quest done: "is worker 72, not there (stage done)"; nobody stands there.
+- `stage new_face fetch`: she comes back within half a second, and a button press talks to her again. `reset
+  new_face` brings her back for stage `ask`.
 
 ### Stages and handlers
 
@@ -237,6 +292,7 @@ With a Debug deploy and a save in the quest's map, write commands to `fahrenheit
 | `maps` | Lists the mod locations and the current one |
 | `warp <place> [entrance]` | Goes to a mod location or a map |
 | `spawn <model hex> [x y z]`, `despawn` | The NPC spawner experiment (works: a figure with no script of its own, beside the party leader or at x y z; docs/re/ffx-exe.md) |
+| `people` | The new quest people of this scene: their workers and whether they are there |
 
 The inspector (F9) "Quests" section shows each quest's stage and handlers, with Reset and Next stage buttons. Quest
 files are reloaded when they change. The quest log is the "Quests" entry of the main menu.
