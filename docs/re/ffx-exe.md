@@ -42,6 +42,8 @@ probes in `ffxo.core` ([pose_probe.cs](../../src/ffxo.core/pose_probe.cs), trigg
   - The scan used to stop at the next model object, so Tidus had no pose after that load. Loading save 91 laid memory out differently, and there it worked.
   - Now instances past the actor's own block are taken only when their world matrix stands where the actor stands. The fallbacks (last match, moved root joint, first) consider only the actor's own block.
   - A scan that finds no valid instance (one made during a load) is repeated, at most twice a second.
+  - **The model object links its own instances** (found 2026-12-13): model object `+0` = instance count, `+4` → an array of `PMeshInstance` pointers. On all 28 actors of the Calm Lands (save 91) the first entry stood where its actor stands. The scan had picked a 99-joint instance for Tidus there. `GameAddrs.linked_instance` now reads this link first, and the scan is only the fallback.
+- **A mesh's segments and their D3D buffers** (found 2026-12-13 on Tidus, by searching memory for the index buffers his draws bind): PMesh `+0` = segment count (bit-31 flag), `+4` → 0x6C-byte segment records. In each record, `+0x38` = index count (8790 for segment 0, as drawn), `+0x48` = the segment's `ID3D11Buffer*` index buffer, and `+0x4C` = another D3D object (likely the vertex buffer). `GameAddrs.mesh_index_buffers` reads them.
 - **`m_currentPose` holds local joint matrices** in the file's convention (column-major, translation in elements 12–14). Joint 0 is the identity; joint 1 carries the actor's placement in the scene, in game units, Y down. Over 30 frames the joints move a little (0.01–0.014 units: idle animation). During this cutscene the actor's own `chr_pos_vec` stays (0,0,0); the placement comes from the pose.
 - World joint matrices: `world[j] = local[j] * world[parent[j]]` (row-vector form), with parents from `PMesh.m_matrixParents`. Implemented in `Skeleton.world_pose`.
 - Every loaded mesh also has the file's own `PMeshInstance` 0x174 bytes after it, always at the default pose. It is a template, not what is drawn.
@@ -145,10 +147,47 @@ Our own geometry drawn inside the game's scene pass, hidden by whatever is neare
   - It is drawn in battle and in the campfire opening.
   - The credits text and UI draw over it, as they should.
   - No damage to the game's own drawing was seen.
-- **Test object:** on by default in Debug builds. `testmesh on|off|here|follow` in `fahrenheit/ffxo_quest.cmd` controls it.
+- **Test object:** off by default since A3. `testmesh on|off|here|follow` in `fahrenheit/ffxo_quest.cmd` controls it.
 - **Gaps:**
   - Cutscene close-ups are untested; their draws may not pass the camera filter.
   - After some loads, `GameAddrs.actor_mesh_instance` found no mesh instance for Tidus, because his instance lay in the next actor's block. This is fixed (see "actor + 0x830" above), and the box is again placed from his pose (checked with the Calm Lands autosave, 2026-12-13). If a pose still can't be read, the box falls back to his actor position plus half his height (9 units).
+
+### Skinned replacement (plan A3)
+Tidus's own draws are skipped, and our model is drawn in their place, skinned from the game's live pose.
+- **Model file (`.fxm`)**, built by [tools/render/fxm.py](../../tools/render/fxm.py) from a spec in `content/models/render/*.json` into `content/models/render/build/` (gitignored: it is made from game data). The csproj copies both into the mod's `resources/models/`.
+  - The spec names the actor (`"chr": 1`), the source model (`c001`) and flat colours per part (segment lists), until A4 brings textures.
+  - Layout, little-endian:
+    - header `FXM1`, version 1, joints, vertices, indices, submeshes, 0, 0 (32 bytes);
+    - per joint: name[32], parent (i32), inverse bind (16 floats, column-major, so read straight into `Matrix4x4` it is the row-vector form);
+    - per submesh: first index, index count, source segment, colour RGBA (28 bytes);
+    - vertices of 56 bytes: position, normal, UV, 4 joint indices (u16, hierarchy order), 4 weights;
+    - u32 indices.
+  - Weightless vertices go to the segment's first palette joint, and rigid segments to their matrix. `fxm.py build` checks that the bind pose moves no vertex more than 1e-3 units.
+- **Native:** `ffxo_render_load_model(path)` registers a file (loaded at first draw into immutable buffers). `ffxo_render_draw_skinned(ctx, clip_from_game, id, bones, count)` draws it.
+  - Skinning runs on the GPU from a 256-matrix cbuffer at b1 (`row_major`, row-vector form): `skin[j] = inverse_bind[j] · world[j]`, where `world` is `Skeleton.game_pose` in game space.
+  - It saves and restores VS constant buffer slots 0–1 as well as the A2 state.
+- **Which draws are Tidus's** ([gpu_camera_hook.cs](../../src/ffxo.core/gpu_camera_hook.cs), [render_hook.cs](../../src/ffxo.core/render_hook.cs)): `ID3D11DeviceContext::DrawIndexed` (vtable 12) is hooked.
+  - **The game uploads a batch of character constant buffers and only then draws.** Each draw binds its buffer at VS slot 0, so the last upload says nothing about the next draw. Measured: the buffer bound at a draw was almost never the one uploaded last.
+  - So each character-sized upload (4 KB or more) records what that buffer now holds: a scene pass (perspective projection, upright world), placed or with the cutscene bare flip. Shadow passes (orthographic) and anything else are not recorded.
+  - At a draw, the buffer bound at VS slot 0 is looked up (`VSGetConstantBuffers`). If it holds a scene pass and the bound index buffer is one of the replaced actor's segment buffers (read from his mesh every update), the draw is skipped.
+  - This works the same in the field, in battle and in cutscenes, where the world matrix has no placement. Shadow passes bind the same index buffers but are not recorded, so the game's shadow of Tidus stays.
+  - Our model is drawn at the first skipped draw of each frame. If no pose can be read, nothing is skipped that frame.
+  - A re-entrancy flag lets our own native draws through the hook.
+- **Dead ends:**
+  - Matching the placed world translation to the actor's position: it hid other things drawn after his upload, and it can't see cutscenes.
+  - Matching the cutscene bone palette against our skin matrices: never closer than ~11 units.
+  - Learning index ranges from placed draws: no use in a room that is only a cutscene.
+- **Verified live (2026-12-13):** exactly 13 draws hidden per frame (his 13 segments), with no pose failures.
+  - Calm Lands field, standing, walking and running: our model in every frame, the game's Tidus never shown.
+  - Battle: stance, attacks and the victory pose. His sword is a separate model the game still draws, and it follows our model's hand.
+  - The campfire opening (a cutscene with the bare flip): our model sits in his place in the seated pose.
+- **Gaps:**
+  - The pose is read on the render thread at draw time from the live instance. When the game thread has already posed the next frame, our model is a frame ahead of the game's shadow.
+  - Two instances sharing one mesh (two copies of Tidus) would both be hidden, with only one drawn.
+  - Draws whose world matrix fails the upright filter (a tilted placement) are not hidden.
+  - Untested: other cutscene styles, swimming, and other outfits (another mesh, so not replaced).
+  - The flat colours are lit with a fixed light (A4).
+- `replace on|off` in `fahrenheit/ffxo_quest.cmd`; on by default in Debug builds. The log shows "Replacement: …" every 20 seconds.
 
 ### RenderDoc with Fahrenheit
 - Launch: `x86

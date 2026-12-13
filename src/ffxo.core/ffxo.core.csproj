@@ -29,6 +29,10 @@
              (not in git): content/models/build/<archive path> -> efl/x/<archive path>, where Fahrenheit's file loader
              gives them to the game in place of its own -->
         <None Include="..\..\content\models\build\**\*" Link="efl\x\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+        <!-- our own models for the sidecar renderer (plan A3): specs content/models/render/*.json and the .fxm files
+             tools/render/fxm.py builds from them (not in git) -> resources/models/ -->
+        <None Include="..\..\content\models\render\*.json" Link="resources\models\%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
+        <None Include="..\..\content\models\render\build\*.fxm" Link="resources\models\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         <!-- our own drawing in the game's frame (plan 5.2, A2): the native ffxo_render.dll, built by scripts/deploy.ps1
              (Visual Studio's MSBuild) into src/native/ffxo_render/bin/<Configuration>/; loaded by RenderHook -->
         <None Include="..\native\ffxo_render\bin\$(Configuration)\ffxo_render.dll" Link="ffxo_render.dll" CopyToOutputDirectory="PreserveNewest"

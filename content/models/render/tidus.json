@@ -1,0 +1,11 @@
+{
+  "note": "Plan A3: Tidus's draws hidden and replaced by our own skinned model, posed from the game's skeleton each frame. Geometry is the game's c001 for now (flat colours, no textures until A4). Build: tools/render/fxm.py build.",
+  "chr": 1,
+  "source": "c001",
+  "parts": [
+    {"name": "hair", "segments": [0, 1, 2, 3], "colour": [0.86, 0.72, 0.38]},
+    {"name": "face", "segments": [9], "colour": [0.93, 0.74, 0.62]},
+    {"name": "accents", "segments": [4], "colour": [0.80, 0.78, 0.70]},
+    {"name": "outfit", "colour": [0.45, 0.52, 0.66]}
+  ]
+}

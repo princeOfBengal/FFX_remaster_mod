@@ -58,7 +58,7 @@ public sealed unsafe class CoreModule : FhModule {
         _logger.Info($"Map hooks {(Maps.install(this) ? "installed" : "FAILED")}");
         Cutscenes.init(mod_context.Paths.ResourcesDir.FullName);
         bool render = RenderHook.load(mod_context.Paths.ResourcesDir.Parent?.FullName ?? ".");
-        _logger.Info($"ffxo_render: {RenderHook.load_note}{(render ? $", test mesh {(RenderHook.enabled ? "on" : "off")}" : "")}");
+        _logger.Info($"ffxo_render: {RenderHook.load_note}{(render ? $", test mesh {(RenderHook.enabled ? "on" : "off")}, replacement {(RenderHook.replace ? "on" : "off")}" : "")}");
         _logger.Info($"ATEL trace: {AtelTrace.install(this)} of {AtelTrace.IDS.Length} calls hooked (on; 'trace off' / 'trace all')");
         FhApi.Events.Common.GameLoop.PostUpdate  .subscribe(on_post_update);
         // debug: while the game is paused (no updates), the trigger file is handled on this timer thread instead
@@ -130,7 +130,9 @@ public sealed unsafe class CoreModule : FhModule {
             try { foreach (var line in RenderHook.lookup_report()) _logger.Info($"Tidus lookup: {line}"); }
             catch (Exception e) { _logger.Info($"Tidus lookup failed: {e.Message}"); }
         }
-        if (_frame_count % 600 == 300 && RenderHook.enabled) {
+        if (_frame_count % 600 == 300 && RenderHook.replace)
+            _logger.Info($"Replacement: {RenderHook.replacement_status()}; in battle {Triggers.in_battle}; ffxo_render: {RenderHook.status}");
+        if (_frame_count % 600 == 300 && (RenderHook.enabled || RenderHook.replace)) {
             string sizes;
             lock (GpuCameraHook.sizes_seen) sizes = string.Join(", ", GpuCameraHook.sizes_seen.OrderByDescending(kv => kv.Value).Take(6).Select(kv => $"{kv.Key} B x{kv.Value}"));
             _logger.Info($"Camera buffers: seen {GpuCameraHook.seen}, accepted {GpuCameraHook.accepted} ({GpuCameraHook.accepted_bare_flip} with the bare flip), rejected projection {GpuCameraHook.rejected_projection}, " +
@@ -158,6 +160,7 @@ public sealed unsafe class CoreModule : FhModule {
             _last_room_id = save->current_room_id;
             _last_scenes = Maps.scenes;
             GameAddrs.clear_model_cache();
+            RenderHook.on_room_change();
             _actor_log_at_frame = _frame_count + 60;
         }
         if (_frame_count == _actor_log_at_frame) { log_actors(); probe_poses(); }

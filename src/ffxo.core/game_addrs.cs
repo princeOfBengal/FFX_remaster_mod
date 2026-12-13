@@ -69,6 +69,9 @@ public static unsafe class GameAddrs {
     public static nint actor_mesh_instance(Actor* a) {
         nint model = Mem.ptr_at((nint)a + ACTOR_MODEL);
         if (!Mem.readable(model, 0x10)) return 0;
+        // The game's own link (found 2026-12-13): model object +0 = instance count, +4 -> array of PMeshInstance
+        // pointers. Checked on all 28 actors of the Calm Lands: each first entry stands where its actor stands.
+        if (linked_instance(model) is nint linked) return linked;
         // A scan made while the model is still being built (during a load) finds nothing; caching that kept the actor
         // without a pose until the next room change (A2, Calm Lands). So scan again, at most twice a second, while no
         // cached offset holds a valid instance.
@@ -110,6 +113,35 @@ public static unsafe class GameAddrs {
             if (dx * dx + dy * dy + dz * dz > 0.25f) return inst;
         }
         return first;
+    }
+
+    /// <summary>
+    ///     The D3D11 index buffers of a mesh instance's segments (found 2026-12-13 on Tidus): PMesh (instance +0)
+    ///     +0 = segment count (bit 31 flag), +4 -> 0x6C-byte segment records, the index buffer at record +0x48 (index
+    ///     count at +0x38). Empty if unreadable.
+    /// </summary>
+    public static nint[] mesh_index_buffers(nint inst) {
+        if (inst == 0 || !Mem.readable(inst, 4)) return [];
+        nint mesh = Mem.ptr_at(inst);
+        if (!Mem.readable(mesh, 8)) return [];
+        int n = array_count(mesh);
+        nint recs = Mem.ptr_at(mesh + 4);
+        if (n <= 0 || n > 256 || !Mem.readable(recs, n * 0x6C)) return [];
+        var ibs = new nint[n];
+        for (int k = 0; k < n; k++) ibs[k] = Mem.ptr_at(recs + k * 0x6C + 0x48);
+        return ibs;
+    }
+
+    /// <summary>The first valid instance in the model object's own list (+0 count, +4 pointer array), if any.</summary>
+    public static nint? linked_instance(nint model) {
+        int n = *(int*)model;
+        nint arr = Mem.ptr_at(model + 4);
+        if (n < 1 || n > 16 || (arr & 3) != 0 || !Mem.readable(arr, n * 4)) return null;
+        for (int k = 0; k < n; k++) {
+            nint inst = Mem.ptr_at(arr + k * 4);
+            if (is_mesh_instance(inst, out _, out int joints, out _) && joints >= 2) return inst;
+        }
+        return null;
     }
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<nint, int> _matched = new();   // model object -> offset

@@ -239,6 +239,11 @@ These are art targets and performance guides, not limits imposed by the 32-bit p
      - Not yet checked: cutscene close-ups, whose draws may use another constant layout so no camera is taken.
      - Fixed along the way: after some loads the mesh-instance lookup found no model for Tidus (his instance lay in the next actor's memory block). A3 depends on that lookup.
 3. **A3 Skinned replacement:** Tidus's original draw hidden, our skinned model following game animation in every context.
+   - *Status:* built (`tools/render/fxm.py`, `content/models/render/`, `ffxo_render_draw_skinned`, a `DrawIndexed` hook); see docs/re/ffx-exe.md, "Skinned replacement".
+     - A runtime model file (`.fxm`, made from `c001` for now, flat colours per part) is skinned on the GPU from Tidus's live pose.
+     - His draws are found by the index buffers of his mesh's segments, combined with the scene-pass constants bound at each draw. They are skipped, and our model is drawn in their place. Shadow passes are kept.
+     - In game (2026-12-13): replaced in the Calm Lands field (standing, walking, running), in battle (stance, attacks, victory pose) and in the campfire opening (a cutscene). 13 draws hidden per frame, no pose failures.
+     - Not yet checked: other cutscenes, swimming. Known: our model can be a frame ahead of the game's shadow.
 4. **A4 Shading:** skin, eyes, hair; lighting matched per map.
 5. **A5 Physics:** hair and cloth chains with collisions; reset on cuts.
 6. **A6 Faces:** facial retarget plus blinking and look-at.

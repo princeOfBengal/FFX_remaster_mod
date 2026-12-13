@@ -1,4 +1,4 @@
-// ffxo_render: the FFX Overhaul's own drawing inside the game's frame (plan section 5.2, milestone A2).
+// ffxo_render: the FFX Overhaul's own drawing inside the game's frame (plan section 5.2, milestones A2 and A3).
 //
 // A2 draws debug objects (lit boxes) into the game's scene pass: ffxo.core calls ffxo_render_draw from its hook on
 // ID3D11DeviceContext::UpdateSubresource when the game uploads a character draw's constants, so the game's scene
@@ -6,11 +6,17 @@
 // depth buffer, with the depth function the game is using, so scenery and characters drawn before or after them
 // hide them where they are nearer. Every piece of pipeline state touched is saved first and put back after, so the
 // game's next draw sees its own state.
+//
+// A3 draws our own character models (.fxm, tools/render/fxm.py) skinned on the GPU: ffxo.core hides the game's draws
+// of the replaced actor and calls ffxo_render_draw_skinned in place of the first of them, with one skinning matrix
+// per joint (inverse bind x the joint's world matrix from the game's live pose, game space).
 
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include <vector>
 
 #pragma comment(lib, "d3dcompiler.lib")   // d3dcompiler_47.dll, part of Windows
 
@@ -47,13 +53,60 @@ float4 ps(VO i) : SV_Target {
 }
 )";
 
+// Our skinned models: the vertex is the .fxm one (56 bytes). bones[j] = inverse bind x world, row-vector form.
+const char* SKINNED_SHADER = R"(
+cbuffer C : register(b0) {
+    row_major float4x4 clip_from_game;
+    row_major float4x4 model;   // unused
+    float4 colour;
+};
+cbuffer B : register(b1) {
+    row_major float4x4 bones[256];
+};
+struct VI { float3 p : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD0; uint4 j : BLENDINDICES; float4 w : BLENDWEIGHT; };
+struct VO { float4 p : SV_Position; float3 n : NORMAL; };
+VO vs(VI i) {
+    float4x4 m = bones[i.j.x] * i.w.x + bones[i.j.y] * i.w.y + bones[i.j.z] * i.w.z + bones[i.j.w] * i.w.w;
+    VO o;
+    float4 g = mul(float4(i.p, 1), m);
+    o.p = mul(g, clip_from_game);
+    o.n = mul(float4(i.n, 0), m).xyz;
+    return o;
+}
+float4 ps(VO i, bool front : SV_IsFrontFace) : SV_Target {
+    float3 n = normalize(i.n);
+    float l = 0.35 + 0.65 * abs(dot(n, normalize(float3(0.4, -0.8, 0.45))));   // two-sided (hair cards)
+    return float4(colour.rgb * l, 1);
+}
+)";
+
 struct Constants {
     float clip_from_game[16];
     float model[16];
     float colour[4];
 };
 
+const int MAX_BONES = 256;
+
 struct Vertex { float p[3], n[3]; };
+
+// ---- .fxm models (layout: tools/render/fxm.py)
+struct Submesh { UINT first, count, segment; float colour[4]; };
+struct Model {
+    std::wstring path;
+    bool loaded = false, failed = false;
+    std::string note = "not loaded yet";
+    UINT joints = 0, vertices = 0, indices = 0;
+    std::vector<Submesh> subs;
+    ID3D11Buffer* vb = nullptr;
+    ID3D11Buffer* ib = nullptr;
+};
+std::vector<Model> g_models;
+ID3D11VertexShader* g_skin_vs;
+ID3D11PixelShader*  g_skin_ps;
+ID3D11InputLayout*  g_skin_layout;
+ID3D11Buffer*       g_bones_cb;
+unsigned            g_skinned_draws;
 
 ID3D11Device*            g_dev;
 ID3D11VertexShader*      g_vs;
@@ -147,7 +200,69 @@ bool init(ID3D11DeviceContext* ctx) {
     bld.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     if (SUCCEEDED(hr)) hr = g_dev->CreateBlendState(&bld, &g_bs);
     if (FAILED(hr)) return fail("render states", hr);
+
+    // skinned models
+    hr = D3DCompile(SKINNED_SHADER, strlen(SKINNED_SHADER), "ffxo_render_skinned", nullptr, nullptr, "vs", "vs_4_0", 0, 0, &vsb, &err);
+    if (SUCCEEDED(hr)) hr = D3DCompile(SKINNED_SHADER, strlen(SKINNED_SHADER), "ffxo_render_skinned", nullptr, nullptr, "ps", "ps_4_0", 0, 0, &psb, &err);
+    if (FAILED(hr)) {
+        snprintf(g_status, sizeof g_status, "skinned shader: %s", err ? (const char*)err->GetBufferPointer() : "?");
+        release(err); release(vsb);
+        g_failed = true;
+        return false;
+    }
+    hr = g_dev->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &g_skin_vs);
+    if (SUCCEEDED(hr)) hr = g_dev->CreatePixelShader(psb->GetBufferPointer(), psb->GetBufferSize(), nullptr, &g_skin_ps);
+    D3D11_INPUT_ELEMENT_DESC sel[] = {
+        { "POSITION",     0, DXGI_FORMAT_R32G32B32_FLOAT,    0, 0,  D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "NORMAL",       0, DXGI_FORMAT_R32G32B32_FLOAT,    0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TEXCOORD",     0, DXGI_FORMAT_R32G32_FLOAT,       0, 24, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "BLENDINDICES", 0, DXGI_FORMAT_R16G16B16A16_UINT,  0, 32, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "BLENDWEIGHT",  0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 40, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+    };
+    if (SUCCEEDED(hr)) hr = g_dev->CreateInputLayout(sel, 5, vsb->GetBufferPointer(), vsb->GetBufferSize(), &g_skin_layout);
+    release(vsb); release(psb);
+    D3D11_BUFFER_DESC cbd = {};
+    cbd.Usage = D3D11_USAGE_DYNAMIC; cbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    cbd.ByteWidth = MAX_BONES * 64; cbd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    if (SUCCEEDED(hr)) hr = g_dev->CreateBuffer(&cbd, nullptr, &g_bones_cb);
+    if (FAILED(hr)) return fail("skinned shader objects", hr);
     snprintf(g_status, sizeof g_status, "ready");
+    return true;
+}
+
+// Reads an .fxm file and creates its GPU buffers (CPU copies are dropped right after).
+bool load_model(Model& m) {
+    m.loaded = true;
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, m.path.c_str(), L"rb") != 0 || !f) { m.failed = true; m.note = "file not found"; return false; }
+    std::vector<unsigned char> d;
+    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+    if (n > 0) { d.resize((size_t)n); if (fread(d.data(), 1, (size_t)n, f) != (size_t)n) d.clear(); }
+    fclose(f);
+    struct Header { char magic[4]; UINT version, joints, vertices, indices, submeshes, r0, r1; };
+    const size_t JOINT = 32 + 4 + 64, SUB = 28, VERT = 56;
+    if (d.size() < sizeof(Header)) { m.failed = true; m.note = "file too short"; return false; }
+    Header h; memcpy(&h, d.data(), sizeof h);
+    if (memcmp(h.magic, "FXM1", 4) != 0 || h.version != 1) { m.failed = true; m.note = "not an FXM1 file"; return false; }
+    size_t sub_at = sizeof h + h.joints * JOINT, vert_at = sub_at + h.submeshes * SUB, idx_at = vert_at + (size_t)h.vertices * VERT;
+    if (idx_at + (size_t)h.indices * 4 != d.size()) { m.failed = true; m.note = "size does not match its header"; return false; }
+    if (h.joints > MAX_BONES) { m.failed = true; m.note = "more than 256 joints"; return false; }
+    m.joints = h.joints; m.vertices = h.vertices; m.indices = h.indices;
+    for (UINT i = 0; i < h.submeshes; i++) {
+        Submesh s; memcpy(&s, d.data() + sub_at + i * SUB, SUB);
+        m.subs.push_back(s);
+    }
+    D3D11_BUFFER_DESC bd = {};
+    D3D11_SUBRESOURCE_DATA sd = {};
+    bd.Usage = D3D11_USAGE_IMMUTABLE;
+    bd.ByteWidth = h.vertices * (UINT)VERT; bd.BindFlags = D3D11_BIND_VERTEX_BUFFER; sd.pSysMem = d.data() + vert_at;
+    HRESULT hr = g_dev->CreateBuffer(&bd, &sd, &m.vb);
+    bd.ByteWidth = h.indices * 4; bd.BindFlags = D3D11_BIND_INDEX_BUFFER; sd.pSysMem = d.data() + idx_at;
+    if (SUCCEEDED(hr)) hr = g_dev->CreateBuffer(&bd, &sd, &m.ib);
+    if (FAILED(hr)) { m.failed = true; m.note = "buffers could not be made"; return false; }
+    char t[160];
+    snprintf(t, sizeof t, "%u joints, %u vertices, %u triangles, %u submeshes", h.joints, h.vertices, h.indices / 3, h.submeshes);
+    m.note = t;
     return true;
 }
 
@@ -210,7 +325,7 @@ struct Saved {
     ID3D11GeometryShader* gs; ID3D11ClassInstance* gs_ci[256]; UINT gs_nci;
     ID3D11HullShader* hs; ID3D11ClassInstance* hs_ci[256]; UINT hs_nci;
     ID3D11DomainShader* ds; ID3D11ClassInstance* ds_ci[256]; UINT ds_nci;
-    ID3D11Buffer* vs_cb; ID3D11Buffer* ps_cb;
+    ID3D11Buffer* vs_cb[2]; ID3D11Buffer* ps_cb;
     D3D11_PRIMITIVE_TOPOLOGY topology;
     ID3D11Buffer* ib; DXGI_FORMAT ib_format; UINT ib_offset;
     ID3D11Buffer* vb; UINT vb_stride, vb_offset;
@@ -227,7 +342,7 @@ void save(ID3D11DeviceContext* c, Saved& s) {
     c->GSGetShader(&s.gs, s.gs_ci, &s.gs_nci);
     c->HSGetShader(&s.hs, s.hs_ci, &s.hs_nci);
     c->DSGetShader(&s.ds, s.ds_ci, &s.ds_nci);
-    c->VSGetConstantBuffers(0, 1, &s.vs_cb);
+    c->VSGetConstantBuffers(0, 2, s.vs_cb);
     c->PSGetConstantBuffers(0, 1, &s.ps_cb);
     c->IAGetPrimitiveTopology(&s.topology);
     c->IAGetIndexBuffer(&s.ib, &s.ib_format, &s.ib_offset);
@@ -249,7 +364,7 @@ void restore(ID3D11DeviceContext* c, Saved& s) {
     for (UINT i = 0; i < s.gs_nci; i++) release(s.gs_ci[i]);
     for (UINT i = 0; i < s.hs_nci; i++) release(s.hs_ci[i]);
     for (UINT i = 0; i < s.ds_nci; i++) release(s.ds_ci[i]);
-    c->VSSetConstantBuffers(0, 1, &s.vs_cb); release(s.vs_cb);
+    c->VSSetConstantBuffers(0, 2, s.vs_cb); release(s.vs_cb[0]); release(s.vs_cb[1]);
     c->PSSetConstantBuffers(0, 1, &s.ps_cb); release(s.ps_cb);
     c->IASetPrimitiveTopology(s.topology);
     c->IASetIndexBuffer(s.ib, s.ib_format, s.ib_offset); release(s.ib);
@@ -257,7 +372,93 @@ void restore(ID3D11DeviceContext* c, Saved& s) {
     c->IASetInputLayout(s.layout); release(s.layout);
 }
 
+// The depth state to draw with if the game's scene targets are bound (null otherwise: skip).
+ID3D11DepthStencilState* scene_depth_state(ID3D11DeviceContext* ctx) {
+    ID3D11RenderTargetView* rtv = nullptr;
+    ID3D11DepthStencilView* dsv = nullptr;
+    ctx->OMGetRenderTargets(1, &rtv, &dsv);
+    ID3D11DepthStencilState* game_dss = nullptr; UINT ref = 0;
+    ctx->OMGetDepthStencilState(&game_dss, &ref);
+    if (!g_targets[0] || (g_draws + g_skinned_draws) % 1800 == 0) describe_targets(rtv, dsv, game_dss);
+    bool usable = rtv && dsv;
+    ID3D11DepthStencilState* dss = usable ? depth_state(game_dss) : nullptr;
+    release(rtv); release(dsv); release(game_dss);
+    return dss;
+}
+
+// Our common pipeline state (the shaders and input are set by the caller).
+void set_common(ID3D11DeviceContext* ctx, ID3D11DepthStencilState* dss) {
+    ctx->RSSetState(g_rs);
+    const float zero[4] = {};
+    ctx->OMSetBlendState(g_bs, zero, 0xFFFFFFFF);
+    ctx->OMSetDepthStencilState(dss, 0);
+    ctx->GSSetShader(nullptr, nullptr, 0);
+    ctx->HSSetShader(nullptr, nullptr, 0);
+    ctx->DSSetShader(nullptr, nullptr, 0);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+}
+
 }  // namespace
+
+// Registers an .fxm model to draw with ffxo_render_draw_skinned; it is loaded at its first draw (the device is only
+// known then). Returns its id.
+API int ffxo_render_load_model(const wchar_t* path) {
+    if (!path) return -1;
+    for (size_t i = 0; i < g_models.size(); i++)
+        if (g_models[i].path == path) return (int)i;
+    Model m;
+    m.path = path;
+    g_models.push_back(m);
+    return (int)g_models.size() - 1;
+}
+
+// Draws model `id` skinned by `bones` (count x 16 floats, row-vector form: p_game = p_model * bones[j], blended by
+// the vertex weights), with the game's currently bound targets and camera `clip_from_game`. Returns the number of
+// submeshes drawn, or -1 (see ffxo_render_status).
+API int ffxo_render_draw_skinned(ID3D11DeviceContext* ctx, const float* clip_from_game, int id, const float* bones, int count) {
+    if (!ctx || g_failed) return -1;
+    if (!g_dev && !init(ctx)) return -1;
+    if (id < 0 || id >= (int)g_models.size()) return -1;
+    Model& m = g_models[(size_t)id];
+    if (!m.loaded) load_model(m);
+    if (m.failed) return -1;
+    if (count < (int)m.joints) return -1;
+    ID3D11DepthStencilState* dss = scene_depth_state(ctx);
+    if (!dss) { g_skipped++; return -1; }
+
+    Saved s;
+    save(ctx, s);
+    set_common(ctx, dss);
+    ctx->VSSetShader(g_skin_vs, nullptr, 0);
+    ctx->PSSetShader(g_skin_ps, nullptr, 0);
+    ctx->IASetInputLayout(g_skin_layout);
+    UINT stride = 56, offset = 0;
+    ctx->IASetVertexBuffers(0, 1, &m.vb, &stride, &offset);
+    ctx->IASetIndexBuffer(m.ib, DXGI_FORMAT_R32_UINT, 0);
+    D3D11_MAPPED_SUBRESOURCE mb;
+    int drawn = 0;
+    if (SUCCEEDED(ctx->Map(g_bones_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mb))) {
+        memcpy(mb.pData, bones, (size_t)m.joints * 64);
+        ctx->Unmap(g_bones_cb, 0);
+        ID3D11Buffer* cbs[2] = { g_cb, g_bones_cb };
+        ctx->VSSetConstantBuffers(0, 2, cbs);
+        ctx->PSSetConstantBuffers(0, 1, &g_cb);
+        for (const Submesh& sm : m.subs) {
+            D3D11_MAPPED_SUBRESOURCE mc;
+            if (FAILED(ctx->Map(g_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mc))) break;
+            Constants* k = (Constants*)mc.pData;
+            memcpy(k->clip_from_game, clip_from_game, sizeof k->clip_from_game);
+            memset(k->model, 0, sizeof k->model);
+            memcpy(k->colour, sm.colour, sizeof k->colour);
+            ctx->Unmap(g_cb, 0);
+            ctx->DrawIndexed(sm.count, sm.first, 0);
+            drawn++;
+        }
+    }
+    restore(ctx, s);
+    g_skinned_draws++;
+    return drawn;
+}
 
 // Draws `count` debug objects with the game's currently bound render target, depth buffer and viewport.
 // clip_from_game: 16 floats, row-vector form (p_clip = p_game * M). Returns the number drawn, or -1 if
@@ -266,34 +467,18 @@ API int ffxo_render_draw(ID3D11DeviceContext* ctx, const float* clip_from_game, 
     if (!ctx || g_failed) return -1;
     if (!g_dev && !init(ctx)) return -1;
     if (count <= 0) return 0;
-
-    ID3D11RenderTargetView* rtv = nullptr;
-    ID3D11DepthStencilView* dsv = nullptr;
-    ctx->OMGetRenderTargets(1, &rtv, &dsv);
-    ID3D11DepthStencilState* game_dss = nullptr; UINT ref = 0;
-    ctx->OMGetDepthStencilState(&game_dss, &ref);
-    if (!g_targets[0] || g_draws % 1800 == 0) describe_targets(rtv, dsv, game_dss);
-    bool usable = rtv && dsv;
-    ID3D11DepthStencilState* dss = usable ? depth_state(game_dss) : nullptr;
-    release(rtv); release(dsv); release(game_dss);
+    ID3D11DepthStencilState* dss = scene_depth_state(ctx);
     if (!dss) { g_skipped++; return -1; }
 
     Saved s;
     save(ctx, s);
-    ctx->RSSetState(g_rs);
-    const float zero[4] = {};
-    ctx->OMSetBlendState(g_bs, zero, 0xFFFFFFFF);
-    ctx->OMSetDepthStencilState(dss, 0);
+    set_common(ctx, dss);
     ctx->VSSetShader(g_vs, nullptr, 0);
     ctx->PSSetShader(g_ps, nullptr, 0);
-    ctx->GSSetShader(nullptr, nullptr, 0);
-    ctx->HSSetShader(nullptr, nullptr, 0);
-    ctx->DSSetShader(nullptr, nullptr, 0);
     ctx->IASetInputLayout(g_layout);
     UINT stride = sizeof(Vertex), offset = 0;
     ctx->IASetVertexBuffers(0, 1, &g_vb, &stride, &offset);
     ctx->IASetIndexBuffer(g_ib, DXGI_FORMAT_R16_UINT, 0);
-    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ctx->VSSetConstantBuffers(0, 1, &g_cb);
     ctx->PSSetConstantBuffers(0, 1, &g_cb);
     int drawn = 0;
@@ -315,8 +500,14 @@ API int ffxo_render_draw(ID3D11DeviceContext* ctx, const float* clip_from_game, 
 
 // A line of text: "ready" or what failed, the bound targets, and counts.
 API const char* ffxo_render_status() {
-    static char out[1600];
-    snprintf(out, sizeof out, "%s; %u frames drawn, %u skipped (no target or depth buffer bound); %s",
-             g_status, g_draws, g_skipped, g_targets[0] ? g_targets : "no draw yet");
+    static char out[2400];
+    std::string models;
+    for (const Model& m : g_models) {
+        models += models.empty() ? "" : "; ";
+        models += "model " + std::to_string(&m - g_models.data()) + ": " + m.note;
+    }
+    snprintf(out, sizeof out, "%s; %u box frames, %u skinned draws, %u skipped (no target or depth buffer bound); %s%s%s",
+             g_status, g_draws, g_skinned_draws, g_skipped, g_targets[0] ? g_targets : "no draw yet",
+             models.empty() ? "" : "; ", models.c_str());
     return out;
 }

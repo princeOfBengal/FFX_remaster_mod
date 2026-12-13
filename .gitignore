@@ -31,6 +31,7 @@ content/maps/*/game_textures/
 
 # Character models: built files, and glTF files made from the game's models (tools/phyre/character.py)
 content/models/build/
+content/models/render/build/
 content/models/*.glb
 content/models/*.blend
 content/models/*.blend1

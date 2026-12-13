@@ -573,6 +573,8 @@ public static unsafe class Quests {
                 Subtitles.set(p[1] == "on"); log?.Invoke($"Quest cmd: subtitles {(Subtitles.shown ? "on" : "off")}, {Subtitles.hidden_count} line(s) hidden so far"); return;
             case "testmesh" when p.Length == 2:   // "testmesh on|off|here|follow": the A2 test box beside Tidus
                 log?.Invoke($"Quest cmd: {RenderHook.command(p[1])}"); return;
+            case "replace" when p.Length == 2:   // "replace on|off": A3, Tidus drawn by our own skinned model
+                log?.Invoke($"Quest cmd: {RenderHook.replace_command(p[1])}"); return;
             case "files" when p.Length == 2:   // "files on|off": log every map and event file the game opens
                 Maps.trace_files = p[1] == "on"; log?.Invoke($"Quest cmd: file trace {(Maps.trace_files ? "on" : "off")}"); return;
             case "maps": Maps.reload(); log?.Invoke($"Quest cmd: {Maps.describe()}"); return;

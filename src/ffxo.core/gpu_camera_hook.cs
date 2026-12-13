@@ -19,9 +19,36 @@ public static unsafe class GpuCameraHook {
     private const int VTBL_BUFFER_GET_DESC    = 10;   // ID3D11Buffer::GetDesc
     private const int ROWS_NEEDED = 44;
 
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    public delegate void d_DrawIndexed(nint ctx, uint index_count, uint start_index, int base_vertex);
+
+    private const int VTBL_DRAW_INDEXED = 12;          // ID3D11DeviceContext
+
     private static d_UpdateSubresource? _hook, _next;
+    private static d_DrawIndexed? _draw_hook, _draw_next;
     private static nint _target;
     public static ulong seen, accepted;
+
+    /// <summary>
+    ///     A3: what each character constant buffer last held, set when it is uploaded: a scene pass (perspective,
+    ///     upright world), placed or with the bare flip of cutscenes; shadow passes and anything else are not stored.
+    ///     The game uploads a batch of them and then draws, binding each to VS slot 0, so a draw is classified by the
+    ///     buffer bound there, not by the last upload. Render thread only.
+    /// </summary>
+    public enum CbKind { None, Placed, BareFlip }
+    private static readonly Dictionary<nint, CbKind> _buffers = new();
+    private static volatile bool _clear_buffers;
+    public static void forget_buffers() => _clear_buffers = true;   // room change: buffers are freed and reallocated
+
+    private const int VTBL_VS_GET_CONSTANT_BUFFERS = 72;
+
+    private static CbKind bound_kind(nint ctx) {
+        nint cb = 0;
+        ((delegate* unmanaged[Stdcall]<nint, uint, uint, nint*, void>)(*(nint**)ctx)[VTBL_VS_GET_CONSTANT_BUFFERS])(ctx, 0, 1, &cb);
+        if (cb == 0) return CbKind.None;
+        ((delegate* unmanaged[Stdcall]<nint, uint>)(*(nint**)cb)[2])(cb);   // Release: the context still holds it
+        return _buffers.TryGetValue(cb, out var k) ? k : CbKind.None;
+    }
 
     public static bool install(FhModule owner, out string note) {
         note = "";
@@ -38,8 +65,27 @@ public static unsafe class GpuCameraHook {
         var handle = new FhCallHandle<d_UpdateSubresource>(new FhCallLocation(_target));
         if (!handle.hook(owner, _hook)) { note = "hook failed"; return false; }
         _next = new FhCallHandle<d_UpdateSubresource>(new FhCallLocation(_target)).chain_from(_hook).fnptr;
-        note = $"UpdateSubresource @ {(uint)_target:X8} hooked";
+        // A3: DrawIndexed, to hide the replaced actor's draws
+        nint draw = ((nint*)*(nint*)ctx)[VTBL_DRAW_INDEXED];
+        _draw_hook = h_draw_indexed;
+        var dh = new FhCallHandle<d_DrawIndexed>(new FhCallLocation(draw));
+        if (!dh.hook(owner, _draw_hook)) { note = $"UpdateSubresource @ {(uint)_target:X8} hooked; DrawIndexed hook failed"; return true; }
+        _draw_next = new FhCallHandle<d_DrawIndexed>(new FhCallLocation(draw)).chain_from(_draw_hook).fnptr;
+        note = $"UpdateSubresource @ {(uint)_target:X8} and DrawIndexed @ {(uint)draw:X8} hooked";
         return true;
+    }
+
+    private static void h_draw_indexed(nint ctx, uint index_count, uint start_index, int base_vertex) {
+        bool skip = false;
+        try {
+            if (RenderHook.replace) {
+                if (_clear_buffers) { _clear_buffers = false; _buffers.Clear(); }
+                var kind = bound_kind(ctx);
+                if (kind != CbKind.None) skip = RenderHook.on_draw_indexed(ctx, kind == CbKind.BareFlip);
+            }
+        }
+        catch { /* draw as the game wanted */ }
+        if (!skip) _draw_next!(ctx, index_count, start_index, base_vertex);
     }
 
     private static void h_update(nint ctx, nint dst, uint subresource, nint box, nint src, uint row_pitch, uint depth_pitch) {
@@ -76,6 +122,12 @@ public static unsafe class GpuCameraHook {
         if ((desc[2] & 0x4) == 0 || desc[0] < ROWS_NEEDED * 16) return;   // D3D11_BIND_CONSTANT_BUFFER
         seen++;
         lock (sizes_seen) { sizes_seen.TryGetValue(desc[0], out ulong n); sizes_seen[desc[0]] = n + 1; }
+        // character draw constants are about 7 KB (6992-7136 bytes)
+        bool character_sized = desc[0] >= 4096;
+        if (character_sized) {
+            if (_clear_buffers) { _clear_buffers = false; _buffers.Clear(); }
+            _buffers.Remove(dst);
+        }
         // rows 8-11: [xs 0 0 0] [0 ys 0 0] [0 0 -1 *] [0 0 -1 0]
         float* p = cb + 32;
         if (!(p[0] > 0.1f && p[5] > 0.1f && p[1] == 0 && p[4] == 0 && MathF.Abs(p[10] + 1) < 1e-3f && MathF.Abs(p[14] + 1) < 1e-3f && p[15] == 0)) {
@@ -95,8 +147,10 @@ public static unsafe class GpuCameraHook {
             if (sample_world.Length == 0 && desc[0] >= 4096) sample_world = $"size {desc[0]}:{rows(cb, 40, 4)}";
             return;
         }
-        if (w[3] == 0 && w[7] == 0 && w[11] == 0 && MathF.Abs(w[0] + 1) < 1e-3f) accepted_bare_flip++;
+        bool bare_flip = w[3] == 0 && w[7] == 0 && w[11] == 0 && MathF.Abs(w[0] + 1) < 1e-3f;
+        if (bare_flip) accepted_bare_flip++;
         accepted++;
+        if (character_sized) _buffers[dst] = bare_flip ? CbKind.BareFlip : CbKind.Placed;
         GameCamera.set_from_gpu(cb + 16, p, cb + 12);
         RenderHook.on_character_constants(ctx);   // A2: our own drawing, while the game's scene targets are bound
     }

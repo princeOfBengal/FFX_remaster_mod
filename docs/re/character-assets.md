@@ -23,6 +23,7 @@ Status: 2026-12-01. Models decoded with our own tools (below); game files extrac
 | [tools/phyre/export_gltf.py](../../tools/phyre/export_gltf.py) | `.dae.phyre` → `.glb` (Y-up, metres; `--raw` keeps game units), one node per segment with cloth and palette data in node extras; `--json` writes a summary |
 | [tools/blender/render_preview.py](../../tools/blender/render_preview.py) | Headless Blender: overview (front, side, back) and a grid with each segment highlighted |
 | [tools/phyre/character.py](../../tools/phyre/character.py) | Rebuilds a model from an edited glTF file (see "Rebuilding a model"): `info`, `export`, `build`, `models`, `roundtrip [--glb]` |
+| [tools/render/fxm.py](../../tools/render/fxm.py) | The mod's own runtime model file (`.fxm`, plan A3) from a spec in `content/models/render/`: `build` (with a bind-pose check), `info <file>`; format in ffx-exe.md, "Skinned replacement" |
 | [tools/blender/model_test_edit.py](../../tools/blender/model_test_edit.py) | Headless Blender: a test edit of an exported character (body subdivided, hair scaled, a hair layer re-weighted), or `--plain` for a no-edit pass |
 
 ```
