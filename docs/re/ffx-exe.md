@@ -37,7 +37,11 @@ probes in `ffxo.core` ([pose_probe.cs](../../src/ffxo.core/pose_probe.cs), trigg
 
 - **Runtime PArray counts carry a flag in bit 31.** The engine reads `count & 0x7FFFFFFF` (seen in `FUN_00643cc0`). Loaded Phyre objects otherwise keep the file layout (see [character-assets.md](character-assets.md)).
 - **`actor + 0x830` → runtime model object** (the field `FUN_00825670` clears). It is a small arena of debug-heap sub-blocks (`ABCDEF12`, size, alignment, …).
-- **The actor's `PMeshInstance` lives inside that arena:** `+0` = `PMesh*`, `+8` = `m_currentPose` count (= joint count), `+0xC` = pose pointer. Its offset depends on allocation order: `+0x34`, `+0x54`, `+0x74` (most), `+0x694`, and up to `+0x36604` for Tidus. `GameAddrs.actor_mesh_instance` finds it by scanning for a pointer to a valid `PMesh` followed by a matching count, stopping at the next actor's model object, and caches the offset per model object (cleared on room change).
+- **The actor's `PMeshInstance` lives inside that arena:** `+0` = `PMesh*`, `+8` = `m_currentPose` count (= joint count), `+0xC` = pose pointer. Its offset depends on allocation order: `+0x34`, `+0x54`, `+0x74` (most), `+0x694`, and up to `+0x36604` for Tidus. `GameAddrs.actor_mesh_instance` finds it by scanning 512 KB from the model object for a pointer to a valid `PMesh` followed by a matching count. It caches the offsets per model object (cleared on room change).
+  - **The arenas are shared, so an actor's instance can lie past the start of the next actor's model object.** Measured 2026-12-13 after loading the Calm Lands autosave: Tidus's instance (79 joints, placed by its world matrix at his position) sat at his model object +0x68D4, which is 0x4124 into Yuna's model object, 0x27B0 after his.
+  - The scan used to stop at the next model object, so Tidus had no pose after that load. Loading save 91 laid memory out differently, and there it worked.
+  - Now instances past the actor's own block are taken only when their world matrix stands where the actor stands. The fallbacks (last match, moved root joint, first) consider only the actor's own block.
+  - A scan that finds no valid instance (one made during a load) is repeated, at most twice a second.
 - **`m_currentPose` holds local joint matrices** in the file's convention (column-major, translation in elements 12–14). Joint 0 is the identity; joint 1 carries the actor's placement in the scene, in game units, Y down. Over 30 frames the joints move a little (0.01–0.014 units: idle animation). During this cutscene the actor's own `chr_pos_vec` stays (0,0,0); the placement comes from the pose.
 - World joint matrices: `world[j] = local[j] * world[parent[j]]` (row-vector form), with parents from `PMesh.m_matrixParents`. Implemented in `Skeleton.world_pose`.
 - Every loaded mesh also has the file's own `PMeshInstance` 0x174 bytes after it, always at the default pose. It is a template, not what is drawn.
@@ -73,13 +77,13 @@ read from capture `F:\FFX_Lab\re\rdc\ffx_frame7779.rdc`, analysed with
 | 16–19 | Projection (again) |
 | 20–23 | Camera-to-world |
 | 24+ | Render parameters (viewport 1920×1080 and its reciprocals, fog/colour terms, …) |
-| 40–43 | **World = diag(−1, −1, 1)**, with no translation |
+| 40–43 | **World = diag(−1, −1, 1)**, with no translation (in this cutscene capture; in the field and in battle, diag(−1, −1, 1) times the character's placement) |
 | 44–47 | View × World |
 | 52–55 | Projection × View × World |
 | later | Bone palette (runs of up to ~57 rigid 4×4 matrices) |
 
 **So:** `clip = Projection · View · diag(−1, −1, 1) · p`, where `p` is a joint position from the live pose (game units, Y down).
-- Each character's world matrix is a fixed axis flip. Its placement in the scene comes entirely from the pose root.
+- In that capture (a cutscene) each character's world matrix is a fixed axis flip, and its placement in the scene comes entirely from the pose root. In the field and in battle the world matrix carries the placement instead (see "Live camera" below).
 - Checked: projecting all party skeletons from a memory snapshot of the same frame ([tools/debug/ext_read.py](../../tools/debug/ext_read.py)) through these matrices puts Wakka, Auron, Lulu and Rikku on their own figures.
 
 **The game's copy of the camera:**
@@ -93,9 +97,16 @@ read from capture `F:\FFX_Lab\re\rdc\ffx_frame7779.rdc`, analysed with
 These are **shared scratch**: later passes (UI, post-processing) overwrite them within the frame, and other passes also leave valid-looking perspective cameras there. Sampling them on the game thread (`GameCamera.sample`) is only a fallback.
 
 **Live camera = what the GPU receives.** [GpuCameraHook](../../src/ffxo.core/gpu_camera_hook.cs) hooks `ID3D11DeviceContext::UpdateSubresource` (vtable slot 48; device context from Fahrenheit's `FhImguiModule._ptr_device_ctx`).
-- It accepts only constant buffers with at least 44 rows whose rows 8–11 are a perspective projection and rows 40–43 are the character world matrix diag(−1, −1, 1).
-- From those it copies the view and projection into `GameCamera`.
-- Throughput: about 50,000 constant-buffer uploads per second, a quarter of which are accepted; no visible cost.
+- It accepts only constant buffers with at least 44 rows whose rows 8–11 are a perspective projection and rows 40–43 are a character world matrix.
+- **The world matrix has two forms** (measured 2026-12-13):
+  - In cutscenes such as the campfire opening it is the bare flip diag(−1, −1, 1), and the placement is in the bone palette.
+  - In the field and in battle (Calm Lands) it is the flip times the character's placement: `[c 0 s tx] [0 −1 0 ty] [s 0 −c tz] [0 0 0 1]`, where the xz block is a reflection and the translation is (−x, −y, z) of the actor's position. There, no buffer has the bare flip.
+  - Either way game space → clip is Projection · View · diag(−1, −1, 1), so the filter accepts any upright placement (flipped Y, unit xz block with determinant −1, any translation).
+- Rejected uploads are mostly the ~1 KB buffers (1072 and 1232 bytes) and the character buffers of the shadow passes. Those have an orthographic projection: rows 8–11 `[s 0 0 a] [0 s 0 b] [0 0 −0.0167 −0.00167] [0 0 0 1]`.
+- Character buffer sizes seen: 6992, 7056, 7072, 7104 and 7136 bytes.
+- From the accepted buffers it copies the view and projection into `GameCamera`.
+- Throughput: about 50,000 constant-buffer uploads per second, 15–25% of which are accepted; no visible cost.
+- A Debug build logs the counts every 20 seconds ("Camera buffers: …"), with one sample of a rejected buffer of each kind.
 
 **Verified live (2026-12-02, campfire opening):** the bone overlay draws every party member's skeleton onto their figure across several shots (Tidus standing; Auron, Wakka, Rikku, Lulu and Kimahri seated). Known gaps:
 - Yuna gets no lines, neither as a small seated figure nor in her close-ups.
@@ -107,6 +118,37 @@ Ruled out along the way:
 - `MsCameraMoveFrame`/`MsCameraMoveAcc` (event camera interpolation).
 - The mesh instance's `m_localToWorldMatrix` pointer.
 - An x-scale "fix" from an early, mislabelled fit.
+
+### Render hook (plan A2)
+Our own geometry drawn inside the game's scene pass, hidden by whatever is nearer.
+- **Native drawing:** [src/native/ffxo_render](../../src/native/ffxo_render) builds `ffxo_render.dll`.
+  - Win32, static CRT, C++20, links `d3d11` and `d3dcompiler`.
+  - MSVC toolset v145 (VS Build Tools 2026, Windows SDK 10.0.26100).
+  - `scripts/deploy.ps1` finds MSBuild with `vswhere -all` (the 2026 install reports itself incomplete, so `-latest` finds nothing) and builds it. The csproj copies it into the mod folder.
+- **Exports:**
+  - `ffxo_render_draw(ctx, clip_from_game, objects, count)`: each object has a model matrix (row-vector form, game space) and a colour.
+  - `ffxo_render_status()`.
+  - Shaders are compiled at first draw with `D3DCompile` (vs_4_0/ps_4_0).
+- **Draw point:** [RenderHook](../../src/ffxo.core/render_hook.cs) is called from GpuCameraHook at the first accepted character constant buffer of each presented frame. At that moment the game's scene target, depth buffer and viewport are bound.
+- **Targets (measured):**
+  - Render target: 1920×1080, format 28 (`R8G8B8A8_UNORM`), 8× MSAA.
+  - Depth: view format 45 (`D24_UNORM_S8_UINT`).
+  - The game's depth-stencil state: depth on, write on, func 4 (`LESS_EQUAL`), stencil off.
+  - We draw with depth test and write, using the comparison func read from the game's bound depth-stencil state (one cached state per func).
+- **State save and restore** (as imgui_impl_dx11 does):
+  - rasterizer, blend (factor and mask), depth-stencil (and ref);
+  - VS/PS/GS/HS/DS with their class instances (GS/HS/DS are nulled for our draw);
+  - VS/PS constant buffer slot 0, topology, index buffer, vertex buffer 0, input layout.
+  - The draw is skipped when no RTV or DSV is bound.
+- **Verified live (2026-12-13):**
+  - A 50 cm magenta box beside Tidus is drawn in the Calm Lands field, hidden cleanly behind rocks and slopes.
+  - It is drawn in battle and in the campfire opening.
+  - The credits text and UI draw over it, as they should.
+  - No damage to the game's own drawing was seen.
+- **Test object:** on by default in Debug builds. `testmesh on|off|here|follow` in `fahrenheit/ffxo_quest.cmd` controls it.
+- **Gaps:**
+  - Cutscene close-ups are untested; their draws may not pass the camera filter.
+  - After some loads, `GameAddrs.actor_mesh_instance` found no mesh instance for Tidus, because his instance lay in the next actor's block. This is fixed (see "actor + 0x830" above), and the box is again placed from his pose (checked with the Calm Lands autosave, 2026-12-13). If a pose still can't be read, the box falls back to his actor position plus half his height (9 units).
 
 ### RenderDoc with Fahrenheit
 - Launch: `x86

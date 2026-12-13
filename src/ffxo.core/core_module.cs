@@ -57,6 +57,8 @@ public sealed unsafe class CoreModule : FhModule {
         Maps.dir = Path.Combine(mod_context.Paths.ResourcesDir.FullName, "maps");
         _logger.Info($"Map hooks {(Maps.install(this) ? "installed" : "FAILED")}");
         Cutscenes.init(mod_context.Paths.ResourcesDir.FullName);
+        bool render = RenderHook.load(mod_context.Paths.ResourcesDir.Parent?.FullName ?? ".");
+        _logger.Info($"ffxo_render: {RenderHook.load_note}{(render ? $", test mesh {(RenderHook.enabled ? "on" : "off")}" : "")}");
         _logger.Info($"ATEL trace: {AtelTrace.install(this)} of {AtelTrace.IDS.Length} calls hooked (on; 'trace off' / 'trace all')");
         FhApi.Events.Common.GameLoop.PostUpdate  .subscribe(on_post_update);
         // debug: while the game is paused (no updates), the trigger file is handled on this timer thread instead
@@ -103,6 +105,7 @@ public sealed unsafe class CoreModule : FhModule {
     private void on_post_update(Fahrenheit.Events.UpdateLoopEventArgs args) {
         System.Threading.Interlocked.Exchange(ref _last_update_ticks, Environment.TickCount64);
         GameCamera.sample();
+        RenderHook.update();
         MainMenuExt.update();
         Triggers.update();
         while (_game_actions.TryDequeue(out var act)) act();   // inspector buttons that change game state
@@ -120,6 +123,21 @@ public sealed unsafe class CoreModule : FhModule {
         }
         if (_frame_count % 300 == 0 && BoneOverlay.last_stats.Length > 0) { _logger.Info($"Overlay: {BoneOverlay.last_stats}; gpu cb seen {GpuCameraHook.seen} accepted {GpuCameraHook.accepted} from_gpu {GameCamera.from_gpu}"); BoneOverlay.last_stats = ""; }
         if (_frame_count % 600 == 0) { _logger.Info($"Rate: {_imgui_frames - _imgui_frames_at_last_rate} render_imgui calls in the last 600 updates"); _imgui_frames_at_last_rate = _imgui_frames; }
+        if (_frame_count % 600 == 300 && RenderHook.enabled)
+            _logger.Info($"Test mesh: {RenderHook.frames_drawn} frames drawn, {RenderHook.frames_without_box} without a box, {RenderHook.draw_errors} errors; " +
+                         $"Tidus {RenderHook.tidus}; in battle {Triggers.in_battle}; ffxo_render: {RenderHook.status}");
+        if (_frame_count % 600 == 300 && RenderHook.enabled && RenderHook.no_pose_slot >= 0) {
+            try { foreach (var line in RenderHook.lookup_report()) _logger.Info($"Tidus lookup: {line}"); }
+            catch (Exception e) { _logger.Info($"Tidus lookup failed: {e.Message}"); }
+        }
+        if (_frame_count % 600 == 300 && RenderHook.enabled) {
+            string sizes;
+            lock (GpuCameraHook.sizes_seen) sizes = string.Join(", ", GpuCameraHook.sizes_seen.OrderByDescending(kv => kv.Value).Take(6).Select(kv => $"{kv.Key} B x{kv.Value}"));
+            _logger.Info($"Camera buffers: seen {GpuCameraHook.seen}, accepted {GpuCameraHook.accepted} ({GpuCameraHook.accepted_bare_flip} with the bare flip), rejected projection {GpuCameraHook.rejected_projection}, " +
+                         $"rejected world {GpuCameraHook.rejected_world}; sizes {sizes}; room {(Globals.save_data == null ? -1 : Globals.save_data->current_room_id)}");
+            if (GpuCameraHook.sample_projection.Length > 0) { _logger.Info($"Camera buffer, projection rejected: {GpuCameraHook.sample_projection}"); GpuCameraHook.sample_projection = ""; }
+            if (GpuCameraHook.sample_world.Length > 0) { _logger.Info($"Camera buffer, world rejected: {GpuCameraHook.sample_world}"); GpuCameraHook.sample_world = ""; }
+        }
         _last_delta = args.delta;
         if (!_logged_first_update) {
             _logged_first_update = true;
@@ -175,6 +193,7 @@ public sealed unsafe class CoreModule : FhModule {
     }
 
     public override void render_imgui() {
+        RenderHook.on_present();
         try { render_imgui_inner(); }
         catch (Exception e) { if (_imgui_errors++ < 5) _logger.Error($"render_imgui threw: {e}"); }
     }

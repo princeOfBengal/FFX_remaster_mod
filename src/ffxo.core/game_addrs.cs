@@ -69,10 +69,19 @@ public static unsafe class GameAddrs {
     public static nint actor_mesh_instance(Actor* a) {
         nint model = Mem.ptr_at((nint)a + ACTOR_MODEL);
         if (!Mem.readable(model, 0x10)) return 0;
-        if (!_instance_offsets_by_model.TryGetValue(model, out int[]? offsets)) {
-            offsets = scan_instances(model);
-            _instance_offsets_by_model[model] = offsets;
+        // A scan made while the model is still being built (during a load) finds nothing; caching that kept the actor
+        // without a pose until the next room change (A2, Calm Lands). So scan again, at most twice a second, while no
+        // cached offset holds a valid instance.
+        bool have = _instance_offsets_by_model.TryGetValue(model, out int[]? offsets);
+        if (!have || !offsets!.Any(o => is_mesh_instance(model + o, out _, out int j, out _) && j >= 2)) {
+            long now = Environment.TickCount64;
+            if (!have || !_scanned_at.TryGetValue(model, out long t) || now - t >= 500) {
+                offsets = scan_instances(model);
+                _instance_offsets_by_model[model] = offsets;
+                _scanned_at[model] = now;
+            }
         }
+        offsets ??= [];
         // The arena can also hold other actors' instances. An instance placed by its world matrix (PMeshInstance +4,
         // translation at floats 8..10 = (-x, -y, z) of the actor's position) is matched to the actor by position.
         if (placed_at(a->chr_pos_vec.X, a->chr_pos_vec.Y, a->chr_pos_vec.Z, model, offsets) is int found) {
@@ -87,7 +96,9 @@ public static unsafe class GameAddrs {
             if (o != a && actor_in_use(o)) others.Add(new Vector3(o->chr_pos_vec.X, o->chr_pos_vec.Y, o->chr_pos_vec.Z));
         }
         nint first = 0;
+        long own = _own_limit.TryGetValue(model, out long l) ? l : MODEL_SCAN_BYTES;
         foreach (int off in offsets) {
+            if (off >= own) break;                                      // past the actor's own block: only by position
             nint inst = model + off;
             if (!is_mesh_instance(inst, out nint mesh, out int joints, out nint pose) || joints < 2) continue;
             if (others.Any(p => placed_at(p.X, p.Y, p.Z, model, [off]) != null)) continue;   // another actor's
@@ -102,6 +113,8 @@ public static unsafe class GameAddrs {
     }
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<nint, int> _matched = new();   // model object -> offset
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<nint, long> _scanned_at = new();   // model object -> TickCount64
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<nint, long> _own_limit = new();    // model object -> where the next one starts
 
     /// <summary>The offset of the instance whose world matrix stands at (x, y, z), if any (not for actors at the origin).</summary>
     private static int? placed_at(float x, float y, float z, nint model, int[] offsets) {
@@ -118,19 +131,51 @@ public static unsafe class GameAddrs {
     }
 
     private static int[] scan_instances(nint model) {
+        var found = scan_instances(model, out long limit, out _);
+        _own_limit[model] = limit;
+        return found;
+    }
+
+    /// <summary>
+    ///     Every instance in the <see cref="MODEL_SCAN_BYTES"/> after <paramref name="model"/>. <paramref name="limit"/>
+    ///     is where the next actor's model object starts. The arena is shared, so an actor's instance can lie past
+    ///     that: Tidus's sat 0x68D4 into his block, 0x4124 into Yuna's (Calm Lands autosave, 2026-12-13). Instances
+    ///     past the limit are only taken when they stand where the actor stands (<see cref="placed_at"/>).
+    /// </summary>
+    private static int[] scan_instances(nint model, out long limit, out int stopped_at) {
         Mem.reset();
-        long limit = MODEL_SCAN_BYTES;       // don't run into the next actor's model object
+        limit = MODEL_SCAN_BYTES;
         Actor* actors = Globals.actors;
         for (int i = 0, n = actor_count; i < n; i++) {
             long other = (long)(uint)Mem.ptr_at((nint)(&actors[i]) + ACTOR_MODEL) - (uint)model;
             if (other > 0 && other < limit) limit = other;
         }
         var found = new List<int>();
-        for (int off = 0; off + 0x10 <= limit && Mem.readable(model + off, 0x10); off += 4)
+        int off = 0;
+        for (; off + 0x10 <= MODEL_SCAN_BYTES && Mem.readable(model + off, 0x10); off += 4)
             if (is_mesh_instance(model + off, out _, out _, out _)) found.Add(off);
+        stopped_at = off;
         return found.ToArray();
     }
 
+    /// <summary>Diagnostics: what <see cref="actor_mesh_instance"/> sees for an actor (cached and fresh scans).</summary>
+    public static string describe_lookup(Actor* a) {
+        nint model = Mem.ptr_at((nint)a + ACTOR_MODEL);
+        if (!Mem.readable(model, 0x10)) return $"model object {(uint)model:X8} unreadable";
+        string cached = _instance_offsets_by_model.TryGetValue(model, out int[]? c) ? $"{c.Length} cached [{string.Join(" ", c.Take(6).Select(o => o.ToString("X")))}]" : "not cached";
+        var fresh = scan_instances(model, out long limit, out int stopped);
+        var sb = new System.Text.StringBuilder($"model object {(uint)model:X8}: {cached}; fresh scan {fresh.Length}");
+        sb.Append($" (limit {limit:X}, stopped at {stopped:X}):");
+        foreach (int off in fresh.Take(8)) {
+            is_mesh_instance(model + off, out nint mesh, out int joints, out _);
+            float* w = (float*)Mem.ptr_at(model + off + 4);
+            string at = Mem.readable((nint)w, 48) ? $"({-w[8]:0.0}, {-w[9]:0.0}, {w[10]:0.0})" : "?";
+            sb.Append($" +{off:X} mesh {(uint)mesh:X8} {joints} joints at {at};");
+        }
+        sb.Append($" actor at ({a->chr_pos_vec.X:0.0}, {a->chr_pos_vec.Y:0.0}, {a->chr_pos_vec.Z:0.0})");
+        return sb.ToString();
+    }
+
     /// <summary>Forget cached instance offsets (call on room change: model objects are reallocated).</summary>
-    public static void clear_model_cache() { _instance_offsets_by_model.Clear(); _matched.Clear(); }
+    public static void clear_model_cache() { _instance_offsets_by_model.Clear(); _matched.Clear(); _scanned_at.Clear(); _own_limit.Clear(); }
 }

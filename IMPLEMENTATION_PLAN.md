@@ -233,6 +233,11 @@ These are art targets and performance guides, not limits imposed by the 32-bit p
      - In game: an edited Tidus (subdivided body, bigger hair, a re-weighted hair layer) replaces `c001.dae.phyre` through EFL, per the log. It is drawn as edited in the field and in battle, with no spikes in the body. The hair sits off the scalp because the test edit scaled it about the head joint at jaw height, not because of the rebuild. Not yet checked closely: running, and the re-weighted hair bending with the neck.
      - Not editable: PhyreEngine cloth segments, unskinned segments, and models with more than one mesh.
 2. **A2 Render hook:** draw a static debug mesh at Tidus's position with correct depth occlusion in field, battle and cutscene.
+   - *Status:* built (`src/native/ffxo_render`, `src/ffxo.core/render_hook.cs`); see docs/re/ffx-exe.md, "Render hook".
+     - A native DLL draws a lit box inside the game's scene pass, at the first character draw of each frame, into the game's own render target and depth buffer (1920×1080, 8× MSAA) with the game's depth test. It saves and restores the pipeline state it touches.
+     - In game (2026-12-13): the box stands beside Tidus in the Calm Lands field, is hidden cleanly behind rocks and slopes, and shows in battle and in the campfire opening (a cutscene). No damage to the game's own drawing was seen.
+     - Not yet checked: cutscene close-ups, whose draws may use another constant layout so no camera is taken.
+     - Fixed along the way: after some loads the mesh-instance lookup found no model for Tidus (his instance lay in the next actor's memory block). A3 depends on that lookup.
 3. **A3 Skinned replacement:** Tidus's original draw hidden, our skinned model following game animation in every context.
 4. **A4 Shading:** skin, eyes, hair; lighting matched per map.
 5. **A5 Physics:** hair and cloth chains with collisions; reset on cuts.

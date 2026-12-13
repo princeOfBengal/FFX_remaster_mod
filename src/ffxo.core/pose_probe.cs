@@ -142,12 +142,13 @@ public static unsafe class PoseProbe {
         var found = new List<(nint, int, int)>();
         uint* m = stackalloc uint[11];
         for_each_copy(0x84, (va, c) => {
-            uint joints = *(uint*)(c + 8);
+            // runtime PArray counts carry a flag in bit 31 (the engine reads `count & 0x7FFFFFFF`)
+            uint joints = *(uint*)(c + 8) & 0x7FFFFFFF;
             if (joints < 4 || joints > 1024) return true;
             uint mesh = *(uint*)c, pose = *(uint*)(c + 0xC);
             if (!regions.ok(mesh, 0x38) || !regions.ok(pose, (int)joints * 64) || !peek(mesh, m, 44)) return true;
-            uint segs = m[0];
-            if (segs == 0 || segs > 256 || m[6] != joints || m[10] != joints || !regions.ok(m[1], 4)) return true;
+            uint segs = m[0] & 0x7FFFFFFF;
+            if (segs == 0 || segs > 256 || (m[6] & 0x7FFFFFFF) != joints || (m[10] & 0x7FFFFFFF) != joints || !regions.ok(m[1], 4)) return true;
             found.Add(((nint)va, (int)joints, (int)segs));
             return true;
         });

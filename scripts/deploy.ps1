@@ -12,6 +12,15 @@ param([ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug', [switch
 
 $fh = Get-FahrenheitDir
 if (-not $NoBuild) {
+    # native ffxo_render.dll (Win32) first: the C# build copies it into the mod folder
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    $msbuild = if (Test-Path $vswhere) {
+        # -all: an install the installer marks incomplete can still have working C++ tools (seen with Build Tools 2026)
+        & $vswhere -all -sort -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+    }
+    if (-not $msbuild) { throw "Visual Studio's C++ build tools (MSBuild with the VC tools) not found: needed for src\native\ffxo_render." }
+    & $msbuild (Join-Path $RepoRoot 'src\native\ffxo_render\ffxo_render.vcxproj') /p:Configuration=$Configuration /p:Platform=Win32 /nologo /v:minimal
+    if ($LASTEXITCODE -ne 0) { throw "Native build failed." }
     dotnet build (Join-Path $RepoRoot 'FFXO.slnx') -c $Configuration
     if ($LASTEXITCODE -ne 0) { throw "Build failed." }
 }
