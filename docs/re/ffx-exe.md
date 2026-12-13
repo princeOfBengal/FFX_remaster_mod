@@ -293,6 +293,16 @@ Setting that flag directly, without deactivating and re-opening, leaves the menu
 - **Items:** `MsSaveItemUse(item, amount)` (VA 0x790550, cdecl) adds the item when amount > 0. Inventory ids are at VA 0x113095C, counts at VA 0x1130B5C, 0x70 slots, capped at 99. Elixir is 0x2008, Potion 0x2000.
 - Implemented in [quests.cs](../../src/ffxo.core/quests.cs). It hooks Std_064 and the lookup: while the quest NPC's worker sets a window's text, the lookup returns the quest line. The original lookup still runs, so its side effects are kept.
 
+## Voiced lines and subtitles (D3) [disasm] [decomp] [runtime]
+- **Calls** (group 0 table at VA 0xC50050, 16 bytes per call: init, exec, retf, reti):
+  - 0x00D5 playFieldVoiceLine(voice id): init `0x85CD00` queues the voice ("VoiceStandbyInit" in the debug prints; stores the id at VA 0x1325AF0), exec waits until it is loaded, reti `0x85D360`.
+  - 0x00D6 init `0x85D6B0` / exec `0x85D9D0` starts it ("VoiceStartInit/Exec").
+  - 0x00D8 (reti only) is true while it plays; 0x00D7 (reti only) drops it; 0x00D9 (exec only) waits for its end.
+- **The usual form** of a voiced line (survey of the 8,508 playFieldVoiceLine calls in all events): 0x00D5 → set text 0x0064 → show 0x006A → wait until window state 2 → 0x00D6 → loop while 0x00D8 (confirm with 0x008F canTextAdvance drops it with 0x00D7) → 0x00D9 → close 0x006B → 0x0084 waitForText. 5,519 lines have exactly this; 1,688 more leave out the skip loop. About 630 queue the voice with no text after it: either the voice has no text, or (as nagi0000's man in green does) the text was set and shown first and the voice queued right after, in the same frame; the survey did not split the two.
+- **Style:** 7,468 of 7,471 voiced texts follow `setMessageBoxTransparent(win, 1)`, the boxless subtitle style.
+- **The close follows the voice**, not the text: with the window text emptied (window +8 and +0xC pointing at a zero byte, +0x16 options 0), the window opens, reaches state 2 at once, and the script closes it when the voice ends. Nothing is drawn.
+- Implemented in [subtitles.cs](../../src/ffxo.core/subtitles.cs) (setting "subtitles" in `fahrenheit/ffxo_settings.json`, the Settings screen's Subtitles row, quest command `subtitles on|off`). Tried in game 2026-12-12: the new-game opening's narration on the cliff (znkd0600, worker 16: two lines) and Tidus with the kids at the Zanarkand dock (znkd1000, worker 24: four lines) played with nothing on screen and closed after 1–3 s each, as their voices ended; with subtitles on, the same scene showed "No prob!" as usual. Not covered: battle lines (0x7064 and the btl voice calls), FMVs, and the mod's quest `message` lines (never voiced).
+
 ## Event-script (ATEL) calls from C# (B3 cutscene director) [disasm] [runtime]
 - **Call tables:** `FUN_00877880(group, table)` registers each group's table in an array at VA 0x1328558. Groups: 0 Std (VA 0xC50050), 1 Math, 4 Sg (0xC88D88), 5 Ch (0xC891F8), 6 Cam (0xC43998), 7, 8, 9, 0xB, 0xC, 0xD. The tables are static data, so hooks can be installed at init from the module offsets.
   - Entry = 16 bytes: `init(work, storage, stack)`, `exec(work, storage) -> int` (1 = done; runs every frame while the call waits), `retf -> float`, `reti -> int`. All cdecl.

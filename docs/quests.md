@@ -293,6 +293,7 @@ With a Debug deploy and a save in the quest's map, write commands to `fahrenheit
 | `warp <place> [entrance]` | Goes to a mod location or a map |
 | `spawn <model hex> [x y z]`, `despawn` | The NPC spawner experiment (works: a figure with no script of its own, beside the party leader or at x y z; docs/re/ffx-exe.md) |
 | `people` | The new quest people of this scene: their workers and whether they are there |
+| `subtitles on\|off` | The Settings screen's Subtitles row: off hides the text of voiced lines |
 
 The inspector (F9) "Quests" section shows each quest's stage and handlers, with Reset and Next stage buttons. Quest
 files are reloaded when they change. The quest log is the "Quests" entry of the main menu.

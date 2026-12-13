@@ -166,6 +166,12 @@ public static unsafe class NativeSettings {
             get = () => Math.Max(0, Array.IndexOf(voice_values, VoiceLanguage.setting)),
             set = v => VoiceLanguage.save_setting(voice_values[v]),
         }, dynamic: false);
+        Option subtitles = define(new Option {
+            label = "Subtitles", help = "Show the text of voiced lines.",
+            choices = off_on,
+            get = () => Subtitles.shown ? 1 : 0,
+            set = v => Subtitles.set(v != 0),
+        }, dynamic: false);
 
         string[] languages = ["Japanese", "English", "French", "German", "Italian", "Spanish", "Korean", "Chinese"];
         Option text_lang = game_option("Language", "Text Language", "Choose the text language." + RESTART,
@@ -177,7 +183,7 @@ public static unsafe class NativeSettings {
 
         _settings_rows = [resolution, screen_mode, vsync, brightness, colour, sharpen,
                  texture, shadows, aniso, msaa, post_aa, hdao,
-                 mute, master, music, sfx, voice_vol, voice,
+                 mute, master, music, sfx, voice_vol, voice, subtitles,
                  text_lang, encounters, invincible];
         _rows = _settings_rows;
         _window = (nint*)NativeMemory.AllocZeroed((nuint)(VISIBLE_ROWS * sizeof(nint)));

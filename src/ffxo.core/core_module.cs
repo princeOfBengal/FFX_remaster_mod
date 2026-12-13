@@ -50,6 +50,9 @@ public sealed unsafe class CoreModule : FhModule {
         Walkmesh.log = msg => _logger.Info(msg);
         Npcs.log = msg => _logger.Info(msg);
         QuestPeople.log = msg => _logger.Info(msg);
+        Subtitles.log = msg => _logger.Info(msg);
+        Subtitles.install();
+        _logger.Info($"Subtitles {(Subtitles.shown ? "on" : "off")}");
         Maps.log = msg => _logger.Info(msg);
         Maps.dir = Path.Combine(mod_context.Paths.ResourcesDir.FullName, "maps");
         _logger.Info($"Map hooks {(Maps.install(this) ? "installed" : "FAILED")}");

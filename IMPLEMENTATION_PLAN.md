@@ -464,7 +464,8 @@ Store settings through Fahrenheit's `FhSettingProvider<T>`. Each setting is mark
 - **Should apply live, not yet confirmed:** graphics options and resolution/display mode (D5).
 - **After a restart:** text language, voice language (D4, confirmed JP with EN text), encounter rate and invincible.
 - **Saving:** changes persist through the game's own GameSetting.ini writer. The game rewrites that file from memory on exit.
-- **Still open:** the D1 ImGui page was skipped in favour of D2; the subtitle toggle and model/physics quality (D3); a menu extension API for other pages.
+- **Subtitles (D3), built and tried in game 2026-12-12: works.** A "Subtitles" row (On/Off, live) on the Settings screen, kept in `fahrenheit/ffxo_settings.json` with the voice language. Off: the game's voiced field lines are said with nothing on screen and keep their timing, because the scripts close those windows when the voice ends; the mod's own cutscene lines with a voice show no window and last as long as the voice. Seen in game: the new-game opening (cliff narration, Tidus with the kids at the dock) with nothing on screen, then with subtitles on again; a voiced cutscene line without and with its window. See [docs/re/ffx-exe.md](docs/re/ffx-exe.md), "Voiced lines and subtitles". Not covered yet: battle lines and FMVs. The row itself was not tried on the Settings screen (the `subtitles` command was, and the row calls the same switch).
+- **Still open:** the D1 ImGui page was skipped in favour of D2; model/physics quality (D3); a menu extension API for other pages.
 
 ---
 

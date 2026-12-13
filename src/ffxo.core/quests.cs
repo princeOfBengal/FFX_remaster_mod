@@ -400,7 +400,12 @@ public static unsafe class Quests {
         }
         string[] lines = a?.handler.lines ?? [];
         bool ours = a != null && work != 0 && *(ushort*)(work + 0x2E) == a.worker && a.line < lines.Length;
-        if (!ours) return _n_set_text!(work, storage, stack);
+        if (!ours) {
+            _last_lookup = 0;
+            int r = _n_set_text!(work, storage, stack);
+            if (_inject == 0) Subtitles.text_set(Atel.worker_index(work), _last_lookup);   // not a line of ours
+            return r;
+        }
 
         if (a!.line == 0 && a.handler.once && a.quest.current?.on.Contains(a.handler) == true) ModSave.set_flag(once_key(a.quest, a.handler));
         nint text = _inject = encoded(lines[a.line]);
@@ -416,8 +421,11 @@ public static unsafe class Quests {
     private static nint h_lookup(int text_id) {
         _n_lookup ??= new FhCallHandle<d_text>(new FhCallLocation(TEXT_LOOKUP, 0)).chain_from(_h_lookup!).fnptr;
         nint original = _n_lookup!(text_id);   // keep its side effects (current text id, voice lookup)
+        _last_lookup = original;
         return _inject != 0 ? _inject : original;
     }
+
+    private static nint _last_lookup;   // what the game's lookup returned during the last set-text call
 
     private static bool _talk_over;
 
@@ -561,6 +569,8 @@ public static unsafe class Quests {
             }
             case "despawn": Npcs.despawn_all(); return;
             case "people": log?.Invoke($"Quest cmd: {QuestPeople.describe()}"); return;   // new quest people of this scene
+            case "subtitles" when p.Length == 2:   // "subtitles on|off": the Settings screen's Subtitles row
+                Subtitles.set(p[1] == "on"); log?.Invoke($"Quest cmd: subtitles {(Subtitles.shown ? "on" : "off")}, {Subtitles.hidden_count} line(s) hidden so far"); return;
             case "files" when p.Length == 2:   // "files on|off": log every map and event file the game opens
                 Maps.trace_files = p[1] == "on"; log?.Invoke($"Quest cmd: file trace {(Maps.trace_files ? "on" : "off")}"); return;
             case "maps": Maps.reload(); log?.Invoke($"Quest cmd: {Maps.describe()}"); return;

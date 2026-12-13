@@ -117,7 +117,8 @@ use in the character library so beat scripts can say `"anim": "sit"`.
 **Dialogue:** `text` (`{LF}` new line, `{BREAK}{LF}` new page; about 45 characters per line, 3 lines per page),
 `speaker` (shown as a coloured first line), `voice` (audio file played with the line, stopped when it closes), `auto`
 (close by itself after this many frames instead of waiting for the player), `win` (window 0..7), `at` (`[x, y, align]`,
-default `[256, 448, 4]`). Waits by default.
+default `[256, 448, 4]`). Waits by default. With the Settings screen's Subtitles off, a line with a `voice` shows no
+window and lasts as long as its voice (or its `auto` frames); lines without a voice always show.
 
 **Choices:** `choice` (option texts, up to 4), `prompt` (a title line), `branches` (a label per option, or null to carry
 on), `store` (a mod save key that receives the chosen index, 0-based), `win`, `at`. Waits until the player picks.

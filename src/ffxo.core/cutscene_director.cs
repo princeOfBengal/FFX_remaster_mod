@@ -591,9 +591,18 @@ public static unsafe partial class Cutscenes {
         if (k.text != null) {
             string? voice = k.voice;
             if (voice != null) CutsceneAudio.play("voice", voice, k.volume ?? 1);
-            r.windows.Add(k.win);
-            var page = Dialogue.show(k.win, Dialogue.with_speaker(k.speaker, k.text), k.at, k.auto,
+            Func<bool> page;
+            if (voice != null && !Subtitles.shown) {
+                // subtitles off: no window; the line lasts as long as its voice (or its auto frames)
+                int left = k.auto ?? 0;
+                page = k.auto != null ? () => --left <= 0 : () => !CutsceneAudio.busy("voice");
+                log?.Invoke($"Cutscene {r.cs.id}: frame {r.clock} line said without a subtitle");
+            }
+            else {
+                r.windows.Add(k.win);
+                page = Dialogue.show(k.win, Dialogue.with_speaker(k.speaker, k.text), k.at, k.auto,
                                      voice != null ? () => CutsceneAudio.stop("voice", 4) : null);
+            }
             if (k.waits(true)) r.blocking.Add(page); else r.tasks.Add(page);
         }
 

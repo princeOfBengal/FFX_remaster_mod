@@ -177,8 +177,8 @@ public static unsafe class GameSettings {
 /// <summary>
 ///     Voice language override. FUN_0070b3f0 (FmodVoice::setRegion, module +0x30B3F0) stores the region at +8 and
 ///     sets the voice flag at +4: JP banks ("Voice/JP/...") for regions 0, 3, 4, US banks for 1, 2. Hooking it lets
-///     the voice language differ from the text language. Setting: fahrenheit/ffxo_settings.json
-///     { "voice_language": "game" | "jp" | "en" }, read at startup (the sound system is initialised once).
+///     the voice language differ from the text language. Setting (<see cref="ModSettings"/>):
+///     "voice_language": "game" | "jp" | "en", read at startup (the sound system is initialised once).
 /// </summary>
 public static unsafe class VoiceLanguage {
     [UnmanagedFunctionPointer(CallingConvention.ThisCall)]
@@ -189,23 +189,12 @@ public static unsafe class VoiceLanguage {
     public static int game_region = -1, applied_region = -1;
     public static string setting = "game";
 
-    private static readonly string _settings_path =
-        Path.Combine(Path.GetDirectoryName(Environment.ProcessPath) ?? ".", "fahrenheit", "ffxo_settings.json");
-
-    public static void load_setting() {
-        try {
-            if (!File.Exists(_settings_path)) return;
-            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(_settings_path));
-            if (doc.RootElement.TryGetProperty("voice_language", out var v)) setting = v.GetString() ?? "game";
-        }
-        catch (Exception) { setting = "game"; }
-    }
+    public static void load_setting() => setting = ModSettings.get("voice_language", "game");
 
     /// <summary>Saves the voice language setting (applied at the next start: the sound system initialises once).</summary>
     public static void save_setting(string value) {
         setting = value;
-        try { File.WriteAllText(_settings_path, $"{{ \"voice_language\": \"{value}\" }}" + Environment.NewLine); }
-        catch (IOException) { }
+        ModSettings.set("voice_language", value);
     }
 
     public static bool install(FhModule owner) {
