@@ -245,6 +245,11 @@ These are art targets and performance guides, not limits imposed by the 32-bit p
      - In game (2026-12-13): replaced in the Calm Lands field (standing, walking, running), in battle (stance, attacks, victory pose) and in the campfire opening (a cutscene). 13 draws hidden per frame, no pose failures.
      - Not yet checked: other cutscenes, swimming. Known: our model can be a frame ahead of the game's shadow.
 4. **A4 Shading:** skin, eyes, hair; lighting matched per map.
+   - *Status:* built as a pipeline, proven on Tidus's own game texture (no original art exists yet; final art is asset production). See docs/re/ffx-exe.md, "Character shading".
+     - The model file (`FXM2`) carries tangents, the base texture with its mips, and a material map (roughness, metal, subsurface, hair) drawn as regions over the atlas in `content/models/render/tidus.json`.
+     - The game's own lighting was read from its character shaders (`phyrechrlitshader`, in `FFX_Data.vbf`): an ambient level plus a key light (`Light0`) that only the pixel shader's constants carry. Our shader reads those constants for the draw it replaces, so it follows each map, battle and scene with no per-map setup. It adds shape, skin that wraps red light into the shadow, GGX highlights, hair strand highlights, an eye catch light, smooth-surface reflections and alpha cutouts, on top of the game's light.
+     - In game (2026-12-13): Calm Lands field and a battle. The game's formula rebuilt in our shader matches the original Tidus exactly; our shading is within about 10% of its brightness, with dark leather lifted slightly by its sheen. 7,000 frames, no draw failures.
+     - Not yet checked: cutscenes, night and indoor maps, and scenes whose layout has no `Light0`. Without textures painted for it, the old atlas (which has its own painted shading) limits how far the look can go.
 5. **A5 Physics:** hair and cloth chains with collisions; reset on cuts.
 6. **A6 Faces:** facial retarget plus blinking and look-at.
 7. **A7 Full party** plus outfits; memory and performance pass on the heaviest scenes.

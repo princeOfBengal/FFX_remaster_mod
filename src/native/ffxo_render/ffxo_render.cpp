@@ -10,11 +10,20 @@
 // A3 draws our own character models (.fxm, tools/render/fxm.py) skinned on the GPU: ffxo.core hides the game's draws
 // of the replaced actor and calls ffxo_render_draw_skinned in place of the first of them, with one skinning matrix
 // per joint (inverse bind x the joint's world matrix from the game's live pose, game space).
+//
+// A4 shades them: base colour and material map (roughness, metal, subsurface, hair) from the .fxm, GGX specular,
+// skin that lets red light round into shadow, two-lobe strand highlights on hair, a catch light on wet surfaces
+// (eyes). The light is the game's own for that character: the constant buffer the game bound for the draw we replace
+// (phyrechrlitshader's $Globals, layout in docs/re/ffx-exe.md) is bound to our pixel shader too, and its light level
+// (scene ambient + character ambient + shade colour), key light, fog, eye and view are read from there, so the model
+// follows each map's and scene's lighting the way the game's own model does.
 
 #include <d3d11.h>
 #include <d3dcompiler.h>
+#include <cfloat>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -53,30 +62,186 @@ float4 ps(VO i) : SV_Target {
 }
 )";
 
-// Our skinned models: the vertex is the .fxm one (56 bytes). bones[j] = inverse bind x world, row-vector form.
+// Our skinned models: the vertex is the .fxm one (72 bytes). bones[j] = inverse bind x world, row-vector form.
+// Lighting is done in linear space (the base texture has an sRGB view) and written back in the game's gamma space.
 const char* SKINNED_SHADER = R"(
 cbuffer C : register(b0) {
     row_major float4x4 clip_from_game;
-    row_major float4x4 model;   // unused
-    float4 colour;
+    float4 tint;   // multiplies the base colour (gamma space), or the flat colour without a base texture
+    float4 sub;    // x alpha cutoff (0 = none), y two-sided, z strands along u, w textures present: 1 base, 2 material, 4 normal
+    float4 p0;     // x shape (0 = the game's flat light), y specular, z subsurface, w hair highlights
+    float4 p1;     // x exposure, y shape by the game's key light (else from above the camera), z debug view, w fog
+    float4 p2;     // x the game's Light0 at rows 415-416: 0 not in this layout, 1 there, 2 there if its direction is a unit
 };
 cbuffer B : register(b1) {
     row_major float4x4 bones[256];
 };
-struct VI { float3 p : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD0; uint4 j : BLENDINDICES; float4 w : BLENDWEIGHT; };
-struct VO { float4 p : SV_Position; float3 n : NORMAL; };
+// The game's character constants for the draw we replace (phyrechrlitshader $Globals, preferably its pixel shader's):
+// 3 EyePosition, 4-7 View, 26 GlobalAmbientColor, 27 FogColor + FogNear, 28 FogFar, FogCurve, FogLimit,
+// 30 CharacterAmbientLight, 31 CharacterShadeColor + CharacterShadeCoeff, 32-35 LgtMatVec, 36-39 LgtMatClr;
+// in 80-bone layouts that have it, 415 Light0.m_direction (towards the light) and 416 Light0.m_colorIntensity.
+// All in the game's render space: our game space with X and Y negated.
+cbuffer G : register(b2) {
+    float4 g[417];
+};
+Texture2D base_tex : register(t0);
+Texture2D mat_tex  : register(t1);
+Texture2D nrm_tex  : register(t2);
+SamplerState samp  : register(s0);
+
+static const float3 FLIP = float3(-1, -1, 1);
+static const float PI = 3.14159265;
+
+struct VI { float3 p : POSITION; float3 n : NORMAL; float4 t : TANGENT; float2 uv : TEXCOORD0; uint4 j : BLENDINDICES; float4 w : BLENDWEIGHT; };
+struct VO { float4 p : SV_Position; float3 wp : TEXCOORD1; float3 n : NORMAL; float4 t : TANGENT; float2 uv : TEXCOORD0; };
+struct PO { float4 c : SV_Target0; float4 n : SV_Target1; };
+
 VO vs(VI i) {
     float4x4 m = bones[i.j.x] * i.w.x + bones[i.j.y] * i.w.y + bones[i.j.z] * i.w.z + bones[i.j.w] * i.w.w;
     VO o;
-    float4 g = mul(float4(i.p, 1), m);
-    o.p = mul(g, clip_from_game);
-    o.n = mul(float4(i.n, 0), m).xyz;
+    float4 gp = mul(float4(i.p, 1), m);
+    o.p = mul(gp, clip_from_game);
+    o.wp = gp.xyz * FLIP;
+    o.n = mul(float4(i.n, 0), m).xyz * FLIP;
+    o.t = float4(mul(float4(i.t.xyz, 0), m).xyz * FLIP, i.t.w);
+    o.uv = i.uv;
     return o;
 }
-float4 ps(VO i, bool front : SV_IsFrontFace) : SV_Target {
-    float3 n = normalize(i.n);
-    float l = 0.35 + 0.65 * abs(dot(n, normalize(float3(0.4, -0.8, 0.45))));   // two-sided (hair cards)
-    return float4(colour.rgb * l, 1);
+
+float3 lin(float3 c) { return pow(max(c, 0), 2.2); }
+float3 gam(float3 c) { return pow(max(c, 0), 1 / 2.2); }
+float ggx(float nh, float a) { float a2 = a * a; float d = nh * nh * (a2 - 1) + 1; return a2 / (PI * d * d); }
+float vis(float nv, float nl, float a) { float k = a * 0.5; return 0.25 / ((nv * (1 - k) + k) * (nl * (1 - k) + k)); }
+float3 fresnel(float3 f0, float c) { return f0 + (1 - f0) * pow(1 - c, 5); }
+float strand(float3 T, float3 H, float e) { float th = dot(T, H); return pow(sqrt(saturate(1 - th * th)), e) * smoothstep(-1, 0, th); }
+
+// The game's light for this character, as its own pixel shader has it (gamma space): the level, its Light0 (added as
+// colour x half-Lambert squared), and how far its vertex key light lifts that (only where it is above 1). Its fog:
+// how much, and the colour it fades to.
+float3 game_level() { return g[26].rgb + g[30].rgb + g[31].rgb * g[31].w; }
+bool game_has_light0() {
+    if (p2.x < 0.5) return false;
+    float l = length(g[415].xyz);
+    bool ok = l > 0.95 && l < 1.05 && all(g[416].rgb >= 0) && any(g[416].rgb > 0);
+    return p2.x < 1.5 ? any(g[416].rgb > 0) && l > 0.5 : ok;
+}
+float3 game_light0_dir() { return normalize(g[415].xyz); }
+float3 game_light0(float3 n) {
+    if (!game_has_light0()) return 0;
+    float h = dot(game_light0_dir(), n) * 0.5 + 0.5;
+    return g[416].rgb * h * h;
+}
+float3 game_key_dir() { return -float3(g[32].x, g[33].x, g[34].x); }
+// The camera, from the View rows (rotation rows with the translation in w; the game's fog depth is row 6's dot):
+// EyePosition (row 3) is not always the camera.
+float3 game_camera() { return -(g[4].w * g[4].xyz + g[5].w * g[5].xyz + g[6].w * g[6].xyz); }
+float3 game_boost(float3 n) {
+    float h = (dot(game_key_dir(), n) + 1) * 0.5;
+    return max(float3(g[36].x, g[37].x, g[38].x) * min(h * h, 1) * g[39].x, 1);
+}
+float game_fog(float3 wp) {
+    float depth = abs(dot(float4(wp, 1), g[6]));
+    float f = saturate((depth - g[27].w) / (g[28].x - g[27].w + 0.01));
+    return min(pow(max(f, 1e-6), g[28].y), g[28].z);
+}
+float3 game_fog_colour() {
+    float3 c = g[27].rgb;
+    return clamp(c, 0.4, 0.58) * 1.08 + min(c, 0.4) * 2.1 - 0.47;
+}
+
+PO ps(VO i) {
+    uint has = (uint)sub.w;
+    float4 base = (has & 1) ? base_tex.Sample(samp, i.uv) : float4(1, 1, 1, 1);
+    if (sub.x > 0) clip(base.a - sub.x);
+    float4 mat = (has & 2) ? mat_tex.Sample(samp, i.uv) : float4(0.6, 0, 0, 0);
+    float3 albedo = base.rgb * lin(tint.rgb);
+    float rough = clamp(mat.r, 0.03, 1), metal = mat.g, sss = saturate(mat.b * p0.z), hairy = mat.a;
+
+    float3 ng = normalize(i.n);
+    float3 V = normalize(game_camera() - i.wp);
+    float3 n = ng;
+    if (sub.y > 0 && dot(n, V) < 0) n = -n;            // two-sided: the side facing the camera
+    float3 t = i.t.xyz - n * dot(n, i.t.xyz);
+    t = dot(t, t) > 1e-12 ? normalize(t) : float3(1, 0, 0);
+    float3 b = cross(n, t) * i.t.w;
+    if (has & 4) {
+        float3 tn = nrm_tex.Sample(samp, i.uv).xyz * 2 - 1;
+        n = normalize(tn.x * t + tn.y * b + tn.z * n);
+    }
+    float nv = max(dot(n, V), 1e-4);
+
+    // the game's light for this character: its level, and its Light0 where the layout has one. The direction that
+    // shapes it: Light0, else the vertex key light, else from above the camera.
+    float3 A = game_level();
+    bool key0 = game_has_light0();
+    float3 K = key0 ? g[416].rgb : 0;
+    float3 boost = lin(game_boost(ng)) * p1.x;
+    float3 kd = key0 ? game_light0_dir() : game_key_dir();
+    float3 L = (p1.y > 0 && dot(kd, kd) > 1e-6) ? normalize(kd) : normalize(V + float3(0, 1.4, 0));
+    float d = dot(n, L);
+    float hl = saturate(d * 0.5 + 0.5);
+    // the level: half-Lambert to a power k, scaled so that over the whole sphere it averages 1 (the game's level stays
+    // the level); skin uses a lower power in red, so red light reaches further round into the shadow. Light0 is added
+    // as the game adds it, half-Lambert squared, with the same lower power in red for skin. With Light0 giving the
+    // shape already, the level is shaped half as much.
+    float3 k = lerp(1.6, float3(0.85, 1.3, 1.5), sss);
+    float3 shape = lerp(1, 0.35 + 0.65 * (k + 1) * pow(hl, k), p0.x * (key0 ? 0.5 : 1));
+    float3 wrap = pow(hl, k * 1.25);
+    float3 level = lin(A) * boost;
+    float3 key = lin(K) * boost;
+    float3 irr = lin(A * shape + K * wrap) * boost;
+    float3 diffuse = albedo * (1 - metal) * irr;
+    float3 light = key0 ? key + 0.25 * level : level;    // what lights the highlights
+
+    // specular from the same direction, as bright as the level would make a light there
+    float3 H = normalize(L + V);
+    float nl = saturate(d), nh = saturate(dot(n, H)), vh = saturate(dot(V, H));
+    float a = rough * rough;
+    float3 f0 = lerp(lerp(0.04, 0.028, sss), albedo, metal);
+    float a2 = min(a * 2.2, 1);
+    float lobe = ggx(nh, a) * vis(nv, nl, a);
+    lobe = lerp(lobe, 0.8 * lobe + 0.2 * ggx(nh, a2) * vis(nv, nl, a2), saturate(sss * 2));   // skin: a wider second lobe
+    float3 radiance = light * PI * p0.y;
+    float3 spec = fresnel(f0, vh) * lobe * nl * radiance;
+
+    // hair: two highlights along the strands (Kajiya-Kay), the second tinted by the hair's colour and shifted to the
+    // root; strands run along the texture's v unless the part says u
+    float3 T = sub.z > 0 ? t : b;
+    float lum = dot(base.rgb, float3(0.3, 0.59, 0.11));
+    float shift = (lum - 0.25) * 0.3;
+    float3 T1 = normalize(T + n * (shift + 0.06)), T2 = normalize(T + n * (shift - 0.14));
+    float3 hue = albedo / max(max(albedo.r, albedo.g), max(albedo.b, 1e-3));
+    float3 hair = (strand(T1, H, 90) * 0.3 + strand(T2, H, 24) * 0.35 * hue) * saturate(d + 0.4) * light * p0.w;
+    spec = lerp(spec, hair, hairy);
+
+    // wet surfaces (eyes): a catch light from just above the camera, always visible
+    float wet = saturate((0.15 - rough) / 0.07) * (1 - metal);
+    float3 Lc = normalize(V + float3(0, 0.35, 0)), Hc = normalize(Lc + V);
+    spec += wet * fresnel(0.04, saturate(dot(V, Hc))) * ggx(saturate(dot(n, Hc)), 0.08) * vis(nv, saturate(dot(n, Lc)), 0.08) * (level + key * 0.5) * PI * 0.5 * p0.y;
+
+    // what the surroundings reflect: the level (and some of Light0), brighter from above. Only smooth surfaces show
+    // it, and non-metals a quarter as much: the game's textures paint black far darker than anything that reflects,
+    // and an even reflection over them turns its dark leather and cloth grey.
+    float3 fr = f0 + (max(1 - rough, f0) - f0) * pow(1 - nv, 5);
+    float3 env = fr * lin(A + K * 0.5) * boost * lerp(0.5, 1.1, saturate(n.y * 0.5 + 0.5)) * (1 - rough) * (1 - rough)
+               * lerp(0.25, 1, metal) * p0.y * (1 - hairy * 0.5);
+
+    float3 lit = diffuse + spec + env;
+    int view = (int)p1.z;
+    if (view == 1) lit = albedo;
+    else if (view == 3) lit = 0.5 * (1 - metal) * irr + spec + env;
+    float3 o = gam(lit);
+    if (view == 2) o = mat.rgb + float3(0, mat.a, 0) * 0.5;
+    else if (view == 4) o = n * 0.5 + 0.5;
+    else if (view == 6) o = nv;                    // facing the camera: white, edge-on: black
+    else if (view == 5) o = gam(base.rgb) * tint.rgb * (A + game_light0(ng)) * game_boost(ng);   // the game's own formula
+    if (p1.w > 0 && view != 2 && view != 4 && view != 6) o = lerp(o, game_fog_colour(), game_fog(i.wp));
+
+    PO r;
+    r.c = float4(saturate(o), 1);
+    // the game's second target: the view-space normal (its ambient occlusion reads it)
+    r.n = float4(normalize(float3(dot(ng, g[4].xyz), dot(ng, g[5].xyz), dot(ng, g[6].xyz))), 0.5);
+    return r;
 }
 )";
 
@@ -86,18 +251,41 @@ struct Constants {
     float colour[4];
 };
 
+struct SkinConstants {
+    float clip_from_game[16];
+    float tint[4];
+    float sub[4];
+    float p0[4];
+    float p1[4];
+    float p2[4];
+};
+
 const int MAX_BONES = 256;
+
+// Whether a phyrechrlitshader $Globals of this size (80-bone layouts) has Light0 at byte 6640 (rows 415-416), from
+// every layout in phyrechrlitshader.fx: 0 never, 1 always, 2 some layouts of this size (the shader checks that the
+// direction there is a unit vector).
+float light0_mode(UINT size) {
+    switch (size) {
+    case 7008: case 7072: case 7136: case 7168: case 7200: return 1;
+    case 7040: case 7104: return 2;
+    default: return 0;
+    }
+}
 
 struct Vertex { float p[3], n[3]; };
 
 // ---- .fxm models (layout: tools/render/fxm.py)
-struct Submesh { UINT first, count, segment; float colour[4]; };
+struct Submesh { UINT first, count, segment, flags; INT tex[3]; float alpha_cutoff; float colour[4]; };
+static_assert(sizeof(Submesh) == 48, "FXM2 submesh record");
+const UINT FLAG_TWO_SIDED = 1, FLAG_STRAND_U = 2;
 struct Model {
     std::wstring path;
     bool loaded = false, failed = false;
     std::string note = "not loaded yet";
     UINT joints = 0, vertices = 0, indices = 0;
     std::vector<Submesh> subs;
+    std::vector<ID3D11ShaderResourceView*> textures;
     ID3D11Buffer* vb = nullptr;
     ID3D11Buffer* ib = nullptr;
 };
@@ -106,7 +294,21 @@ ID3D11VertexShader* g_skin_vs;
 ID3D11PixelShader*  g_skin_ps;
 ID3D11InputLayout*  g_skin_layout;
 ID3D11Buffer*       g_bones_cb;
-unsigned            g_skinned_draws;
+ID3D11Buffer*       g_skin_cb;
+ID3D11SamplerState* g_sampler;
+unsigned            g_skinned_draws, g_no_game_constants;
+
+// Shading parameters (ffxo_render_set_shading): shape, specular, subsurface, hair; exposure, key light, view, fog.
+float g_shading[8] = { 0.6f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f };
+
+// The game's character constants, copied once on request (ffxo_render_capture_game_constants) for diagnostics.
+std::mutex          g_capture_lock;
+bool                g_capture_wanted, g_capture_copied;
+ID3D11Buffer*       g_capture_staging;
+UINT                g_capture_size;
+std::vector<float>  g_captured;
+int                 g_capture_stage;        // 0 the buffer our shader reads, 1 the game's VS slot 0, 2 its PS slot 0
+char                g_capture_note[160];
 
 ID3D11Device*            g_dev;
 ID3D11VertexShader*      g_vs;
@@ -215,16 +417,26 @@ bool init(ID3D11DeviceContext* ctx) {
     D3D11_INPUT_ELEMENT_DESC sel[] = {
         { "POSITION",     0, DXGI_FORMAT_R32G32B32_FLOAT,    0, 0,  D3D11_INPUT_PER_VERTEX_DATA, 0 },
         { "NORMAL",       0, DXGI_FORMAT_R32G32B32_FLOAT,    0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "TEXCOORD",     0, DXGI_FORMAT_R32G32_FLOAT,       0, 24, D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "BLENDINDICES", 0, DXGI_FORMAT_R16G16B16A16_UINT,  0, 32, D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "BLENDWEIGHT",  0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 40, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TANGENT",      0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 24, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TEXCOORD",     0, DXGI_FORMAT_R32G32_FLOAT,       0, 40, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "BLENDINDICES", 0, DXGI_FORMAT_R16G16B16A16_UINT,  0, 48, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "BLENDWEIGHT",  0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 56, D3D11_INPUT_PER_VERTEX_DATA, 0 },
     };
-    if (SUCCEEDED(hr)) hr = g_dev->CreateInputLayout(sel, 5, vsb->GetBufferPointer(), vsb->GetBufferSize(), &g_skin_layout);
+    if (SUCCEEDED(hr)) hr = g_dev->CreateInputLayout(sel, 6, vsb->GetBufferPointer(), vsb->GetBufferSize(), &g_skin_layout);
     release(vsb); release(psb);
     D3D11_BUFFER_DESC cbd = {};
     cbd.Usage = D3D11_USAGE_DYNAMIC; cbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     cbd.ByteWidth = MAX_BONES * 64; cbd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     if (SUCCEEDED(hr)) hr = g_dev->CreateBuffer(&cbd, nullptr, &g_bones_cb);
+    cbd.ByteWidth = sizeof(SkinConstants);
+    if (SUCCEEDED(hr)) hr = g_dev->CreateBuffer(&cbd, nullptr, &g_skin_cb);
+    D3D11_SAMPLER_DESC smp = {};
+    smp.Filter = D3D11_FILTER_ANISOTROPIC;
+    smp.AddressU = smp.AddressV = smp.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+    smp.MaxAnisotropy = 8;
+    smp.ComparisonFunc = D3D11_COMPARISON_NEVER;
+    smp.MaxLOD = FLT_MAX;
+    if (SUCCEEDED(hr)) hr = g_dev->CreateSamplerState(&smp, &g_sampler);
     if (FAILED(hr)) return fail("skinned shader objects", hr);
     snprintf(g_status, sizeof g_status, "ready");
     return true;
@@ -239,31 +451,99 @@ bool load_model(Model& m) {
     fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
     if (n > 0) { d.resize((size_t)n); if (fread(d.data(), 1, (size_t)n, f) != (size_t)n) d.clear(); }
     fclose(f);
-    struct Header { char magic[4]; UINT version, joints, vertices, indices, submeshes, r0, r1; };
-    const size_t JOINT = 32 + 4 + 64, SUB = 28, VERT = 56;
+    struct Header { char magic[4]; UINT version, joints, vertices, indices, submeshes, textures, reserved; };
+    struct TexHeader { UINT format, width, height, levels, size, reserved; };
+    const size_t JOINT = 32 + 4 + 64, VERT = 72;
     if (d.size() < sizeof(Header)) { m.failed = true; m.note = "file too short"; return false; }
     Header h; memcpy(&h, d.data(), sizeof h);
-    if (memcmp(h.magic, "FXM1", 4) != 0 || h.version != 1) { m.failed = true; m.note = "not an FXM1 file"; return false; }
-    size_t sub_at = sizeof h + h.joints * JOINT, vert_at = sub_at + h.submeshes * SUB, idx_at = vert_at + (size_t)h.vertices * VERT;
-    if (idx_at + (size_t)h.indices * 4 != d.size()) { m.failed = true; m.note = "size does not match its header"; return false; }
+    if (memcmp(h.magic, "FXM2", 4) != 0 || h.version != 2) { m.failed = true; m.note = "not an FXM2 file (tools/render/fxm.py build)"; return false; }
     if (h.joints > MAX_BONES) { m.failed = true; m.note = "more than 256 joints"; return false; }
-    m.joints = h.joints; m.vertices = h.vertices; m.indices = h.indices;
+    size_t at = sizeof h + h.joints * JOINT;
+    if (at + (size_t)h.submeshes * sizeof(Submesh) > d.size()) { m.failed = true; m.note = "file too short for its submeshes"; return false; }
     for (UINT i = 0; i < h.submeshes; i++) {
-        Submesh s; memcpy(&s, d.data() + sub_at + i * SUB, SUB);
+        Submesh s; memcpy(&s, d.data() + at, sizeof s);
+        at += sizeof s;
         m.subs.push_back(s);
     }
+    HRESULT hr = S_OK;
+    for (UINT i = 0; i < h.textures && SUCCEEDED(hr); i++) {
+        TexHeader th;
+        if (at + sizeof th > d.size()) { m.failed = true; m.note = "file too short for its textures"; return false; }
+        memcpy(&th, d.data() + at, sizeof th);
+        at += sizeof th;
+        if (at + th.size > d.size() || th.levels == 0 || th.levels > 16) { m.failed = true; m.note = "a texture is cut short"; return false; }
+        bool block = th.format >= 70 && th.format <= 84;   // BC1-BC5
+        UINT block_bytes = (th.format >= 70 && th.format <= 72) || (th.format >= 79 && th.format <= 81) ? 8 : 16;
+        D3D11_SUBRESOURCE_DATA levels[16] = {};
+        size_t off = at;
+        for (UINT l = 0; l < th.levels; l++) {
+            UINT w = th.width >> l ? th.width >> l : 1, hh = th.height >> l ? th.height >> l : 1;
+            UINT pitch = block ? ((w + 3) / 4) * block_bytes : w * 4;
+            UINT rows = block ? (hh + 3) / 4 : hh;
+            levels[l].pSysMem = d.data() + off;
+            levels[l].SysMemPitch = pitch;
+            off += (size_t)pitch * rows;
+        }
+        if (off != at + th.size) { m.failed = true; m.note = "a texture's levels do not add up to its size"; return false; }
+        D3D11_TEXTURE2D_DESC td = {};
+        td.Width = th.width; td.Height = th.height; td.MipLevels = th.levels; td.ArraySize = 1;
+        td.Format = (DXGI_FORMAT)th.format; td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_IMMUTABLE; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        ID3D11Texture2D* tex = nullptr;
+        ID3D11ShaderResourceView* srv = nullptr;
+        hr = g_dev->CreateTexture2D(&td, levels, &tex);
+        if (SUCCEEDED(hr)) hr = g_dev->CreateShaderResourceView(tex, nullptr, &srv);
+        release(tex);
+        m.textures.push_back(srv);
+        at += th.size + ((4 - th.size % 4) % 4);
+    }
+    if (FAILED(hr)) { m.failed = true; m.note = "a texture could not be made"; return false; }
+    size_t vert_at = at, idx_at = vert_at + (size_t)h.vertices * VERT;
+    if (idx_at + (size_t)h.indices * 4 != d.size()) { m.failed = true; m.note = "size does not match its header"; return false; }
+    for (const Submesh& s : m.subs)
+        for (INT t : s.tex)
+            if (t < -1 || t >= (INT)m.textures.size()) { m.failed = true; m.note = "a submesh names a texture that is not there"; return false; }
+    m.joints = h.joints; m.vertices = h.vertices; m.indices = h.indices;
     D3D11_BUFFER_DESC bd = {};
     D3D11_SUBRESOURCE_DATA sd = {};
     bd.Usage = D3D11_USAGE_IMMUTABLE;
     bd.ByteWidth = h.vertices * (UINT)VERT; bd.BindFlags = D3D11_BIND_VERTEX_BUFFER; sd.pSysMem = d.data() + vert_at;
-    HRESULT hr = g_dev->CreateBuffer(&bd, &sd, &m.vb);
+    hr = g_dev->CreateBuffer(&bd, &sd, &m.vb);
     bd.ByteWidth = h.indices * 4; bd.BindFlags = D3D11_BIND_INDEX_BUFFER; sd.pSysMem = d.data() + idx_at;
     if (SUCCEEDED(hr)) hr = g_dev->CreateBuffer(&bd, &sd, &m.ib);
     if (FAILED(hr)) { m.failed = true; m.note = "buffers could not be made"; return false; }
-    char t[160];
-    snprintf(t, sizeof t, "%u joints, %u vertices, %u triangles, %u submeshes", h.joints, h.vertices, h.indices / 3, h.submeshes);
+    char t[200];
+    snprintf(t, sizeof t, "%u joints, %u vertices, %u triangles, %u submeshes, %u textures", h.joints, h.vertices,
+             h.indices / 3, h.submeshes, h.textures);
     m.note = t;
     return true;
+}
+
+// Render thread: a copy of the game's constants `cb` for diagnostics, when one was asked for. The copy goes to a
+// staging buffer at one draw and is read back at a later one, so the GPU is never waited on.
+void capture_game_constants(ID3D11DeviceContext* ctx, ID3D11Buffer* cb) {
+    std::lock_guard<std::mutex> lock(g_capture_lock);
+    if (g_capture_copied && g_capture_staging) {
+        D3D11_MAPPED_SUBRESOURCE ms;
+        if (SUCCEEDED(ctx->Map(g_capture_staging, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &ms))) {
+            g_captured.assign((const float*)ms.pData, (const float*)ms.pData + g_capture_size / 4);
+            ctx->Unmap(g_capture_staging, 0);
+            g_capture_copied = false;
+        }
+        return;
+    }
+    if (!g_capture_wanted || !cb) return;
+    D3D11_BUFFER_DESC bd; cb->GetDesc(&bd);
+    if (!g_capture_staging || g_capture_size != bd.ByteWidth) {
+        release(g_capture_staging);
+        D3D11_BUFFER_DESC sd = {};
+        sd.ByteWidth = bd.ByteWidth; sd.Usage = D3D11_USAGE_STAGING; sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (FAILED(g_dev->CreateBuffer(&sd, nullptr, &g_capture_staging))) return;
+        g_capture_size = bd.ByteWidth;
+    }
+    ctx->CopyResource(g_capture_staging, cb);
+    g_capture_wanted = false;
+    g_capture_copied = true;
 }
 
 // The depth-stencil state for the depth function the game is drawing with (test and write, no stencil).
@@ -325,7 +605,8 @@ struct Saved {
     ID3D11GeometryShader* gs; ID3D11ClassInstance* gs_ci[256]; UINT gs_nci;
     ID3D11HullShader* hs; ID3D11ClassInstance* hs_ci[256]; UINT hs_nci;
     ID3D11DomainShader* ds; ID3D11ClassInstance* ds_ci[256]; UINT ds_nci;
-    ID3D11Buffer* vs_cb[2]; ID3D11Buffer* ps_cb;
+    ID3D11Buffer* vs_cb[2]; ID3D11Buffer* ps_cb[3];
+    ID3D11ShaderResourceView* ps_srv[3]; ID3D11SamplerState* ps_samp;
     D3D11_PRIMITIVE_TOPOLOGY topology;
     ID3D11Buffer* ib; DXGI_FORMAT ib_format; UINT ib_offset;
     ID3D11Buffer* vb; UINT vb_stride, vb_offset;
@@ -343,7 +624,9 @@ void save(ID3D11DeviceContext* c, Saved& s) {
     c->HSGetShader(&s.hs, s.hs_ci, &s.hs_nci);
     c->DSGetShader(&s.ds, s.ds_ci, &s.ds_nci);
     c->VSGetConstantBuffers(0, 2, s.vs_cb);
-    c->PSGetConstantBuffers(0, 1, &s.ps_cb);
+    c->PSGetConstantBuffers(0, 3, s.ps_cb);
+    c->PSGetShaderResources(0, 3, s.ps_srv);
+    c->PSGetSamplers(0, 1, &s.ps_samp);
     c->IAGetPrimitiveTopology(&s.topology);
     c->IAGetIndexBuffer(&s.ib, &s.ib_format, &s.ib_offset);
     c->IAGetVertexBuffers(0, 1, &s.vb, &s.vb_stride, &s.vb_offset);
@@ -365,7 +648,11 @@ void restore(ID3D11DeviceContext* c, Saved& s) {
     for (UINT i = 0; i < s.hs_nci; i++) release(s.hs_ci[i]);
     for (UINT i = 0; i < s.ds_nci; i++) release(s.ds_ci[i]);
     c->VSSetConstantBuffers(0, 2, s.vs_cb); release(s.vs_cb[0]); release(s.vs_cb[1]);
-    c->PSSetConstantBuffers(0, 1, &s.ps_cb); release(s.ps_cb);
+    c->PSSetConstantBuffers(0, 3, s.ps_cb);
+    for (auto& b : s.ps_cb) release(b);
+    c->PSSetShaderResources(0, 3, s.ps_srv);
+    for (auto& v : s.ps_srv) release(v);
+    c->PSSetSamplers(0, 1, &s.ps_samp); release(s.ps_samp);
     c->IASetPrimitiveTopology(s.topology);
     c->IASetIndexBuffer(s.ib, s.ib_format, s.ib_offset); release(s.ib);
     c->IASetVertexBuffers(0, 1, &s.vb, &s.vb_stride, &s.vb_offset); release(s.vb);
@@ -428,29 +715,60 @@ API int ffxo_render_draw_skinned(ID3D11DeviceContext* ctx, const float* clip_fro
 
     Saved s;
     save(ctx, s);
+    // the game's character constants for the draw being replaced: our pixel shader reads its light, fog and camera
+    // from them. Its pixel shader's buffer (PS slot 0) when that is an 80-bone layout, since only the pixel shader's
+    // carries Light0; else its vertex shader's (VS slot 0). The rows up to 83 are the same in every layout.
+    D3D11_BUFFER_DESC vd = {}, pd = {};
+    if (s.vs_cb[0]) s.vs_cb[0]->GetDesc(&vd);
+    if (s.ps_cb[0]) s.ps_cb[0]->GetDesc(&pd);
+    bool use_ps = s.ps_cb[0] && pd.ByteWidth >= 6912 && pd.ByteWidth <= 7200;
+    ID3D11Buffer* game_cb = use_ps ? s.ps_cb[0] : s.vs_cb[0];
+    UINT game_size = use_ps ? pd.ByteWidth : vd.ByteWidth;
+    if (!game_cb || game_size < 84 * 16) { g_no_game_constants++; restore(ctx, s); return -1; }
+    float light0 = light0_mode(game_size);
+    if (g_capture_wanted) {
+        static const char* names[3] = { "the buffer we read", "VS slot 0", "PS slot 0" };
+        snprintf(g_capture_note, sizeof g_capture_note, "captured from %s; we read the game's %s (%u bytes, Light0 %s); "
+                 "its VS slot 0 holds %u bytes, its PS slot 0 %u", names[g_capture_stage], use_ps ? "PS slot 0" : "VS slot 0",
+                 game_size, light0 == 0 ? "none" : light0 == 1 ? "at row 415" : "at row 415 if its direction is a unit",
+                 vd.ByteWidth, pd.ByteWidth);
+    }
+    capture_game_constants(ctx, g_capture_stage == 1 ? s.vs_cb[0] : g_capture_stage == 2 ? s.ps_cb[0] : game_cb);
     set_common(ctx, dss);
     ctx->VSSetShader(g_skin_vs, nullptr, 0);
     ctx->PSSetShader(g_skin_ps, nullptr, 0);
     ctx->IASetInputLayout(g_skin_layout);
-    UINT stride = 56, offset = 0;
+    UINT stride = 72, offset = 0;
     ctx->IASetVertexBuffers(0, 1, &m.vb, &stride, &offset);
     ctx->IASetIndexBuffer(m.ib, DXGI_FORMAT_R32_UINT, 0);
+    ctx->PSSetSamplers(0, 1, &g_sampler);
     D3D11_MAPPED_SUBRESOURCE mb;
     int drawn = 0;
     if (SUCCEEDED(ctx->Map(g_bones_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mb))) {
         memcpy(mb.pData, bones, (size_t)m.joints * 64);
         ctx->Unmap(g_bones_cb, 0);
-        ID3D11Buffer* cbs[2] = { g_cb, g_bones_cb };
+        ID3D11Buffer* cbs[3] = { g_skin_cb, g_bones_cb, game_cb };
         ctx->VSSetConstantBuffers(0, 2, cbs);
-        ctx->PSSetConstantBuffers(0, 1, &g_cb);
+        ctx->PSSetConstantBuffers(0, 3, cbs);
         for (const Submesh& sm : m.subs) {
             D3D11_MAPPED_SUBRESOURCE mc;
-            if (FAILED(ctx->Map(g_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mc))) break;
-            Constants* k = (Constants*)mc.pData;
+            if (FAILED(ctx->Map(g_skin_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mc))) break;
+            SkinConstants* k = (SkinConstants*)mc.pData;
             memcpy(k->clip_from_game, clip_from_game, sizeof k->clip_from_game);
-            memset(k->model, 0, sizeof k->model);
-            memcpy(k->colour, sm.colour, sizeof k->colour);
-            ctx->Unmap(g_cb, 0);
+            memcpy(k->tint, sm.colour, sizeof k->tint);
+            ID3D11ShaderResourceView* srv[3] = {};
+            UINT has = 0;
+            for (int t = 0; t < 3; t++)
+                if (sm.tex[t] >= 0 && m.textures[(size_t)sm.tex[t]]) { srv[t] = m.textures[(size_t)sm.tex[t]]; has |= 1u << t; }
+            k->sub[0] = sm.alpha_cutoff;
+            k->sub[1] = (sm.flags & FLAG_TWO_SIDED) ? 1.f : 0.f;
+            k->sub[2] = (sm.flags & FLAG_STRAND_U) ? 1.f : 0.f;
+            k->sub[3] = (float)has;
+            memcpy(k->p0, g_shading, sizeof k->p0);
+            memcpy(k->p1, g_shading + 4, sizeof k->p1);
+            k->p2[0] = light0;
+            ctx->Unmap(g_skin_cb, 0);
+            ctx->PSSetShaderResources(0, 3, srv);
             ctx->DrawIndexed(sm.count, sm.first, 0);
             drawn++;
         }
@@ -458,6 +776,38 @@ API int ffxo_render_draw_skinned(ID3D11DeviceContext* ctx, const float* clip_fro
     restore(ctx, s);
     g_skinned_draws++;
     return drawn;
+}
+
+// Shading parameters for our models (up to 8 floats, in order): shape (0 = the game's flat light .. 1), specular,
+// subsurface, hair highlights, exposure, shape by the game's key light (1) or from above the camera (0), debug view
+// (0 shaded, 1 base colour, 2 material map, 3 light only, 4 normals, 5 the game's own formula, 6 facing), fog (1 on).
+API void ffxo_render_set_shading(const float* p, int count) {
+    for (int i = 0; i < count && i < 8; i++) g_shading[i] = p[i];
+}
+
+API int ffxo_render_get_shading(float* out, int count) {
+    int n = count < 8 ? count : 8;
+    for (int i = 0; i < n; i++) out[i] = g_shading[i];
+    return n;
+}
+
+// Asks for a copy of the game's character constants at our next draw (read back a draw or two later).
+API void ffxo_render_capture_game_constants() {
+    std::lock_guard<std::mutex> lock(g_capture_lock);
+    g_captured.clear();
+    g_capture_wanted = true;
+}
+
+// Which of the game's buffers the next capture copies: 0 the one our shader reads (the default), 1 its VS slot 0
+// constants, 2 its PS slot 0 constants.
+API void ffxo_render_set_capture_stage(int stage) { g_capture_stage = stage >= 0 && stage <= 2 ? stage : 0; }
+
+// The captured constants (floats), once they have arrived: returns how many were copied to `out` (0 = not yet).
+API int ffxo_render_read_game_constants(float* out, int max_floats) {
+    std::lock_guard<std::mutex> lock(g_capture_lock);
+    int n = (int)g_captured.size() < max_floats ? (int)g_captured.size() : max_floats;
+    if (n > 0) memcpy(out, g_captured.data(), (size_t)n * 4);
+    return n;
 }
 
 // Draws `count` debug objects with the game's currently bound render target, depth buffer and viewport.
@@ -506,8 +856,9 @@ API const char* ffxo_render_status() {
         models += models.empty() ? "" : "; ";
         models += "model " + std::to_string(&m - g_models.data()) + ": " + m.note;
     }
-    snprintf(out, sizeof out, "%s; %u box frames, %u skinned draws, %u skipped (no target or depth buffer bound); %s%s%s",
-             g_status, g_draws, g_skinned_draws, g_skipped, g_targets[0] ? g_targets : "no draw yet",
-             models.empty() ? "" : "; ", models.c_str());
+    snprintf(out, sizeof out, "%s; %u box frames, %u skinned draws, %u skipped (no target or depth buffer bound), "
+             "%u without the game's constants; %s%s%s%s%s",
+             g_status, g_draws, g_skinned_draws, g_skipped, g_no_game_constants, g_targets[0] ? g_targets : "no draw yet",
+             models.empty() ? "" : "; ", models.c_str(), g_capture_note[0] ? "; last capture: " : "", g_capture_note);
     return out;
 }

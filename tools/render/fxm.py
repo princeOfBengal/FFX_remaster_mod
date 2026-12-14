@@ -1,28 +1,51 @@
 #!/usr/bin/env python3
-"""Our runtime character models (.fxm) for the sidecar renderer (plan 5.2, milestone A3).
+"""Our runtime character models (.fxm) for the sidecar renderer (plan 5.2, milestones A3 and A4).
 
-    .venv\\Scripts\\python.exe -I tools\\render\\fxm.py build          # every content/models/render/*.json
+    .venv\\Scripts\\python.exe -I tools\\render\\fxm.py build             # every content/models/render/*.json
     .venv\\Scripts\\python.exe -I tools\\render\\fxm.py info <file.fxm>
+    .venv\\Scripts\\python.exe -I tools\\render\\fxm.py preview <name>    # the material map over the base texture, as PNG
 
-A spec (content/models/render/<name>.json) says which actor the model replaces and where its geometry comes from:
+A spec (content/models/render/<name>.json) says which actor the model replaces, where its geometry and textures come
+from, and what each part of the texture is made of:
 
-    {"chr": 1, "source": "c001", "parts": [{"name": "hair", "segments": [0, 1, 2, 3], "colour": [0.86, 0.72, 0.38]}, ...]}
+    {"chr": 1, "source": "c001", "base_texture": "c001",
+     "material_map": {"size": 512, "default": "cloth",
+                      "materials": {"cloth": {"roughness": 0.75}, "skin": {"roughness": 0.5, "subsurface": 1}, ...},
+                      "regions": [["skin", 420, 40, 640, 270], ...]},
+     "alpha_cutoff": 0.5,
+     "parts": [{"name": "hair", "segments": [0, 1, 2, 3], "two_sided": true, "strand": "v"}, ...]}
 
 - "chr": the actor's chr_id (1 = Tidus) whose draws are hidden and replaced.
 - "source": a game model name (or a .dae.phyre path). For now the geometry is the game's own model, skinned to the
   game's skeleton; models authored in glTF come later (plan 5.2, "Model format").
-- "parts": a flat colour per group of segments (no textures until A4); segments not listed get the last part's colour.
+- "base_texture": the colour texture (sRGB, alpha = coverage). A game texture name (chr/pc/<source>/tex/d3d11/<name>
+  .dds.phyre, kept in its block format with its mips), an archive path, or a PNG (stored uncompressed with mips).
+  Without one, each part is drawn in its flat "colour".
+- "normal_texture": optional PNG, tangent space (+Y = along the texture's v), stored uncompressed with mips.
+- "material_map": what the surface is made of, per texel of the base texture: roughness, metal, subsurface (skin) and
+  hair (strand highlights) in 0..1. "materials" names sets of those values (missing ones are 0, roughness 0.6);
+  "regions" paint them as rectangles [material, x0, y0, x1, y1] in base-texture pixels, later ones over earlier ones;
+  the rest is "default". "size" is the map's width (its height follows the base texture's aspect).
+- "alpha_cutoff": texels with less alpha are not drawn (0 = no test). A part may override it.
+- "parts": per group of segments: "two_sided" (light the side facing the camera; hair cards, thin cloth), "strand"
+  ("v" or "u": which texture direction hair strands run along), "tint" (multiplies the base colour), "colour" (flat
+  colour when there is no base texture). Segments not listed use the last part.
 
 The output, content/models/render/build/<name>.fxm, is made from the game's files, so it is gitignored. The core
 project ships it as resources/models/<name>.fxm, next to the spec.
 
 File layout (little-endian), all in the game's model space (Y down, game units):
-    header   'FXM1', version 1, joint count, vertex count, index count, submesh count, 2 reserved u32
+    header   'FXM2', version 2, joint count, vertex count, index count, submesh count, texture count, 1 reserved u32
     joints   per joint: name (32 bytes, NUL padded), parent (i32), inverse bind matrix (16 floats, the game's
              column-major layout, i.e. row-vector form when read row by row)
-    submeshes per submesh: first index, index count, source segment (u32 each), colour (4 floats)
-    vertices per vertex (56 bytes): position (3 floats), normal (3 floats), uv (2 floats),
-             joints (4 x u16, hierarchy indices), weights (4 floats, summing to 1)
+    submeshes per submesh (48 bytes): first index, index count, source segment, flags (u32 each; bit 0 two-sided,
+             bit 1 strands along u), base, material and normal texture (i32 each, -1 = none), alpha cutoff (float),
+             tint or flat colour (4 floats)
+    textures per texture: DXGI format, width, height, mip levels, data bytes, 1 reserved (u32 each), then the levels
+             largest first, back to back (block-compressed rows of 4x4 blocks, or 4 bytes a pixel)
+    vertices per vertex (72 bytes): position (3 floats), normal (3 floats), tangent (3 floats + handedness, the sign
+             of the bitangent: b = cross(n, t) * w), uv (2 floats), joints (4 x u16, hierarchy indices),
+             weights (4 floats, summing to 1)
     indices  u32 each, relative to the start of the vertex array
 """
 from __future__ import annotations
@@ -42,16 +65,148 @@ sys.path.insert(0, str(ROOT / "tools" / "maps"))
 from character import load  # noqa: E402
 from model import extract, mat_inv, world_matrices  # noqa: E402
 from phyre import Cluster  # noqa: E402
+import texture as phyre_texture  # noqa: E402
 
 SPECS = ROOT / "content" / "models" / "render"
 BUILD = SPECS / "build"
-MAGIC, VERSION = b"FXM1", 1
-VERTEX = struct.Struct("<3f3f2f4H4f")
-assert VERTEX.size == 56
+MAGIC, VERSION = b"FXM2", 2
+HEADER = struct.Struct("<4s7I")
+JOINT_BYTES = 32 + 4 + 64
+SUBMESH = struct.Struct("<4I3if4f")
+TEXHEAD = struct.Struct("<6I")
+VERTEX = struct.Struct("<3f3f4f2f4H4f")
+assert VERTEX.size == 72 and SUBMESH.size == 48
+
+# DXGI formats (sRGB views for colour: the shader then lights in linear space)
+DXGI = {"DXT1": 72, "DXT3": 75, "DXT5": 78, "ARGB8": 91, "RGBA8_SRGB": 29, "RGBA8": 28}
+BLOCK_BYTES = {71: 8, 72: 8, 74: 16, 75: 16, 77: 16, 78: 16, 83: 16}
+TEXTURE_KINDS = ("base", "material", "normal")
+FLAG_TWO_SIDED, FLAG_STRAND_U = 1, 2
+MATERIAL_KEYS = ("roughness", "metal", "subsurface", "hair")
 
 
 def _stream(streams: dict, name: str):
     return streams.get("Skinnable" + name) or streams.get(name)
+
+
+def level_bytes(fmt: int, w: int, h: int) -> int:
+    if fmt in BLOCK_BYTES:
+        return max(1, (w + 3) // 4) * max(1, (h + 3) // 4) * BLOCK_BYTES[fmt]
+    return w * h * 4
+
+
+def level_dims(w: int, h: int, levels: int) -> list[tuple[int, int]]:
+    return [(max(1, w >> i), max(1, h >> i)) for i in range(levels)]
+
+
+def mip_chain(rgba: np.ndarray) -> list[bytes]:
+    """Every level of an RGBA8 image (h x w x 4), largest first, each the 2x2 average of the one before."""
+    out = [rgba.astype(np.uint8).tobytes()]
+    img = rgba.astype(np.float32)
+    while img.shape[0] > 1 or img.shape[1] > 1:
+        h, w = img.shape[:2]
+        if h > 1:
+            img = 0.5 * (img[0:h - h % 2:2] + img[1:h - h % 2 + 1:2])
+        if w > 1:
+            img = 0.5 * (img[:, 0:w - w % 2:2] + img[:, 1:w - w % 2 + 1:2])
+        out.append(np.clip(img + 0.5, 0, 255).astype(np.uint8).tobytes())
+    return out
+
+
+class TextureData:
+    def __init__(self, kind: str, fmt: int, width: int, height: int, levels: list[bytes], source: str):
+        self.kind, self.fmt, self.width, self.height, self.levels, self.source = kind, fmt, width, height, levels, source
+
+    def pack(self) -> bytes:
+        data = b"".join(self.levels)
+        pad = (-len(data)) % 4
+        return TEXHEAD.pack(self.fmt, self.width, self.height, len(self.levels), len(data), 0) + data + b"\0" * pad
+
+
+def _game_texture_path(name: str, source: str) -> str:
+    if name.lower().startswith("ffx_data/") or name.lower().endswith(".phyre"):
+        return name
+    return f"ffx_data/gamedata/ps3data/chr/pc/{source}/tex/d3d11/{name}.dds.phyre"
+
+
+def load_colour_texture(kind: str, name: str, source: str, srgb: bool) -> tuple[TextureData, np.ndarray]:
+    """A texture as stored in the .fxm, plus its largest level decoded (RGBA8) for previews and checks."""
+    p = Path(name)
+    if not p.is_absolute():
+        p = SPECS / name
+    if p.suffix.lower() == ".png":
+        w, h, rgba = phyre_texture.png_read(p)
+        img = np.frombuffer(rgba, np.uint8).reshape(h, w, 4)
+        fmt = DXGI["RGBA8_SRGB"] if srgb else DXGI["RGBA8"]
+        return TextureData(kind, fmt, w, h, mip_chain(img), str(p)), img
+    path, data = load(_game_texture_path(name, source))
+    t = phyre_texture.read(data, path)
+    levels = [t.level(i)[2] for i in range(t.levels)]
+    fmt = DXGI[t.fmt]
+    if not srgb:
+        fmt = {72: 71, 75: 74, 78: 77, 91: 87}[fmt]
+    img = np.frombuffer(bytes(phyre_texture.decode(t.fmt, t.width, t.height, levels[0])), np.uint8).reshape(t.height, t.width, 4)
+    return TextureData(kind, fmt, t.width, t.height, levels, path), img
+
+
+def material_map(spec: dict, base_w: int, base_h: int) -> tuple[TextureData, np.ndarray, list[str]]:
+    """The material map (RGBA8: roughness, metal, subsurface, hair) painted from the spec's regions."""
+    mm = spec["material_map"]
+    mats = {}
+    for name, v in mm.get("materials", {}).items():
+        unknown = set(v) - set(MATERIAL_KEYS)
+        if unknown:
+            raise ValueError(f"material {name}: unknown keys {sorted(unknown)}")
+        mats[name] = [float(v.get("roughness", 0.6)), float(v.get("metal", 0)), float(v.get("subsurface", 0)), float(v.get("hair", 0))]
+    w = int(mm.get("size", 512))
+    h = max(1, round(w * base_h / base_w))
+    default = mm.get("default")
+    if default is not None and default not in mats:
+        raise ValueError(f"material_map default {default!r} is not among its materials")
+    img = np.zeros((h, w, 4), np.float32)
+    img[:] = mats[default] if default else [0.6, 0, 0, 0]
+    notes = []
+    sx, sy = w / base_w, h / base_h
+    for r in mm.get("regions", []):
+        name, x0, y0, x1, y1 = r
+        if name not in mats:
+            raise ValueError(f"region {r}: no material {name!r}")
+        if not (0 <= x0 < x1 <= base_w and 0 <= y0 < y1 <= base_h):
+            raise ValueError(f"region {r}: outside the {base_w}x{base_h} base texture")
+        img[int(y0 * sy):max(int(y0 * sy) + 1, round(y1 * sy)), int(x0 * sx):max(int(x0 * sx) + 1, round(x1 * sx))] = mats[name]
+    counts = {n: 0 for n in mats}
+    flat = img.reshape(-1, 4)
+    for n, v in mats.items():
+        counts[n] = int(np.all(np.abs(flat - v) < 1e-6, axis=1).sum())
+    notes.append(", ".join(f"{n} {100 * c / len(flat):.1f}%" for n, c in counts.items()))
+    rgba = np.clip(img * 255 + 0.5, 0, 255).astype(np.uint8)
+    return TextureData("material", DXGI["RGBA8"], w, h, mip_chain(rgba), "regions"), rgba, notes
+
+
+def build_textures(spec: dict) -> tuple[list[TextureData], dict, list[str]]:
+    """The model's textures and the index of each kind (-1 = none)."""
+    textures: list[TextureData] = []
+    index = {k: -1 for k in TEXTURE_KINDS}
+    notes = []
+    base_img = None
+    if spec.get("base_texture"):
+        t, base_img = load_colour_texture("base", spec["base_texture"], spec["source"], srgb=True)
+        index["base"] = len(textures)
+        textures.append(t)
+        notes.append(f"base {t.width}x{t.height}, {len(t.levels)} levels, DXGI {t.fmt}, from {t.source}")
+    if spec.get("material_map"):
+        if base_img is None:
+            raise ValueError("a material_map needs a base_texture (its regions are in base-texture pixels)")
+        t, _, mnotes = material_map(spec, base_img.shape[1], base_img.shape[0])
+        index["material"] = len(textures)
+        textures.append(t)
+        notes.append(f"material map {t.width}x{t.height}: " + "; ".join(mnotes))
+    if spec.get("normal_texture"):
+        t, _ = load_colour_texture("normal", spec["normal_texture"], spec["source"], srgb=False)
+        index["normal"] = len(textures)
+        textures.append(t)
+        notes.append(f"normal map {t.width}x{t.height}")
+    return textures, index, notes
 
 
 def build_model(spec: dict) -> tuple[bytes, dict]:
@@ -59,12 +214,14 @@ def build_model(spec: dict) -> tuple[bytes, dict]:
     m = extract(Cluster(path, data))
     n_joints = len(m.parents)
     ibm = [mat_inv(w) for w in world_matrices(m)]
-    parts = spec.get("parts") or [{"name": "all", "colour": [0.7, 0.7, 0.7]}]
-    colour_of = {}
+    textures, tex_index, tex_notes = build_textures(spec)
+    parts = spec.get("parts") or [{"name": "all"}]
+    part_of = {}
     for p in parts:
         for s in p.get("segments", []):
-            colour_of[s] = p["colour"]
-    default = parts[-1]["colour"]
+            part_of[s] = p
+    default_part = parts[-1]
+    cutoff = float(spec.get("alpha_cutoff", 0.0))
 
     verts = bytearray()
     indices: list[int] = []
@@ -84,6 +241,7 @@ def build_model(spec: dict) -> tuple[bytes, dict]:
         ln = np.linalg.norm(nrm, axis=1, keepdims=True)
         nrm = np.where(ln > 1e-8, nrm / np.maximum(ln, 1e-8), np.array([0, -1, 0], np.float32))
         uv = np.array(st["ST"].values, dtype=np.float32)[:, :2] if "ST" in st else np.zeros((n, 2), np.float32)
+        tan = tangents(st, pos, nrm, uv, s.indices)
         if "SkinIndices" in st and "SkinWeights" in st and s.bone_palette:
             palette = np.array([h for h, _ in s.bone_palette], dtype=np.int64)
             local = np.clip(np.array(st["SkinIndices"].values, dtype=np.int64)[:, :4], 0, len(palette) - 1)
@@ -98,50 +256,96 @@ def build_model(spec: dict) -> tuple[bytes, dict]:
         # weightless vertices (the game draws them collapsed): keep them on the first palette joint
         w = np.where(total > 1e-8, w / np.maximum(total, 1e-8), np.array([1, 0, 0, 0], np.float32))
         for i in range(n):
-            verts += VERTEX.pack(*pos[i], *nrm[i], *uv[i], *(int(x) for x in joints[i]), *w[i])
+            verts += VERTEX.pack(*pos[i], *nrm[i], *tan[i], *uv[i], *(int(x) for x in joints[i]), *w[i])
         first = len(indices)
         indices += [base + int(x) for x in s.indices]
-        col = list(colour_of.get(s.index, default))
-        subs.append((first, len(s.indices), s.index, (col + [1.0])[:4]))
+        part = part_of.get(s.index, default_part)
+        flags = (FLAG_TWO_SIDED if part.get("two_sided") else 0) | (FLAG_STRAND_U if part.get("strand", "v") == "u" else 0)
+        if tex_index["base"] >= 0:
+            col = list(part.get("tint", [1.0, 1.0, 1.0]))
+        else:
+            col = list(part.get("colour", [0.7, 0.7, 0.7]))
+        subs.append(SUBMESH.pack(first, len(s.indices), s.index, flags, tex_index["base"], tex_index["material"],
+                                 tex_index["normal"], float(part.get("alpha_cutoff", cutoff)), *(col + [1.0])[:4]))
         base += n
 
-    out = bytearray(struct.pack("<4s7I", MAGIC, VERSION, n_joints, base, len(indices), len(subs), 0, 0))
+    out = bytearray(HEADER.pack(MAGIC, VERSION, n_joints, base, len(indices), len(subs), len(textures), 0))
     for i in range(n_joints):
         name = m.names[i].encode("utf-8")[:31]
         out += name + b"\0" * (32 - len(name))
         out += struct.pack("<i16f", m.parents[i], *ibm[i])
-    for first, count, seg, col in subs:
-        out += struct.pack("<3I4f", first, count, seg, *col[:4])
+    for sub in subs:
+        out += sub
+    for t in textures:
+        out += t.pack()
     out += verts
     out += struct.pack(f"<{len(indices)}I", *indices)
     info = {"source": path, "joints": n_joints, "vertices": base, "triangles": len(indices) // 3,
-            "submeshes": len(subs), "skipped": skipped}
+            "submeshes": len(subs), "skipped": skipped, "textures": tex_notes}
     return bytes(out), info
+
+
+def tangents(st: dict, pos: np.ndarray, nrm: np.ndarray, uv: np.ndarray, tri: list[int]) -> np.ndarray:
+    """Per-vertex tangent (along the texture's u) with handedness w: the game's own streams when it has them,
+    else accumulated from the triangles' UV gradients."""
+    n = len(pos)
+    t_s, b_s = _stream(st, "Tangent"), _stream(st, "Binormal")
+    if t_s is not None and b_s is not None and len(t_s.values) == n:
+        t = np.array(t_s.values, dtype=np.float64)[:, :3]
+        b = np.array(b_s.values, dtype=np.float64)[:, :3]
+    else:
+        t = np.zeros((n, 3)); b = np.zeros((n, 3))
+        ix = np.array(tri, dtype=np.int64).reshape(-1, 3)
+        p0, p1, p2 = pos[ix[:, 0]], pos[ix[:, 1]], pos[ix[:, 2]]
+        w0, w1, w2 = uv[ix[:, 0]], uv[ix[:, 1]], uv[ix[:, 2]]
+        e1, e2, d1, d2 = p1 - p0, p2 - p0, w1 - w0, w2 - w0
+        r = d1[:, 0] * d2[:, 1] - d2[:, 0] * d1[:, 1]
+        r = np.where(np.abs(r) > 1e-12, 1.0 / np.where(np.abs(r) > 1e-12, r, 1), 0)[:, None]
+        ft = (e1 * d2[:, 1:2] - e2 * d1[:, 1:2]) * r
+        fb = (e2 * d1[:, 0:1] - e1 * d2[:, 0:1]) * r
+        for k in range(3):
+            np.add.at(t, ix[:, k], ft)
+            np.add.at(b, ix[:, k], fb)
+    nn = nrm.astype(np.float64)
+    t = t - nn * np.sum(t * nn, axis=1, keepdims=True)
+    ln = np.linalg.norm(t, axis=1, keepdims=True)
+    # no usable tangent: any direction across the normal
+    alt = np.cross(nn, np.where(np.abs(nn[:, 1:2]) < 0.9, [[0.0, 1.0, 0.0]], [[1.0, 0.0, 0.0]]))
+    t = np.where(ln > 1e-8, t / np.maximum(ln, 1e-8), alt / np.maximum(np.linalg.norm(alt, axis=1, keepdims=True), 1e-8))
+    hand = np.where(np.sum(np.cross(nn, t) * b, axis=1) < 0, -1.0, 1.0)[:, None]
+    return np.hstack([t, hand]).astype(np.float32)
 
 
 def read(path: Path) -> dict:
     d = path.read_bytes()
-    magic, ver, nj, nv, ni, ns, _r0, _r1 = struct.unpack_from("<4s7I", d, 0)
+    magic, ver, nj, nv, ni, ns, nt, _r = HEADER.unpack_from(d, 0)
     if magic != MAGIC or ver != VERSION:
         raise ValueError(f"{path}: not an FXM{VERSION} file")
-    o = 32
+    o = HEADER.size
     joints = []
     for _ in range(nj):
         name = d[o:o + 32].split(b"\0")[0].decode()
         parent, *ibm = struct.unpack_from("<i16f", d, o + 32)
         joints.append((name, parent, ibm))
-        o += 32 + 68
+        o += JOINT_BYTES
     subs = []
     for _ in range(ns):
-        first, count, seg, *col = struct.unpack_from("<3I4f", d, o)
-        subs.append((first, count, seg, col))
-        o += 28
+        first, count, seg, flags, base, mat, nrm, cutoff, *col = SUBMESH.unpack_from(d, o)
+        subs.append({"first": first, "count": count, "segment": seg, "flags": flags, "textures": (base, mat, nrm),
+                     "alpha_cutoff": cutoff, "colour": col})
+        o += SUBMESH.size
+    textures = []
+    for _ in range(nt):
+        fmt, w, h, levels, size, _ = TEXHEAD.unpack_from(d, o)
+        o += TEXHEAD.size
+        textures.append({"format": fmt, "width": w, "height": h, "levels": levels, "data": d[o:o + size]})
+        o += size + (-size) % 4
     verts = [VERTEX.unpack_from(d, o + i * VERTEX.size) for i in range(nv)]
     o += nv * VERTEX.size
     idx = list(struct.unpack_from(f"<{ni}I", d, o))
     if o + 4 * ni != len(d):
         raise ValueError(f"{path}: {len(d) - o - 4 * ni} bytes left over")
-    return {"joints": joints, "submeshes": subs, "vertices": verts, "indices": idx}
+    return {"joints": joints, "submeshes": subs, "textures": textures, "vertices": verts, "indices": idx}
 
 
 def check(path: Path) -> list[str]:
@@ -153,15 +357,27 @@ def check(path: Path) -> list[str]:
         problems.append("a parent index is not before its joint")
     if any(i >= nv for i in f["indices"]):
         problems.append("an index is past the vertices")
-    for first, count, _seg, _col in f["submeshes"]:
-        if first + count > len(f["indices"]) or count % 3:
-            problems.append(f"submesh at {first} has a bad range")
+    for s in f["submeshes"]:
+        if s["first"] + s["count"] > len(f["indices"]) or s["count"] % 3:
+            problems.append(f"submesh at {s['first']} has a bad range")
+        if any(not (-1 <= t < len(f["textures"])) for t in s["textures"]):
+            problems.append(f"submesh at {s['first']} names a texture that is not there")
+    for i, t in enumerate(f["textures"]):
+        want = sum(level_bytes(t["format"], w, h) for w, h in level_dims(t["width"], t["height"], t["levels"]))
+        if len(t["data"]) != want:
+            problems.append(f"texture {i}: {len(t['data'])} bytes, its levels need {want}")
+        if t["levels"] < 1 or max(t["width"], t["height"]) >> (t["levels"] - 1) < 1:
+            problems.append(f"texture {i}: {t['levels']} levels is too many for {t['width']}x{t['height']}")
+    for v in f["vertices"][:: max(1, nv // 2000)]:
+        if abs(float(np.linalg.norm(v[6:9])) - 1) > 1e-3 or v[9] not in (-1.0, 1.0) or abs(float(np.dot(v[3:6], v[6:9]))) > 1e-3:
+            problems.append("a vertex tangent is not a unit vector across the normal with handedness +-1")
+            break
     worlds = [np.linalg.inv(np.array(ibm, dtype=np.float64).reshape(4, 4)) for _, _, ibm in f["joints"]]   # row-vector form
     ibms = [np.array(ibm, dtype=np.float64).reshape(4, 4) for _, _, ibm in f["joints"]]
     worst = 0.0
     for v in f["vertices"][:: max(1, nv // 2000)]:
         p = np.array([*v[0:3], 1.0])
-        js, ws = v[8:12], v[12:16]
+        js, ws = v[12:16], v[16:20]
         if any(j >= nj for j in js):
             problems.append("a vertex joint is past the skeleton")
             break
@@ -186,7 +402,10 @@ def cmd_build(_a) -> None:
         made.add(out.name)
         problems = check(out)
         print(f"{f.name}: {out.relative_to(ROOT)} from {info['source']}: {info['joints']} joints, {info['vertices']} vertices, "
-              f"{info['triangles']} triangles, {info['submeshes']} submeshes" + (f"; skipped {', '.join(info['skipped'])}" if info["skipped"] else ""))
+              f"{info['triangles']} triangles, {info['submeshes']} submeshes, {len(data) / 1e6:.1f} MB"
+              + (f"; skipped {', '.join(info['skipped'])}" if info["skipped"] else ""))
+        for t in info["textures"]:
+            print(f"  {t}")
         for p in problems:
             print(f"  PROBLEM: {p}")
         if problems:
@@ -200,10 +419,35 @@ def cmd_build(_a) -> None:
 def cmd_info(a) -> None:
     f = read(Path(a.file))
     print(f"{a.file}: {len(f['joints'])} joints, {len(f['vertices'])} vertices, {len(f['indices']) // 3} triangles")
-    for first, count, seg, col in f["submeshes"]:
-        print(f"  seg{seg:02d}: {count // 3} triangles from index {first}, colour {[round(c, 2) for c in col]}")
+    for i, t in enumerate(f["textures"]):
+        print(f"  texture {i}: {t['width']}x{t['height']}, {t['levels']} levels, DXGI format {t['format']}, {len(t['data'])} bytes")
+    for s in f["submeshes"]:
+        flags = [n for bit, n in ((FLAG_TWO_SIDED, "two-sided"), (FLAG_STRAND_U, "strands along u")) if s["flags"] & bit]
+        print(f"  seg{s['segment']:02d}: {s['count'] // 3} triangles from index {s['first']}, textures {s['textures']}, "
+              f"alpha cutoff {s['alpha_cutoff']:g}, colour {[round(c, 2) for c in s['colour']]}" + (f", {', '.join(flags)}" if flags else ""))
     for p in check(Path(a.file)):
         print(f"  PROBLEM: {p}")
+
+
+def cmd_preview(a) -> None:
+    """The material map over the base texture: each material in its own colour, half blended, as a PNG."""
+    spec = json.loads((SPECS / f"{a.name}.json").read_text(encoding="utf-8"))
+    _, base = load_colour_texture("base", spec["base_texture"], spec["source"], srgb=True)
+    _, mat, notes = material_map(spec, base.shape[1], base.shape[0])
+    h, w = base.shape[:2]
+    # nearest-neighbour up to the base size
+    ys = (np.arange(h) * mat.shape[0] // h)[:, None]
+    xs = (np.arange(w) * mat.shape[1] // w)[None, :]
+    m = mat[ys, xs].astype(np.float32) / 255
+    # roughness -> brightness, metal -> blue, subsurface -> red, hair -> green
+    colour = np.stack([m[..., 2], m[..., 3], m[..., 1]], axis=-1)
+    colour = np.where(colour.sum(-1, keepdims=True) > 0.01, colour, 1 - m[..., 0:1].repeat(3, -1))
+    out = (0.5 * base[..., :3] / 255 + 0.5 * colour) * 255
+    rgba = np.dstack([np.clip(out, 0, 255).astype(np.uint8), np.full((h, w), 255, np.uint8)])
+    BUILD.mkdir(parents=True, exist_ok=True)
+    path = BUILD / f"{a.name}_material.png"
+    phyre_texture.png_write(path, w, h, rgba.tobytes())
+    print(f"{path.relative_to(ROOT)}: red = subsurface, green = hair, blue = metal, grey = smoother where lighter; {notes[0]}")
 
 
 def main() -> None:
@@ -212,8 +456,10 @@ def main() -> None:
     sub.add_parser("build")
     s = sub.add_parser("info")
     s.add_argument("file")
+    s = sub.add_parser("preview")
+    s.add_argument("name")
     a = p.parse_args()
-    {"build": cmd_build, "info": cmd_info}[a.cmd](a)
+    {"build": cmd_build, "info": cmd_info, "preview": cmd_preview}[a.cmd](a)
 
 
 if __name__ == "__main__":

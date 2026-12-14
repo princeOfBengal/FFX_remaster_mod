@@ -1,11 +1,57 @@
 {
-  "note": "Plan A3: Tidus's draws hidden and replaced by our own skinned model, posed from the game's skeleton each frame. Geometry is the game's c001 for now (flat colours, no textures until A4). Build: tools/render/fxm.py build.",
+  "note": "Plan A3/A4: Tidus's draws hidden and replaced by our own skinned model, posed from the game's skeleton each frame and shaded by ffxo_render (skin, hair, eyes, metal) under the game's own per-character light. Geometry and colour texture are the game's c001 for now, a stand-in until his own art exists; the material regions are in pixels of that 1024x1024 atlas. Build: tools/render/fxm.py build; check the regions with tools/render/fxm.py preview tidus.",
   "chr": 1,
   "source": "c001",
+  "base_texture": "c001",
+  "alpha_cutoff": 0.5,
+  "material_map": {
+    "size": 512,
+    "default": "cloth",
+    "materials": {
+      "cloth":   {"roughness": 0.78},
+      "leather": {"roughness": 0.42},
+      "metal":   {"roughness": 0.32, "metal": 1},
+      "mail":    {"roughness": 0.45, "metal": 0.8},
+      "skin":    {"roughness": 0.5, "subsurface": 1},
+      "hair":    {"roughness": 0.45, "hair": 1},
+      "painted_hair": {"roughness": 0.55, "hair": 0.5},
+      "eye":     {"roughness": 0.06},
+      "teeth":   {"roughness": 0.3, "subsurface": 0.3}
+    },
+    "regions": [
+      ["hair", 0, 0, 195, 335],
+      ["leather", 195, 0, 420, 295],
+      ["metal", 270, 0, 370, 60],
+      ["skin", 420, 40, 640, 270],
+      ["metal", 420, 0, 640, 40],
+      ["leather", 640, 0, 1024, 180],
+      ["leather", 640, 190, 1024, 345],
+      ["metal", 680, 355, 1024, 385],
+      ["teeth", 80, 345, 130, 440],
+      ["leather", 130, 330, 440, 600],
+      ["metal", 450, 500, 750, 535],
+      ["metal", 750, 385, 1024, 420],
+      ["mail", 750, 420, 1024, 515],
+      ["metal", 750, 515, 1024, 545],
+      ["painted_hair", 180, 570, 455, 700],
+      ["painted_hair", 180, 700, 255, 820],
+      ["skin", 255, 700, 455, 845],
+      ["eye", 380, 727, 416, 743],
+      ["metal", 450, 645, 490, 760],
+      ["skin", 570, 630, 750, 790],
+      ["skin", 0, 765, 125, 830],
+      ["skin", 0, 830, 55, 1024],
+      ["leather", 55, 830, 300, 950],
+      ["metal", 80, 950, 290, 965],
+      ["metal", 690, 830, 745, 925],
+      ["teeth", 285, 990, 425, 1024],
+      ["metal", 650, 995, 980, 1015]
+    ]
+  },
   "parts": [
-    {"name": "hair", "segments": [0, 1, 2, 3], "colour": [0.86, 0.72, 0.38]},
-    {"name": "face", "segments": [9], "colour": [0.93, 0.74, 0.62]},
-    {"name": "accents", "segments": [4], "colour": [0.80, 0.78, 0.70]},
-    {"name": "outfit", "colour": [0.45, 0.52, 0.66]}
+    {"name": "hair", "segments": [0, 1, 2, 3], "two_sided": true, "strand": "v", "colour": [0.86, 0.72, 0.38]},
+    {"name": "face", "segments": [9], "two_sided": true, "colour": [0.93, 0.74, 0.62]},
+    {"name": "accents", "segments": [4], "two_sided": true, "colour": [0.80, 0.78, 0.70]},
+    {"name": "outfit", "two_sided": true, "colour": [0.45, 0.52, 0.66]}
   ]
 }

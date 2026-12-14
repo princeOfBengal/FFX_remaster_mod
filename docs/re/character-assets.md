@@ -23,7 +23,7 @@ Status: 2026-12-01. Models decoded with our own tools (below); game files extrac
 | [tools/phyre/export_gltf.py](../../tools/phyre/export_gltf.py) | `.dae.phyre` → `.glb` (Y-up, metres; `--raw` keeps game units), one node per segment with cloth and palette data in node extras; `--json` writes a summary |
 | [tools/blender/render_preview.py](../../tools/blender/render_preview.py) | Headless Blender: overview (front, side, back) and a grid with each segment highlighted |
 | [tools/phyre/character.py](../../tools/phyre/character.py) | Rebuilds a model from an edited glTF file (see "Rebuilding a model"): `info`, `export`, `build`, `models`, `roundtrip [--glb]` |
-| [tools/render/fxm.py](../../tools/render/fxm.py) | The mod's own runtime model file (`.fxm`, plan A3) from a spec in `content/models/render/`: `build` (with a bind-pose check), `info <file>`; format in ffx-exe.md, "Skinned replacement" |
+| [tools/render/fxm.py](../../tools/render/fxm.py) | The mod's own runtime model file (`.fxm`, plans A3–A4) from a spec in `content/models/render/`: `build` (with bind-pose, texture and tangent checks), `info <file>`, `preview <name>` (the material map over the base texture: red subsurface, green hair, blue metal); format in ffx-exe.md, "Skinned replacement", and shading in "Character shading" |
 | [tools/blender/model_test_edit.py](../../tools/blender/model_test_edit.py) | Headless Blender: a test edit of an exported character (body subdivided, hair scaled, a hair layer re-weighted), or `--plain` for a no-edit pass |
 
 ```
@@ -136,6 +136,15 @@ Checks (`roundtrip --glb`, every model with one mesh):
 
 Tidus test (`content/models/tidus_test.json`, made with [model_test_edit.py](../../tools/blender/model_test_edit.py)): body subdivided once (2,431 → 8,237 vertices, 13,704 triangles), the one-bone hair layers scaled × 1.3, and the lower third of hair layer 0 weighted 0.6 to its own bone and 0.4 to its parent (palette 1 → 2). A Blender pass with no edits rebuilds nothing. In game the replacement loads through EFL (log line above), and Tidus is drawn as edited in the field and in battle (2026-12-13, Calm Lands). The subdivided body shows no spikes in his battle stance. The hair sits off his scalp, but that comes from the test edit: it scaled the hair about the head joint (`SkeletonNode_61`), which is at jaw height, 2.3 units below the top of the hair, so the hair rose by about 0.7 units. A real hair edit keeps the hair's base on the scalp. Not yet looked at closely: running, and the re-weighted hair layer bending with the neck.
 
+## Runtime model spec (`content/models/render/*.json`)
+What `fxm.py build` reads (Tidus: [tidus.json](../../content/models/render/tidus.json)):
+- `chr`, `source` (the game model, e.g. `c001`);
+- `base_texture`: a game texture name from the source's `tex/d3d11/` (kept in its block format) or a PNG; optional `normal_texture`;
+- `material_map`: `size`, `default` material, `materials` (roughness, metal, subsurface, hair, each 0–1) and `regions` (`[material, x0, y0, x1, y1]` in base-texture pixels, later ones win), baked into an RGBA8 map;
+- `alpha_cutoff`, and `parts`: `segments`, `two_sided`, `strand` (`"v"` or `"u"`, the direction hair strands run in the texture), `tint`, `colour` (used without a texture), `alpha_cutoff`.
+
+`c001`'s UVs all sit in 0..1 of the one atlas `c001.dds.phyre` (1024², DXT5, 11 mips, V = 0 at the top). Its alpha cuts out the hair strips, the lattice and the chains, so every part is alpha-tested. The material regions for Tidus were drawn by hand over the atlas: 39% cloth, 28% leather, 12% skin, 7% metal, 6% hair, 4% painted hair, 2.5% mail, 1% teeth, 0.1% eyes.
+
 ## Faces: texture animation, not bones
 The 23 `c001_anim_*` textures plus `textureanimationchar.ags.phyre` strongly suggest that eyes and mouth are animated by **swapping texture regions**, as on PS2, rather than by face bones. To confirm: decode the `.ags.phyre` and watch which texture index is active while Tidus talks.
 
@@ -145,5 +154,5 @@ Consequence for workstream A (plan §5.2, "Faces"): our face rig is driven by th
 ## Next steps
 1. Decode `.ags.phyre` and the per-frame texture-animation state on the live actor.
 2. Relate `.chr`/`.mgrp` (PS2 skeleton + motion) to the HD skeleton: do the `SkeletonNode_N` numbers match PS2 joint indices?
-3. Decode `.dds.phyre` textures so exports carry their textures.
+3. Have the glTF exports carry their textures (`fxm.py` already reads them through `tools/phyre/texture.py`).
 4. Find where the cloth models (`m_clothmodelIndex`) are defined (likely another file next to the model).

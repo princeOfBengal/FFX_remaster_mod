@@ -132,6 +132,8 @@ public sealed unsafe class CoreModule : FhModule {
         }
         if (_frame_count % 600 == 300 && RenderHook.replace)
             _logger.Info($"Replacement: {RenderHook.replacement_status()}; in battle {Triggers.in_battle}; ffxo_render: {RenderHook.status}");
+        if (RenderHook.poll_game_light() is { } light)
+            foreach (string line in light) _logger.Info($"Game light: {line}");
         if (_frame_count % 600 == 300 && (RenderHook.enabled || RenderHook.replace)) {
             string sizes;
             lock (GpuCameraHook.sizes_seen) sizes = string.Join(", ", GpuCameraHook.sizes_seen.OrderByDescending(kv => kv.Value).Take(6).Select(kv => $"{kv.Key} B x{kv.Value}"));

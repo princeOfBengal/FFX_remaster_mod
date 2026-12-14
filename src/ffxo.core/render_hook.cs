@@ -17,6 +17,12 @@ namespace FFXO.Core;
 ///     our own .fxm model drawn in place of the first of them each frame, skinned from the game's live pose. Shadow
 ///     passes are left alone, so the game's shadow of the actor stays. <c>replace on|off</c>; on by default in Debug.
 ///     </para>
+///     <para>
+///     Plan milestone A4: the model is shaded from its textures and material map, on top of the game's own light for
+///     the replaced draw (its character constants, read by our pixel shader), so it follows each map, battle and scene.
+///     <c>shade …</c> changes the shading live and <c>shade dump</c> logs the game's light (docs/re/ffx-exe.md,
+///     "Character shading").
+///     </para>
 /// </summary>
 public static unsafe class RenderHook {
     [StructLayout(LayoutKind.Sequential)]
@@ -29,6 +35,11 @@ public static unsafe class RenderHook {
     private static delegate* unmanaged[Cdecl]<nint> _status;
     private static delegate* unmanaged[Cdecl]<char*, int> _load_model;
     private static delegate* unmanaged[Cdecl]<nint, float*, int, float*, int, int> _draw_skinned;
+    private static delegate* unmanaged[Cdecl]<float*, int, void> _set_shading;
+    private static delegate* unmanaged[Cdecl]<float*, int, int> _get_shading;
+    private static delegate* unmanaged[Cdecl]<void> _capture_constants;
+    private static delegate* unmanaged[Cdecl]<int, void> _set_capture_stage;
+    private static delegate* unmanaged[Cdecl]<float*, int, int> _read_constants;
     public static string load_note = "not loaded";
 
     // A2's test box: off by default now that A3 replaces Tidus ("testmesh on" shows it)
@@ -80,6 +91,15 @@ public static unsafe class RenderHook {
             _load_model = (delegate* unmanaged[Cdecl]<char*, int>)lm;
             _draw_skinned = (delegate* unmanaged[Cdecl]<nint, float*, int, float*, int, int>)ds;
         }
+        if (NativeLibrary.TryGetExport(lib, "ffxo_render_set_shading", out nint ss) && NativeLibrary.TryGetExport(lib, "ffxo_render_get_shading", out nint gs)
+            && NativeLibrary.TryGetExport(lib, "ffxo_render_capture_game_constants", out nint cc) && NativeLibrary.TryGetExport(lib, "ffxo_render_read_game_constants", out nint rc)) {
+            _set_shading = (delegate* unmanaged[Cdecl]<float*, int, void>)ss;
+            _get_shading = (delegate* unmanaged[Cdecl]<float*, int, int>)gs;
+            _capture_constants = (delegate* unmanaged[Cdecl]<void>)cc;
+            _read_constants = (delegate* unmanaged[Cdecl]<float*, int, int>)rc;
+        }
+        if (NativeLibrary.TryGetExport(lib, "ffxo_render_set_capture_stage", out nint cs))
+            _set_capture_stage = (delegate* unmanaged[Cdecl]<int, void>)cs;
         load_note = "loaded";
         load_models(Path.Combine(mod_dir, "resources", "models"));
         return true;
@@ -108,7 +128,7 @@ public static unsafe class RenderHook {
     /// <summary>The inverse bind matrices of an .fxm file (layout: tools/render/fxm.py).</summary>
     private static Matrix4x4[] read_inverse_binds(string path) {
         byte[] d = File.ReadAllBytes(path);
-        if (d.Length < 32 || d[0] != 'F' || d[1] != 'X' || d[2] != 'M' || d[3] != '1') throw new InvalidDataException("not an FXM1 file");
+        if (d.Length < 32 || d[0] != 'F' || d[1] != 'X' || d[2] != 'M' || d[3] != '2') throw new InvalidDataException("not an FXM2 file (tools/render/fxm.py build)");
         int joints = BitConverter.ToInt32(d, 8);
         var ibm = new Matrix4x4[joints];
         fixed (byte* b = d)
@@ -304,6 +324,100 @@ public static unsafe class RenderHook {
     public static string replace_command(string arg) {
         replace = arg == "on";
         return $"replacement {(replace ? "on" : "off")}: {replacement_status()}";
+    }
+
+    // ---- A4: shading
+    private static readonly string[] SHADE_NAMES = ["shape", "specular", "subsurface", "hair", "exposure", "key", "view", "fog"];
+    private static readonly float[] SHADE_DEFAULTS = [0.6f, 1f, 1f, 1f, 1f, 1f, 0f, 1f];
+    private static readonly string[] VIEWS = ["shaded", "albedo", "material", "light", "normals", "game", "facing"];
+    private static bool _capture_pending;
+    private static int _capture_polls;
+
+    /// <summary>
+    ///     "shade": the settings; "shade &lt;setting&gt; &lt;value&gt;" (shape, specular, subsurface, hair, exposure, key 0|1,
+    ///     fog 0|1); "shade view shaded|albedo|material|light|normals|game|facing" ("game" = the game's own formula, to compare; "facing" = how far each point faces the camera);
+    ///     "shade reset"; "shade dump [vs|ps]" logs the game's light for the replaced character (at our next draw, the
+    ///     constants our shader reads, or the game's vertex or pixel shader buffer).
+    /// </summary>
+    public static string shade_command(string[] a) {
+        if (_set_shading == null || _get_shading == null) return "ffxo_render has no shading exports";
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        float* p = stackalloc float[8];
+        _get_shading(p, 8);
+        if (a.Length == 1 && a[0] == "reset") {
+            for (int i = 0; i < 8; i++) p[i] = SHADE_DEFAULTS[i];
+            _set_shading(p, 8);
+        }
+        else if (a.Length >= 1 && a[0] == "dump" && (a.Length == 1 || a[1] is "vs" or "ps")) {
+            if (_capture_constants == null) return "ffxo_render has no capture export";
+            if (_set_capture_stage != null) _set_capture_stage(a.Length == 1 ? 0 : a[1] == "vs" ? 1 : 2);
+            _capture_constants();
+            _capture_pending = true;
+            _capture_polls = 0;
+            return "the game's light for the replaced character goes to the log at our next draw (Game light: ...)";
+        }
+        else if (a.Length == 2) {
+            int i = Array.IndexOf(SHADE_NAMES, a[0]);
+            float v;
+            if (i < 0) return $"no setting {a[0]}: {string.Join(", ", SHADE_NAMES)}";
+            if (a[0] == "view" && Array.IndexOf(VIEWS, a[1]) is int view && view >= 0) v = view;
+            else if (!float.TryParse(a[1], System.Globalization.NumberStyles.Float, inv, out v)) return $"{a[1]} is not a number";
+            p[i] = v;
+            _set_shading(p, 8);
+        }
+        else if (a.Length != 0) return "shade [<setting> <value> | view <name> | reset | dump]";
+        var parts = new List<string>();
+        for (int i = 0; i < 8; i++)
+            parts.Add(SHADE_NAMES[i] == "view" ? $"view {VIEWS[Math.Clamp((int)p[i], 0, VIEWS.Length - 1)]}" : string.Create(inv, $"{SHADE_NAMES[i]} {p[i]:0.###}"));
+        return "shading: " + string.Join(", ", parts);
+    }
+
+    /// <summary>
+    ///     Game thread, every update: once a "shade dump" capture has arrived, the game's light for the replaced character,
+    ///     decoded (phyrechrlitshader $Globals; layout in docs/re/ffx-exe.md). Null while there is nothing to log.
+    /// </summary>
+    public static List<string>? poll_game_light() {
+        if (!_capture_pending || _read_constants == null) return null;
+        float[] f = new float[4096];
+        int n;
+        fixed (float* b = f) n = _read_constants(b, f.Length);
+        if (n == 0) {
+            if (++_capture_polls < 600) return null;
+            _capture_pending = false;
+            return ["nothing captured in 600 updates: our model was not drawn (replace on? the replaced character in view?)"];
+        }
+        _capture_pending = false;
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        string v3(int r) => string.Create(inv, $"({f[r * 4]:0.###}, {f[r * 4 + 1]:0.###}, {f[r * 4 + 2]:0.###})");
+        string col(int r, int k, int rows = 3) =>
+            "(" + string.Join(", ", Enumerable.Range(0, rows).Select(i => f[(r + i) * 4 + k].ToString("0.###", inv))) + ")";
+        float x(int r, int k) => f[r * 4 + k];
+        var lines = new List<string>();
+        var level = new Vector3(x(26, 0) + x(30, 0) + x(31, 0) * x(31, 3), x(26, 1) + x(30, 1) + x(31, 1) * x(31, 3), x(26, 2) + x(30, 2) + x(31, 2) * x(31, 3));
+        lines.Add(string.Create(inv, $"{n * 4} bytes; eye {v3(3)}; level ({level.X:0.###}, {level.Y:0.###}, {level.Z:0.###}) = scene ambient {v3(26)} + character ambient {v3(30)} + shade colour {v3(31)} x {x(31, 3):0.###}"));
+        lines.Add("key lights (LgtMatVec / LgtMatClr columns): " + string.Join("; ", Enumerable.Range(0, 4).Select(k =>
+            string.Create(inv, $"{k}: direction {col(32, k)} colour {col(36, k)} x {x(39, k):0.###}"))));
+        lines.Add(string.Create(inv, $"fog: colour {v3(27)}, near {x(27, 3):0.##}, far {x(28, 0):0.##}, curve {x(28, 1):0.###}, limit {x(28, 2):0.###}; time {x(28, 3):0.##}; background {v3(29)}"));
+        int t = n / 4 - 18;
+        if (t > 84) {
+            lines.Add("FFX rig (ffxLvMatrix rows, ffxLcMatrix columns): " + string.Join("; ", Enumerable.Range(0, 4).Select(k =>
+                string.Create(inv, $"{k}: {v3(t + k)} w {x(t + k, 3):0.###} colour {col(t + 4, k, 4)}"))) +
+                string.Create(inv, $"; ffxcharlight {x(t + 8, 0):0.###}, ffxshade {x(t + 8, 1):0.###} {x(t + 8, 2):0.###} {x(t + 8, 3):0.###}"));
+            lines.Add("point lights (LvMatrix columns, intensity row, LcMatrix columns): " + string.Join("; ", Enumerable.Range(0, 4).Select(k =>
+                string.Create(inv, $"{k}: at {col(t + 9, k)} x {x(t + 12, k):0.###} colour {col(t + 13, k, 4)}"))) +
+                string.Create(inv, $"; charlight {x(t + 17, 0):0.###}"));
+        }
+        Vector3 vrow(int r) => new(x(r, 0), x(r, 1), x(r, 2));
+        Vector3 cam = -(x(4, 3) * vrow(4) + x(5, 3) * vrow(5) + x(6, 3) * vrow(6));
+        lines.Add(string.Create(inv, $"camera from the View rows ({cam.X:0.###}, {cam.Y:0.###}, {cam.Z:0.###}); View rows {v4(4)} {v4(5)} {v4(6)} {v4(7)}; ViewInverse rows {v4(20)} {v4(21)} {v4(22)} {v4(23)}; World rows {v4(40)} {v4(41)} {v4(42)} {v4(43)}"));
+        string v4(int r) => string.Create(inv, $"({f[r * 4]:0.###}, {f[r * 4 + 1]:0.###}, {f[r * 4 + 2]:0.###}, {f[r * 4 + 3]:0.###})");
+        lines.Add($"clrScaleFactor {v4(63)}, ambientlt {v4(64)}");
+        // With 80 bone matrices (the 6464-byte bone block ends at row 404) the material block follows at fixed rows.
+        if (n * 4 is 7008 or 7040 or 7072 or 7104 or 7136 or 7168 or 7200)
+            lines.Add(string.Create(inv, $"Light0 (row 415, if this layout has it): direction {v3(415)} (length {new Vector3(x(415, 0), x(415, 1), x(415, 2)).Length():0.###}), colour {v3(416)}"));
+        if (n / 4 > 418)
+            lines.Add(string.Create(inv, $"material (80-bone layouts): MaterialColour {v4(404)}, emissive {v4(406)}, fgEff {v3(407)}, vertex colour origin {v4(408)} modify {v4(409)} height {x(410, 0):0.##} gradient {x(410, 1):0.###}; rows 416-418 {v4(416)} {v4(417)} {v4(418)}"));
+        return lines;
     }
 
     public static string command(string arg) {

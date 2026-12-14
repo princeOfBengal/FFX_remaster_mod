@@ -575,6 +575,8 @@ public static unsafe class Quests {
                 log?.Invoke($"Quest cmd: {RenderHook.command(p[1])}"); return;
             case "replace" when p.Length == 2:   // "replace on|off": A3, Tidus drawn by our own skinned model
                 log?.Invoke($"Quest cmd: {RenderHook.replace_command(p[1])}"); return;
+            case "shade":   // "shade [<setting> <value> | view <name> | dump | reset]": A4, how our models are shaded
+                log?.Invoke($"Quest cmd: {RenderHook.shade_command(p[1..])}"); return;
             case "files" when p.Length == 2:   // "files on|off": log every map and event file the game opens
                 Maps.trace_files = p[1] == "on"; log?.Invoke($"Quest cmd: file trace {(Maps.trace_files ? "on" : "off")}"); return;
             case "maps": Maps.reload(); log?.Invoke($"Quest cmd: {Maps.describe()}"); return;

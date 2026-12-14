@@ -155,12 +155,13 @@ Our own geometry drawn inside the game's scene pass, hidden by whatever is neare
 ### Skinned replacement (plan A3)
 Tidus's own draws are skipped, and our model is drawn in their place, skinned from the game's live pose.
 - **Model file (`.fxm`)**, built by [tools/render/fxm.py](../../tools/render/fxm.py) from a spec in `content/models/render/*.json` into `content/models/render/build/` (gitignored: it is made from game data). The csproj copies both into the mod's `resources/models/`.
-  - The spec names the actor (`"chr": 1`), the source model (`c001`) and flat colours per part (segment lists), until A4 brings textures.
-  - Layout, little-endian:
-    - header `FXM1`, version 1, joints, vertices, indices, submeshes, 0, 0 (32 bytes);
+  - The spec names the actor (`"chr": 1`), the source model (`c001`), its textures and material map, and its parts (segment lists with flags); see "Character shading" below.
+  - Layout (`FXM2`, since A4), little-endian:
+    - header `FXM2`, version 2, joints, vertices, indices, submeshes, textures, 0 (32 bytes);
     - per joint: name[32], parent (i32), inverse bind (16 floats, column-major, so read straight into `Matrix4x4` it is the row-vector form);
-    - per submesh: first index, index count, source segment, colour RGBA (28 bytes);
-    - vertices of 56 bytes: position, normal, UV, 4 joint indices (u16, hierarchy order), 4 weights;
+    - per submesh (48 bytes): first index, index count, source segment, flags (1 two-sided, 2 hair strands along u); base, material and normal texture index (i32, −1 none); alpha cutoff; tint RGBA;
+    - per texture: DXGI format, width, height, mip levels, byte size, 0, then the mip chain (padded to 4 bytes). The base texture is the game's own block data with an sRGB format (DXT5 → 78); PNGs become RGBA8 with box-filtered mips;
+    - vertices of 72 bytes: position, normal, tangent + handedness, UV, 4 joint indices (u16, hierarchy order), 4 weights;
     - u32 indices.
   - Weightless vertices go to the segment's first palette joint, and rigid segments to their matrix. `fxm.py build` checks that the bind pose moves no vertex more than 1e-3 units.
 - **Native:** `ffxo_render_load_model(path)` registers a file (loaded at first draw into immutable buffers). `ffxo_render_draw_skinned(ctx, clip_from_game, id, bones, count)` draws it.
@@ -186,8 +187,29 @@ Tidus's own draws are skipped, and our model is drawn in their place, skinned fr
   - Two instances sharing one mesh (two copies of Tidus) would both be hidden, with only one drawn.
   - Draws whose world matrix fails the upright filter (a tilted placement) are not hidden.
   - Untested: other cutscene styles, swimming, and other outfits (another mesh, so not replaced).
-  - The flat colours are lit with a fixed light (A4).
 - `replace on|off` in `fahrenheit/ffxo_quest.cmd`; on by default in Debug builds. The log shows "Replacement: …" every 20 seconds.
+
+### Character shading (plan A4)
+**The game's character shaders are not in FFX.exe.** The exe's 79 DXBC blobs are the 2D and PS2-style ones. The 3D character shaders are `ffx_data/gamedata/ps3data/shaders/d3d11/phyrechrlitshader.fx#<hash>.phyre` in `FFX_Data.vbf` (220 files, 8,576 VS/PS blobs; `tools\vbf\vbf.py extract … 'ffx_data/gamedata/ps3data/shaders/d3d11/phyrechrlitshader*' <dir>`). Each blob carries its reflection, so `D3DReflect`/`D3DDisassemble` give names and offsets.
+- **`$Globals` layout.** One cbuffer per stage; the vertex and pixel shader of a draw bind different buffers (Tidus in the field: VS 6,992 bytes, PS 7,072), both filled with the same scene values. Rows (16 bytes) that are the same in every blob:
+  - 0–1 globalColorMask, 2 PhyreMaterialSwitches; 3 EyePosition, 4–7 View (rotation rows with the translation in w), 8–11 Projection, 12–15 ViewProjection, 16–19 ViewProjection2, 20–23 ViewInverse; 24 near/far, 25 viewport;
+  - 26 GlobalAmbientColor; 27 FogColor + FogNear (w); 28 FogFar, FogCurve, FogLimit, GlobalTime; 29 BGColor;
+  - 30 CharacterAmbientLight; 31 CharacterShadeColor + CharacterShadeCoeff (w); 32–35 LgtMatVec, 36–39 LgtMatClr (a vertex key light; its intensity is row 39);
+  - 40 World, 44 WorldView, 48 WorldInverse, 52 WorldViewProjection, 56 WorldViewInverse; 60–65 specular and colour-scale extras; 71 clipPlane; 84 onward BoneTransforms (80 matrices in the layouts characters use).
+  - After 80 bones: 404 MaterialColour, 407 fgEff, 408–409 VertexColorOrigin / Modify. **Light0** (`m_direction` towards the light, `m_colorIntensity`) is at byte 6,640 (rows 415–416) in the layouts that have it: always for sizes 7,008, 7,072, 7,136, 7,168 and 7,200; never for 6,912, 6,992 and 7,056; in some layouts of 7,040 and 7,104 (bone-less layouts have it at byte 1,520).
+  - The FFX light rig (ffxLvMatrix, ffxLcMatrix, ffxcharlight/ffxshade, LvMatrix point lights, LcMatrix, charlight) sits at a fixed distance from the end: ffxLvMatrix at size − 288, charlight at size − 16. It held identity and zero in every scene measured.
+- **The game's main pixel shader** (gamma space throughout, no lighting model beyond this):
+  - level = GlobalAmbient + CharacterAmbient + ShadeColor × ShadeCoeff + Light0.colour × (dot(Light0.dir, n) × 0.5 + 0.5)², with `n` the skinned normal in render space (VS TEXCOORD2);
+  - lit = texture × vertex colour × MaterialColour × level × max(vertex key light, 1);
+  - fog: f = min(pow(saturate((|view depth| − FogNear) / (FogFar − FogNear + 0.01)), FogCurve), FogLimit), towards clamp(FogColor, .4, .58) × 1.08 + min(FogColor, .4) × 2.1 − .47, scaled by fgEff; then a grey-scale lerp by GrayScaleParam;
+  - second target: the view-space normal with alpha 0.5 (read by the ambient occlusion).
+- **Measured** ("shade dump"): the Calm Lands field: ambient (0.245, 0.318, 0.342) + shade 0.208, Light0 (0.784, 0.815, 0.81) from (−0.55, 0.70, −0.46). A Calm Lands battle: ambient (0.30, 0.33, 0.38) + 0.208, Light0 (0.68, 0.67, 0.66). The vertex key light was zero in both; MaterialColour and the vertex colours were 1. Without Light0 the formula is half as bright as the screen; with it, our copy of the formula matches the original Tidus pixel for pixel (median ratio 1.00 per channel).
+- **Our shader** ([ffxo_render.cpp](../../src/native/ffxo_render/ffxo_render.cpp), `SKINNED_SHADER`) binds the game's PS buffer for the replaced draw at b2 (its VS buffer if the PS one is not an 80-bone layout) and keeps the game's light as the baseline, in linear space:
+  - diffuse irradiance = lin(level × shape + Light0.colour × wrap), with Light0's half-Lambert squared as the game has it; skin uses a lower power in red so red light reaches further into the shadow; `shape` adds some extra direction to the ambient (half as much when Light0 is there);
+  - GGX highlights from Light0 (a second, wider lobe on skin), two Kajiya-Kay highlights along hair strands, a catch light on wet (eye) surfaces, and an environment reflection that only smooth surfaces show (non-metals a quarter as much: these textures paint black far darker than anything that reflects, and an even reflection turns the dark leather grey);
+  - alpha cutout (hair strips, lattice, chains), two-sided parts, the game's fog, and the view-space normal on the second target.
+  - Field result: brightness within about 10% of the original, with shape and highlights; dark leather is lifted a little by its sheen (0.15 against 0.10).
+- **Command:** `shade` in `ffxo_quest.cmd` lists the settings (shape, specular, subsurface, hair, exposure, key, view, fog); `shade <setting> <value>`, `shade reset`; `shade view shaded|albedo|material|light|normals|game|facing` (`game` = the game's own formula); `shade dump [vs|ps]` logs the game's light for the replaced character ("Game light: …").
 
 ### RenderDoc with Fahrenheit
 - Launch: `x86
