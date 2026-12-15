@@ -251,6 +251,12 @@ These are art targets and performance guides, not limits imposed by the 32-bit p
      - In game (2026-12-13): Calm Lands field and a battle. The game's formula rebuilt in our shader matches the original Tidus exactly; our shading is within about 10% of its brightness, with dark leather lifted slightly by its sheen. 7,000 frames, no draw failures.
      - Not yet checked: cutscenes, night and indoor maps, and scenes whose layout has no `Light0`. Without textures painted for it, the old atlas (which has its own painted shading) limits how far the look can go.
 5. **A5 Physics:** hair and cloth chains with collisions; reset on cuts.
+   - *Status:* built (`tools/render/chains.py`, `src/native/ffxo_render/physics.h`, the `physics` command); see docs/re/ffx-exe.md, "Hair and cloth physics".
+     - The model file (`FXM3`) adds chains of joints, built automatically from the parts that should swing, plus capsule colliders on the body. Settings per group live in `content/models/render/tidus.json`.
+     - Tidus has 22 chains: hair, hood, vest corners, hip strap and shorts flap. There are 8 colliders.
+     - A position-based solver runs at a fixed 60 steps a second. It restarts on teleports, camera cuts, room changes and pauses. Offline tests check lengths, swing limits, collisions, restarts and frame-rate independence.
+     - In game (2026-12-15): Calm Lands field (standing, running, turning) and a battle. About 5,400 frames with no failures and no frames falling back to rigid chains; stretch at most 0.01%. The debug view shows the chains and colliders in place.
+     - Not yet checked: a real room change (same reset path as the tested `physics reset`), cutscenes, and tuning by eye in motion. The hair is held tight by its 15° limit and hardly moves in wind.
 6. **A6 Faces:** facial retarget plus blinking and look-at.
 7. **A7 Full party** plus outfits; memory and performance pass on the heaviest scenes.
 

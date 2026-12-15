@@ -23,6 +23,11 @@ namespace FFXO.Core;
 ///     <c>shade …</c> changes the shading live and <c>shade dump</c> logs the game's light (docs/re/ffx-exe.md,
 ///     "Character shading").
 ///     </para>
+///     <para>
+///     Plan milestone A5: the model's hair and cloth chains (joints after the game's skeleton) are simulated by
+///     ffxo_render each frame from the game's pose before skinning, and start again at room changes, teleports and
+///     camera cuts. <c>physics …</c> changes it live (docs/re/ffx-exe.md, "Hair and cloth physics").
+///     </para>
 /// </summary>
 public static unsafe class RenderHook {
     [StructLayout(LayoutKind.Sequential)]
@@ -40,6 +45,10 @@ public static unsafe class RenderHook {
     private static delegate* unmanaged[Cdecl]<void> _capture_constants;
     private static delegate* unmanaged[Cdecl]<int, void> _set_capture_stage;
     private static delegate* unmanaged[Cdecl]<float*, int, int> _read_constants;
+    private static delegate* unmanaged[Cdecl]<int, float*, int, float*, float*, int> _simulate;
+    private static delegate* unmanaged[Cdecl]<byte*, byte*, float, int> _physics_set;
+    private static delegate* unmanaged[Cdecl]<void> _physics_reset;
+    private static delegate* unmanaged[Cdecl]<nint> _physics_status;
     public static string load_note = "not loaded";
 
     // A2's test box: off by default now that A3 replaces Tidus ("testmesh on" shows it)
@@ -52,13 +61,16 @@ public static unsafe class RenderHook {
         public int chr;
         public int model = -1;                        // ffxo_render model id
         public Matrix4x4[] inverse_bind = [];         // per joint, row-vector form
+        public int[] parents = [];
+        public int game_joints;                       // the first ones are the game's skeleton; the rest are our chains (A5)
+        public Matrix4x4[] world = [];                // render thread: this frame's joint world matrices, game space
         public volatile int slot = -1;                // actor slot, set on the game thread
         public volatile nint[] index_buffers = [];    // the D3D index buffers of its mesh's segments, set on the game thread
         public int drawn_frame = -1, failed_frame = -1;
         public float[] bones = [];
         public int skin_frame = -1;                   // render thread: the frame bones were computed for
         public bool skin_ok;
-        public ulong frames_replaced, draws_hidden, cutscene_draws_hidden, pose_failures, draw_failures;
+        public ulong frames_replaced, draws_hidden, cutscene_draws_hidden, pose_failures, draw_failures, physics_failures;
         public string pose_note = "";
     }
     private static readonly List<Replacement> _replacements = new();
@@ -100,6 +112,13 @@ public static unsafe class RenderHook {
         }
         if (NativeLibrary.TryGetExport(lib, "ffxo_render_set_capture_stage", out nint cs))
             _set_capture_stage = (delegate* unmanaged[Cdecl]<int, void>)cs;
+        if (NativeLibrary.TryGetExport(lib, "ffxo_render_simulate", out nint sim) && NativeLibrary.TryGetExport(lib, "ffxo_render_physics_set", out nint pset)
+            && NativeLibrary.TryGetExport(lib, "ffxo_render_physics_reset", out nint pres) && NativeLibrary.TryGetExport(lib, "ffxo_render_physics_status", out nint pst)) {
+            _simulate = (delegate* unmanaged[Cdecl]<int, float*, int, float*, float*, int>)sim;
+            _physics_set = (delegate* unmanaged[Cdecl]<byte*, byte*, float, int>)pset;
+            _physics_reset = (delegate* unmanaged[Cdecl]<void>)pres;
+            _physics_status = (delegate* unmanaged[Cdecl]<nint>)pst;
+        }
         load_note = "loaded";
         load_models(Path.Combine(mod_dir, "resources", "models"));
         return true;
@@ -115,25 +134,31 @@ public static unsafe class RenderHook {
                 using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(spec));
                 r.chr = doc.RootElement.GetProperty("chr").GetInt32();
                 if (!File.Exists(fxm)) { load_note += $"; {r.name}: no {Path.GetFileName(fxm)} (tools/render/fxm.py build)"; continue; }
-                r.inverse_bind = read_inverse_binds(fxm);
+                (r.inverse_bind, r.parents, r.game_joints) = read_joints(fxm);
                 fixed (char* p = fxm) r.model = _load_model(p);
                 r.bones = new float[r.inverse_bind.Length * 16];
+                r.world = new Matrix4x4[r.inverse_bind.Length];
                 _replacements.Add(r);
-                load_note += $"; {r.name}: chr {r.chr}, {r.inverse_bind.Length} joints";
+                load_note += $"; {r.name}: chr {r.chr}, {r.game_joints} game joints + {r.inverse_bind.Length - r.game_joints} of ours";
             }
             catch (Exception e) { load_note += $"; {r.name}: {e.Message}"; }
         }
     }
 
-    /// <summary>The inverse bind matrices of an .fxm file (layout: tools/render/fxm.py).</summary>
-    private static Matrix4x4[] read_inverse_binds(string path) {
+    /// <summary>The inverse bind matrices and parents of an .fxm file's joints, and how many are the game's (layout: tools/render/fxm.py).</summary>
+    private static (Matrix4x4[], int[], int) read_joints(string path) {
         byte[] d = File.ReadAllBytes(path);
-        if (d.Length < 32 || d[0] != 'F' || d[1] != 'X' || d[2] != 'M' || d[3] != '2') throw new InvalidDataException("not an FXM2 file (tools/render/fxm.py build)");
-        int joints = BitConverter.ToInt32(d, 8);
+        if (d.Length < 32 || d[0] != 'F' || d[1] != 'X' || d[2] != 'M' || d[3] != '3') throw new InvalidDataException("not an FXM3 file (tools/render/fxm.py build)");
+        int joints = BitConverter.ToInt32(d, 8), game = BitConverter.ToInt32(d, 28);
+        if (d.Length < 32 + joints * 100 || game <= 0 || game > joints) throw new InvalidDataException("bad joint table");
         var ibm = new Matrix4x4[joints];
+        var parents = new int[joints];
         fixed (byte* b = d)
-            for (int j = 0; j < joints; j++) ibm[j] = Skeleton.load((float*)(b + 32 + j * 100 + 36));
-        return ibm;
+            for (int j = 0; j < joints; j++) {
+                parents[j] = *(int*)(b + 32 + j * 100 + 32);
+                ibm[j] = Skeleton.load((float*)(b + 32 + j * 100 + 36));
+            }
+        return (ibm, parents, game);
     }
 
     /// <summary>
@@ -168,7 +193,7 @@ public static unsafe class RenderHook {
     ///     r.bones, once per frame. Read from the game's live pose: when the game thread is a frame ahead of what is
     ///     being drawn, our model is a frame ahead of the game's shadow of it.
     /// </summary>
-    private static bool compute_skin(Replacement r) {
+    private static bool compute_skin(Replacement r, Matrix4x4 clip_from_game, Vector3 eye) {
         int frame = System.Threading.Volatile.Read(ref _frame);
         if (r.skin_frame == frame) return r.skin_ok;
         r.skin_frame = frame;
@@ -179,18 +204,32 @@ public static unsafe class RenderHook {
         Actor* a = &actors[slot];
         nint inst = GameAddrs.actor_mesh_instance(a);
         if (inst == 0 || !Skeleton.game_pose(a, inst, out var world, out _)) { r.pose_note = "no pose"; return false; }
-        if (world.Length != r.inverse_bind.Length) { r.pose_note = $"game skeleton has {world.Length} joints, the model {r.inverse_bind.Length}"; return false; }
+        if (world.Length != r.game_joints) { r.pose_note = $"game skeleton has {world.Length} joints, the model {r.game_joints}"; return false; }
+        Array.Copy(world, r.world, world.Length);
+        // A5: our chain joints after the game's, posed by the hair and cloth simulation (or rigidly on their parents)
+        if (r.world.Length > r.game_joints) {
+            int posed = -1;
+            if (_simulate != null)
+                fixed (Matrix4x4* w = r.world) posed = _simulate(r.model, (float*)w, r.world.Length, (float*)&clip_from_game, (float*)&eye);
+            if (posed < 0) {
+                for (int j = r.game_joints; j < r.world.Length; j++) {
+                    Matrix4x4.Invert(r.inverse_bind[j], out var bind);
+                    r.world[j] = bind * r.inverse_bind[r.parents[j]] * r.world[r.parents[j]];
+                }
+                if (_simulate != null) r.physics_failures++;
+            }
+        }
         fixed (float* b = r.bones) {
             var m = (Matrix4x4*)b;
-            for (int j = 0; j < world.Length; j++) m[j] = r.inverse_bind[j] * world[j];
+            for (int j = 0; j < r.world.Length; j++) m[j] = r.inverse_bind[j] * r.world[j];
         }
         r.skin_ok = true;
         return true;
     }
 
     private static bool draw_replacement(nint ctx, Replacement r) {
-        if (!compute_skin(r)) { r.pose_failures++; return false; }
-        if (!GameCamera.try_get(out var clip_from_game, out _)) { r.pose_failures++; r.pose_note = "no camera"; return false; }
+        if (!GameCamera.try_get(out var clip_from_game, out var eye)) { r.pose_failures++; r.pose_note = "no camera"; return false; }
+        if (!compute_skin(r, clip_from_game, eye)) { r.pose_failures++; return false; }
         fixed (float* b = r.bones) {
             _inside_our_draw = true;
             int n;
@@ -225,14 +264,60 @@ public static unsafe class RenderHook {
         }
     }
 
-    /// <summary>Room change: constant buffers are reallocated.</summary>
-    public static void on_room_change() => GpuCameraHook.forget_buffers();
+    /// <summary>Room change: constant buffers are reallocated, and hair and cloth start again where the animation puts them.</summary>
+    public static void on_room_change() {
+        GpuCameraHook.forget_buffers();
+        if (_physics_reset != null) _physics_reset();
+    }
 
     public static string replacement_status() {
         if (_replacements.Count == 0) return "no replacements";
         return string.Join("; ", _replacements.Select(r =>
             $"{r.name} (chr {r.chr}, slot {r.slot}, {r.index_buffers.Length} index buffers): {r.frames_replaced} frames replaced, " +
-            $"{r.draws_hidden} draws hidden ({r.cutscene_draws_hidden} with cutscene constants), {r.pose_failures} pose failures ({r.pose_note}), {r.draw_failures} draw failures"));
+            $"{r.draws_hidden} draws hidden ({r.cutscene_draws_hidden} with cutscene constants), {r.pose_failures} pose failures ({r.pose_note}), {r.draw_failures} draw failures, " +
+            $"{r.physics_failures} frames with rigid chains")) + "; " + physics_status;
+    }
+
+    public static string physics_status => _physics_status == null ? "no physics exports" : Marshal.PtrToStringAnsi(_physics_status()) ?? "?";
+
+    // ---- A5: hair and cloth
+    private static readonly string[] PHYSICS_GLOBALS = ["wind_x", "wind_y", "wind_z", "gust", "hz", "teleport", "cut_distance", "cut_degrees"];
+
+    /// <summary>
+    ///     "physics": the settings and counts; "physics on|off"; "physics debug on|off" (boxes at the chain joints and
+    ///     around the colliders); "physics reset"; "physics wind &lt;x&gt; &lt;y&gt; &lt;z&gt;" (game units/s², Y down);
+    ///     "physics &lt;global&gt; &lt;value&gt;" (gust, hz, teleport, cut_distance, cut_degrees);
+    ///     "physics &lt;group|all&gt; &lt;setting&gt; &lt;value&gt;" (stiffness, damping, gravity, follow, radius, limit, wind).
+    /// </summary>
+    public static string physics_command(string[] a) {
+        if (_physics_set == null || _physics_reset == null) return "ffxo_render has no physics exports";
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        int set(string group, string name, float v) {
+            byte[] g = System.Text.Encoding.ASCII.GetBytes(group + "\0"), n = System.Text.Encoding.ASCII.GetBytes(name + "\0");
+            fixed (byte* gp = g) fixed (byte* np = n) return _physics_set(gp, np, v);
+        }
+        bool num(string s, out float v) => float.TryParse(s, System.Globalization.NumberStyles.Float, inv, out v);
+        string? error = null;
+        if (a.Length == 1 && a[0] is "on" or "off") set("", "enabled", a[0] == "on" ? 1 : 0);
+        else if (a.Length == 1 && a[0] == "reset") _physics_reset();
+        else if (a.Length == 2 && a[0] == "debug" && a[1] is "on" or "off") set("", "debug", a[1] == "on" ? 1 : 0);
+        else if (a.Length == 4 && a[0] == "wind") {
+            if (num(a[1], out float x) && num(a[2], out float y) && num(a[3], out float z)) { set("", "wind_x", x); set("", "wind_y", y); set("", "wind_z", z); }
+            else error = "wind takes three numbers";
+        }
+        else if (a.Length == 2 && Array.IndexOf(PHYSICS_GLOBALS, a[0]) >= 0) {
+            if (num(a[1], out float v)) set("", a[0], v); else error = $"{a[1]} is not a number";
+        }
+        else if (a.Length == 3) {
+            if (!num(a[2], out float v)) error = $"{a[2]} is not a number";
+            else {
+                int n = set(a[0], a[1], v);
+                if (n < 0) error = $"no setting {a[1]}: stiffness, damping, gravity, follow, radius, limit, wind";
+                else if (n == 0) error = $"no chains in group {a[0]} (or none loaded yet: is the model drawn?)";
+            }
+        }
+        else if (a.Length != 0) error = "physics [on|off | reset | debug on|off | wind <x> <y> <z> | <global> <value> | <group|all> <setting> <value>]";
+        return (error != null ? error + "; " : "") + physics_status;
     }
 
     public static string status => _status == null ? load_note : Marshal.PtrToStringAnsi(_status()) ?? "?";

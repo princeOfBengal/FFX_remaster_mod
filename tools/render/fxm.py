@@ -60,16 +60,19 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
+sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "tools" / "phyre"))
 sys.path.insert(0, str(ROOT / "tools" / "maps"))
 from character import load  # noqa: E402
 from model import extract, mat_inv, world_matrices  # noqa: E402
 from phyre import Cluster  # noqa: E402
 import texture as phyre_texture  # noqa: E402
+import chains  # noqa: E402
 
 SPECS = ROOT / "content" / "models" / "render"
 BUILD = SPECS / "build"
-MAGIC, VERSION = b"FXM2", 2
+MAGIC, VERSION = b"FXM3", 3
+MAX_JOINTS = 256
 HEADER = struct.Struct("<4s7I")
 JOINT_BYTES = 32 + 4 + 64
 SUBMESH = struct.Struct("<4I3if4f")
@@ -223,11 +226,12 @@ def build_model(spec: dict) -> tuple[bytes, dict]:
     default_part = parts[-1]
     cutoff = float(spec.get("alpha_cutoff", 0.0))
 
-    verts = bytearray()
     indices: list[int] = []
     subs = []
     base = 0
     skipped = []
+    seg_data: dict[int, tuple[int, np.ndarray, np.ndarray, np.ndarray]] = {}   # segment -> first vertex, pos, joints, weights
+    vparts: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = []
     for s in m.segments:
         st = s.streams
         pos_s = _stream(st, "Vertex")
@@ -255,8 +259,8 @@ def build_model(spec: dict) -> tuple[bytes, dict]:
         total = w.sum(axis=1, keepdims=True)
         # weightless vertices (the game draws them collapsed): keep them on the first palette joint
         w = np.where(total > 1e-8, w / np.maximum(total, 1e-8), np.array([1, 0, 0, 0], np.float32))
-        for i in range(n):
-            verts += VERTEX.pack(*pos[i], *nrm[i], *tan[i], *uv[i], *(int(x) for x in joints[i]), *w[i])
+        seg_data[s.index] = (base, pos, joints, w)
+        vparts.append((pos, nrm, tan, uv, joints, w))
         first = len(indices)
         indices += [base + int(x) for x in s.indices]
         part = part_of.get(s.index, default_part)
@@ -269,19 +273,44 @@ def build_model(spec: dict) -> tuple[bytes, dict]:
                                  tex_index["normal"], float(part.get("alpha_cutoff", cutoff)), *(col + [1.0])[:4]))
         base += n
 
-    out = bytearray(HEADER.pack(MAGIC, VERSION, n_joints, base, len(indices), len(subs), len(textures), 0))
-    for i in range(n_joints):
-        name = m.names[i].encode("utf-8")[:31]
+    # hair and cloth chains (A5): new joints after the game's, and the weights of the vertices that hang on them
+    names, parents = list(m.names), list(m.parents)
+    ibm_all = [list(x) for x in ibm]
+    phys = chains.Built()
+    if spec.get("physics"):
+        bind = [np.array(x, dtype=np.float64).reshape(4, 4) for x in world_matrices(m)]
+        inv = [np.array(x, dtype=np.float64).reshape(4, 4) for x in ibm]
+        phys = chains.build(spec["physics"], names, bind, inv, seg_data, n_joints)
+        for name, parent, p in zip(phys.joint_names, phys.joint_parents, phys.joint_positions):
+            names.append(name)
+            parents.append(parent)
+            ibm_all.append([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -p[0], -p[1], -p[2], 1])   # bind: no turn, at p
+    if len(names) > MAX_JOINTS:
+        raise ValueError(f"{len(names)} joints: the renderer takes at most {MAX_JOINTS}")
+
+    verts = bytearray()
+    g = 0
+    for pos, nrm, tan, uv, joints, w in vparts:
+        for i in range(len(pos)):
+            js, ws = phys.weights.get(g, (joints[i], w[i]))
+            verts += VERTEX.pack(*pos[i], *nrm[i], *tan[i], *uv[i], *(int(x) for x in js), *ws)
+            g += 1
+
+    out = bytearray(HEADER.pack(MAGIC, VERSION, len(names), base, len(indices), len(subs), len(textures), n_joints))
+    for i in range(len(names)):
+        name = names[i].encode("utf-8")[:31]
         out += name + b"\0" * (32 - len(name))
-        out += struct.pack("<i16f", m.parents[i], *ibm[i])
+        out += struct.pack("<i16f", parents[i], *ibm_all[i])
     for sub in subs:
         out += sub
+    out += phys.pack()
     for t in textures:
         out += t.pack()
     out += verts
     out += struct.pack(f"<{len(indices)}I", *indices)
-    info = {"source": path, "joints": n_joints, "vertices": base, "triangles": len(indices) // 3,
-            "submeshes": len(subs), "skipped": skipped, "textures": tex_notes}
+    info = {"source": path, "joints": len(names), "game_joints": n_joints, "vertices": base, "triangles": len(indices) // 3,
+            "submeshes": len(subs), "skipped": skipped, "textures": tex_notes, "physics": phys.notes,
+            "physics_problems": phys.problems, "strand_of": phys.strand_of, "chains": phys.chains, "colliders": phys.colliders}
     return bytes(out), info
 
 
@@ -316,9 +345,9 @@ def tangents(st: dict, pos: np.ndarray, nrm: np.ndarray, uv: np.ndarray, tri: li
     return np.hstack([t, hand]).astype(np.float32)
 
 
-def read(path: Path) -> dict:
-    d = path.read_bytes()
-    magic, ver, nj, nv, ni, ns, nt, _r = HEADER.unpack_from(d, 0)
+def read(path: Path | bytes) -> dict:
+    d = path if isinstance(path, bytes) else path.read_bytes()
+    magic, ver, nj, nv, ni, ns, nt, ngame = HEADER.unpack_from(d, 0)
     if magic != MAGIC or ver != VERSION:
         raise ValueError(f"{path}: not an FXM{VERSION} file")
     o = HEADER.size
@@ -334,6 +363,7 @@ def read(path: Path) -> dict:
         subs.append({"first": first, "count": count, "segment": seg, "flags": flags, "textures": (base, mat, nrm),
                      "alpha_cutoff": cutoff, "colour": col})
         o += SUBMESH.size
+    physics, o = chains.unpack(d, o)
     textures = []
     for _ in range(nt):
         fmt, w, h, levels, size, _ = TEXHEAD.unpack_from(d, o)
@@ -345,7 +375,8 @@ def read(path: Path) -> dict:
     idx = list(struct.unpack_from(f"<{ni}I", d, o))
     if o + 4 * ni != len(d):
         raise ValueError(f"{path}: {len(d) - o - 4 * ni} bytes left over")
-    return {"joints": joints, "submeshes": subs, "textures": textures, "vertices": verts, "indices": idx}
+    return {"joints": joints, "game_joints": ngame, "submeshes": subs, "physics": physics, "textures": textures,
+            "vertices": verts, "indices": idx}
 
 
 def check(path: Path) -> list[str]:
@@ -357,6 +388,29 @@ def check(path: Path) -> list[str]:
         problems.append("a parent index is not before its joint")
     if any(i >= nv for i in f["indices"]):
         problems.append("an index is past the vertices")
+    ng = f["game_joints"]
+    if not 0 < ng <= nj:
+        problems.append(f"{ng} game joints of {nj}")
+    ph = f["physics"]
+    owned = set()
+    for c in ph["chains"]:
+        js = range(c["first"], c["first"] + c["count"])
+        if c["first"] < ng or c["first"] + c["count"] > nj or c["count"] < 2:
+            problems.append(f"chain at joint {c['first']}: not a run of our own joints")
+            continue
+        if not 0 <= c["anchor"] < ng or f["joints"][c["first"]][1] != c["anchor"]:
+            problems.append(f"chain at joint {c['first']}: its first joint does not hang on its anchor")
+        if any(f["joints"][j][1] != j - 1 for j in js[1:]):
+            problems.append(f"chain at joint {c['first']}: its joints are not each the child of the one before")
+        if owned & set(js):
+            problems.append(f"chain at joint {c['first']}: shares joints with another chain")
+        owned |= set(js)
+        if c["group"] >= len(ph["groups"]) or c["mask"] >> len(ph["colliders"]):
+            problems.append(f"chain at joint {c['first']}: names a group or collider that is not there")
+    if owned != set(range(ng, nj)):
+        problems.append("some of our own joints are in no chain")
+    if any(not 0 <= c["joint"] < nj for c in ph["colliders"]):
+        problems.append("a collider is on a joint that is not there")
     for s in f["submeshes"]:
         if s["first"] + s["count"] > len(f["indices"]) or s["count"] % 3:
             problems.append(f"submesh at {s['first']} has a bad range")
@@ -406,6 +460,9 @@ def cmd_build(_a) -> None:
               + (f"; skipped {', '.join(info['skipped'])}" if info["skipped"] else ""))
         for t in info["textures"]:
             print(f"  {t}")
+        for t in info["physics"]:
+            print(f"  {t}")
+        problems += info["physics_problems"]
         for p in problems:
             print(f"  PROBLEM: {p}")
         if problems:
@@ -425,6 +482,14 @@ def cmd_info(a) -> None:
         flags = [n for bit, n in ((FLAG_TWO_SIDED, "two-sided"), (FLAG_STRAND_U, "strands along u")) if s["flags"] & bit]
         print(f"  seg{s['segment']:02d}: {s['count'] // 3} triangles from index {s['first']}, textures {s['textures']}, "
               f"alpha cutoff {s['alpha_cutoff']:g}, colour {[round(c, 2) for c in s['colour']]}" + (f", {', '.join(flags)}" if flags else ""))
+    ph = f["physics"]
+    for c in ph["chains"]:
+        sim = ", ".join(f"{k} {v:g}" for k, v in c["sim"].items())
+        cols = [i for i in range(len(ph["colliders"])) if c["mask"] >> i & 1]
+        print(f"  chain {ph['groups'][c['group']]}: joints {c['first']}-{c['first'] + c['count'] - 1} on joint {c['anchor']}, "
+              f"{sim}; colliders {cols}")
+    for i, c in enumerate(ph["colliders"]):
+        print(f"  collider {i}: joint {c['joint']}, radius {c['radius']:g}, local {[round(x, 2) for x in c['a']]} - {[round(x, 2) for x in c['b']]}")
     for p in check(Path(a.file)):
         print(f"  PROBLEM: {p}")
 
@@ -450,6 +515,67 @@ def cmd_preview(a) -> None:
     print(f"{path.relative_to(ROOT)}: red = subsurface, green = hair, blue = metal, grey = smoother where lighter; {notes[0]}")
 
 
+def cmd_chains(a) -> None:
+    """The hair and cloth chains at the bind pose, from the front and from the side, as a PNG: each chain's vertices
+    in its own colour, its joints joined by white lines, colliders in red; other vertices grey."""
+    from PIL import Image, ImageDraw
+    spec = json.loads((SPECS / f"{a.name}.json").read_text(encoding="utf-8"))
+    data, info = build_model(spec)
+    f = read(data)
+    pos = np.array([v[0:3] for v in f["vertices"]], dtype=np.float64)
+    strand = info["strand_of"]
+    joints_at = [np.linalg.inv(np.array(ibm, dtype=np.float64).reshape(4, 4))[3, :3] for _, _, ibm in f["joints"]]
+    sel = np.array(sorted(strand)) if strand else np.arange(len(pos))
+    if a.group:
+        gi = [i for i, c in enumerate(info["chains"]) if c["name"].rsplit("_", 1)[0] == a.group]
+        if not gi:
+            raise SystemExit(f"no group {a.group}")
+        sel = np.array([v for v in sorted(strand) if strand[v] in gi])
+    lo, hi = pos[sel].min(axis=0) - 1.5, pos[sel].max(axis=0) + 1.5
+    size = 640
+    scale = (size - 20) / float(max(hi - lo))
+    img = Image.new("RGB", (size * 2, size), (24, 24, 28))
+    dr = ImageDraw.Draw(img)
+    views = [(0, 1, 0, 1), (2, 1, size, 1)]   # (horizontal axis, vertical axis, x offset, sign): front x-y, side z-y
+    pal = [(230, 160, 60), (90, 200, 120), (80, 150, 240), (220, 90, 200), (240, 230, 90), (90, 220, 220),
+           (250, 120, 110), (160, 120, 250), (180, 220, 120), (240, 180, 200), (120, 180, 160), (200, 200, 200)]
+
+    def to_px(p, v):
+        hx, vy, ox, sg = v
+        x = (p[hx] - lo[hx]) * scale + 10 if sg > 0 else (hi[hx] - p[hx]) * scale + 10
+        return ox + x, (p[vy] - lo[vy]) * scale + 10   # Y down in model space: up is up on screen
+
+    for v in views:
+        for i, p in enumerate(pos):
+            if not np.all((p >= lo) & (p <= hi)):
+                continue
+            x, y = to_px(p, v)
+            c = pal[strand[i] % len(pal)] if i in strand else (70, 70, 76)
+            dr.point((x, y), fill=c)
+        for c in info["colliders"]:
+            r = c["radius"] * scale
+            pa, pb = to_px(c["a"], v), to_px(c["b"], v)
+            for q in (pa, pb):
+                dr.ellipse((q[0] - r, q[1] - r, q[0] + r, q[1] + r), outline=(230, 60, 60))
+            dr.line((pa, pb), fill=(230, 60, 60))
+        for ch in info["chains"]:
+            pts = [to_px(joints_at[j], v) for j in range(ch["first"], ch["first"] + ch["count"])]
+            anchor = to_px(joints_at[ch["anchor"]], v)
+            dr.line([anchor, pts[0]], fill=(110, 110, 110))
+            dr.line(pts, fill=(255, 255, 255), width=2)
+            for q in pts:
+                dr.ellipse((q[0] - 3, q[1] - 3, q[0] + 3, q[1] + 3), fill=(255, 255, 255))
+    dr.line(((size, 0), (size, size)), fill=(80, 80, 80))
+    dr.text((8, 4), "front (facing us)", fill=(200, 200, 200))
+    dr.text((size + 8, 4), "side (he faces left)", fill=(200, 200, 200))
+    BUILD.mkdir(parents=True, exist_ok=True)
+    out = BUILD / (f"{a.name}_chains_{a.group}.png" if a.group else f"{a.name}_chains.png")
+    img.save(out)
+    print(f"{out.relative_to(ROOT)}")
+    for t in info["physics"] + [f"PROBLEM: {p}" for p in info["physics_problems"]]:
+        print(f"  {t}")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -458,8 +584,11 @@ def main() -> None:
     s.add_argument("file")
     s = sub.add_parser("preview")
     s.add_argument("name")
+    s = sub.add_parser("chains")
+    s.add_argument("name")
+    s.add_argument("group", nargs="?", help="zoom to one group")
     a = p.parse_args()
-    {"build": cmd_build, "info": cmd_info, "preview": cmd_preview}[a.cmd](a)
+    {"build": cmd_build, "info": cmd_info, "preview": cmd_preview, "chains": cmd_chains}[a.cmd](a)
 
 
 if __name__ == "__main__":

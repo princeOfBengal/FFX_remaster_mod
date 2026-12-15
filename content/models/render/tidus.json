@@ -48,6 +48,36 @@
       ["metal", 650, 995, 980, 1015]
     ]
   },
+  "physics": {
+    "note": "Plan A5: hair and cloth that swing. Each group's vertices become chains of new joints after the game's skeleton (tools/render/chains.py); ffxo_render simulates them every frame. Points are in model space (Y down, facing -Z, +X is his left). Check with tools/render/fxm.py chains tidus.",
+    "groups": [
+      {"name": "hair", "segments": [0, 1, 2, 3], "anchor": "SkeletonNode_61", "centre": [0, -16.8, -0.1], "start": 1.1,
+       "strands": 10, "joints": 3, "stiffness": 0.18, "damping": 0.12, "gravity": 0.3, "follow": 0.7, "radius": 0.1,
+       "limit": 15, "colliders": ["head", "neck"]},
+      {"name": "hood", "segments": [10], "anchor": "SkeletonNode_6", "direction": [0, 1, 0.5],
+       "strands": 3, "joints": 4, "stiffness": 0.04, "damping": 0.08, "gravity": 0.7, "follow": 0.5, "radius": 0.12,
+       "limit": 45, "colliders": ["neck", "back"]},
+      {"name": "vest", "segments": [11], "anchor": "SkeletonNode_75", "direction": [0, 1, 0],
+       "strands": 4, "joints": 2, "stiffness": 0.08, "damping": 0.1, "gravity": 0.8, "follow": 0.5, "radius": 0.1,
+       "limit": 40, "colliders": ["pelvis", "thigh_l", "thigh_r"]},
+      {"name": "strap", "segments": [12], "anchor": "SkeletonNode_75", "direction": [0, 1, 0],
+       "strands": 1, "joints": 3, "stiffness": 0.05, "damping": 0.1, "gravity": 1, "follow": 0.5, "radius": 0.08,
+       "limit": 45, "colliders": ["thigh_l"]},
+      {"name": "flap", "segments": [7], "anchor": "SkeletonNode_78", "direction": [0, 1, 0],
+       "strands": 4, "joints": 2, "stiffness": 0.12, "damping": 0.1, "gravity": 0.8, "follow": 0.6, "radius": 0.1,
+       "limit": 30, "colliders": ["thigh_r", "shin_r"]}
+    ],
+    "colliders": [
+      {"name": "head", "joint": "SkeletonNode_61", "a": [0, -16.8, -0.1], "radius": 0.95},
+      {"name": "neck", "joint": "SkeletonNode_60", "a": [0, -15.0, 0.1], "b": [0, -15.9, 0.05], "radius": 0.55},
+      {"name": "back", "joint": "SkeletonNode_6", "a": [0, -12.6, 0.05], "b": [0, -14.6, 0.1], "radius": 0.95},
+      {"name": "pelvis", "joint": "SkeletonNode_75", "a": [-0.8, -10.4, -0.15], "b": [0.8, -10.4, -0.15], "radius": 0.95},
+      {"name": "thigh_r", "joint": "SkeletonNode_78", "a": [-0.85, -9.4, -0.1], "b": [-0.85, -5.6, -0.1], "radius": 0.65},
+      {"name": "thigh_l", "joint": "SkeletonNode_91", "a": [0.85, -9.4, -0.1], "b": [0.85, -5.6, -0.1], "radius": 0.65},
+      {"name": "shin_r", "joint": "SkeletonNode_79", "a": [-0.85, -5.2, 0], "b": [-0.85, -1.5, 0], "radius": 0.55},
+      {"name": "shin_l", "joint": "SkeletonNode_92", "a": [0.85, -5.2, 0], "b": [0.85, -1.5, 0], "radius": 0.55}
+    ]
+  },
   "parts": [
     {"name": "hair", "segments": [0, 1, 2, 3], "two_sided": true, "strand": "v", "colour": [0.86, 0.72, 0.38]},
     {"name": "face", "segments": [9], "two_sided": true, "colour": [0.93, 0.74, 0.62]},

@@ -156,10 +156,11 @@ Our own geometry drawn inside the game's scene pass, hidden by whatever is neare
 Tidus's own draws are skipped, and our model is drawn in their place, skinned from the game's live pose.
 - **Model file (`.fxm`)**, built by [tools/render/fxm.py](../../tools/render/fxm.py) from a spec in `content/models/render/*.json` into `content/models/render/build/` (gitignored: it is made from game data). The csproj copies both into the mod's `resources/models/`.
   - The spec names the actor (`"chr": 1`), the source model (`c001`), its textures and material map, and its parts (segment lists with flags); see "Character shading" below.
-  - Layout (`FXM2`, since A4), little-endian:
-    - header `FXM2`, version 2, joints, vertices, indices, submeshes, textures, 0 (32 bytes);
+  - Layout (`FXM3`, since A5), little-endian:
+    - header `FXM3`, version 3, joints, vertices, indices, submeshes, textures, game joints (32 bytes): the first "game joints" joints are the game's skeleton, the rest our hair and cloth chains;
     - per joint: name[32], parent (i32), inverse bind (16 floats, column-major, so read straight into `Matrix4x4` it is the row-vector form);
     - per submesh (48 bytes): first index, index count, source segment, flags (1 two-sided, 2 hair strands along u); base, material and normal texture index (i32, −1 none); alpha cutoff; tint RGBA;
+    - physics (see "Hair and cloth physics"): group, chain and collider counts and 0 (u32 each); a 32-byte name per group; per chain (64 bytes) first joint, joint count, anchor joint, group, collider mask (u32 each) and stiffness, damping, gravity, follow, radius, limit, wind (floats); per collider (32 bytes) joint (i32), radius, two points in the joint's bind-local space;
     - per texture: DXGI format, width, height, mip levels, byte size, 0, then the mip chain (padded to 4 bytes). The base texture is the game's own block data with an sRGB format (DXT5 → 78); PNGs become RGBA8 with box-filtered mips;
     - vertices of 72 bytes: position, normal, tangent + handedness, UV, 4 joint indices (u16, hierarchy order), 4 weights;
     - u32 indices.
@@ -211,8 +212,27 @@ Tidus's own draws are skipped, and our model is drawn in their place, skinned fr
   - Field result: brightness within about 10% of the original, with shape and highlights; dark leather is lifted a little by its sheen (0.15 against 0.10).
 - **Command:** `shade` in `ffxo_quest.cmd` lists the settings (shape, specular, subsurface, hair, exposure, key, view, fog); `shade <setting> <value>`, `shade reset`; `shade view shaded|albedo|material|light|normals|game|facing` (`game` = the game's own formula); `shade dump [vs|ps]` logs the game's light for the replaced character ("Game light: …").
 
+### Hair and cloth physics (plan A5)
+The game binds Tidus's hair rigidly to his head joint, and moves his hood and cloth flaps with PhyreEngine cloth (per vertex, not decoded). Our model swings them itself, on chains of joints added after the game's skeleton.
+- **Chains** ([tools/render/chains.py](../../tools/render/chains.py), called by `fxm.py build`): the spec's `physics.groups` name the segments that swing, the game joint they hang from (anchor), and either a centre (strands spread out from it: hair) or a direction (strands hang along it: cloth). The group's vertices are split into strands by k-means (by direction from the centre, or by position across the direction), and each strand becomes a chain of new joints placed along it. Vertices are weighted between the chain joints around them and between their strand and the next nearest one, and back onto their original joints near the root. New joints have no rotation at the bind pose, so the bind check still holds.
+  - `physics.colliders`: capsules (or spheres) on game joints, given in model space at the bind pose. A chain only collides with the ones its group lists. The build stops if a chain joint rests inside one of its colliders.
+  - `fxm.py chains <name> [group]` draws the chains and colliders over the model from the front and side (`build/<name>_chains*.png`).
+- **Tidus** (`content/models/render/tidus.json`): 140 joints, the game's 79 plus 61 in 22 chains: hair (segments 0–3, 10 strands of 3 joints on the head joint `SkeletonNode_61`), hood (segment 10, 3 × 4 on the chest `SkeletonNode_6`), vest corners (11, 4 × 2 on the hips `SkeletonNode_75`), hip strap (12, 1 × 3), shorts flap (7, 4 × 2 on the right thigh `SkeletonNode_78`). Eight colliders: head, neck, back, pelvis, thighs and shins. Model space faces −Z, with +X to his left.
+- **Solver** ([physics.h](../../src/native/ffxo_render/physics.h), no Direct3D): position-based dynamics at a fixed 60 steps a second (up to 8 a frame; the anchor's motion is spread over the frame's steps). Per step: Verlet with damping, gravity (98 game units/s² along +Y) and wind; `follow` carries part of the anchor's movement along rigidly (so running does not fling the hair); `stiffness` pulls each joint towards where the animation alone puts it; then twice: out of the colliders, no more than `limit` degrees from the animated direction, and back to its length from the joint above. Each chain joint is then turned so its child lands where the simulation put it.
+  - It starts again (chains snap to the animated pose) at the first frame, after a gap of more than 0.25 s, when an anchor moves more than 8 units in a frame (teleport), at a camera cut (the eye moves more than 8 units or turns more than 30° in a frame), at a room change, and on request.
+  - `tests/physics_test.cpp`, run by [scripts/test-physics.ps1](../../scripts/test-physics.ps1): a chain hangs straight under gravity with its lengths kept, stops at its swing limit, rests on a collider, restarts at a teleport and a camera cut, and ends up within 0.04 units at 30 and 144 frames a second. With `tidus.fxm`, a minute of made-up motion (walking, turning, the head shaking, uneven frame times) keeps every length, never enters a collider, and a still model with no gravity keeps its bind pose (6e-5 units).
+- **Runtime:** [render_hook.cs](../../src/ffxo.core/render_hook.cs) reads the game's pose for the game joints, calls `ffxo_render_simulate(id, world, count, clip, eye)` for the rest, and skins all 140. If that fails, the chain joints follow their parents rigidly (counted as "frames with rigid chains" in the Replacement line).
+  - `ffxo_render_physics_set(group, name, value)` changes settings live, `ffxo_render_physics_reset()` restarts, `ffxo_render_physics_status()` reports (added to the "Replacement: …" log line).
+- **Command:** `physics` in `ffxo_quest.cmd` shows the settings and counts; `physics on|off`; `physics reset`; `physics debug on|off` (boxes at the chain joints, a colour per group, and red boxes inside the colliders); `physics wind <x> <y> <z>` (game units/s²); `physics gust|hz|teleport|cut_distance|cut_degrees <value>`; `physics <group|all> <stiffness|damping|gravity|follow|radius|limit|wind> <value>`.
+- **In game (2026-12-15, Calm Lands field and a battle, about 5,400 frames):**
+  - Every frame was replaced and simulated: no pose or draw failures, no frames with rigid chains, stretch at most 0.01%.
+  - The debug view put the joints and colliders on the body as built: hair at the scalp, flap joints on the right thigh, colliders on the neck and shins.
+  - Running, the shorts flap swings with the leg and nothing stretches or pokes through.
+  - Restarts were counted for each cause: loading and battle transitions (gaps), the field camera snapping to a new angle, battle camera cuts, and `physics reset`.
+  - A strong side wind (`physics wind 60 0 0`) barely moves the hair: its 15° swing limit keeps the spiky shape. Raise `hair limit` for looser hair.
+  - Not yet checked in game: a real room change (it calls the same reset as `physics reset`), cutscenes, and how the motion reads in video rather than stills.
+
 ### RenderDoc with Fahrenheit
-- Launch: `x86
 - Launch: `x86\renderdoccmd.exe capture --opt-hook-children -d <game>\fahrenheit\bin -c <out>\ffx <game>\fahrenheit\bin\fhstage0.exe ..\..\FFX.exe --extdbg`. F12 captures a frame.
 - Under RenderDoc, Fahrenheit's stage 1 is **not** loaded: no mods, and the vanilla auto-save notice appears. Memory has to be read from outside with `tools/debug/ext_read.py <pid> <out.json>`, which is read-only.
 - Paused frames are drawn from a cached image (about 90 draws, no characters). Capture during play.

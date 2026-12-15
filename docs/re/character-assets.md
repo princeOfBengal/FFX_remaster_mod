@@ -23,7 +23,8 @@ Status: 2026-12-01. Models decoded with our own tools (below); game files extrac
 | [tools/phyre/export_gltf.py](../../tools/phyre/export_gltf.py) | `.dae.phyre` → `.glb` (Y-up, metres; `--raw` keeps game units), one node per segment with cloth and palette data in node extras; `--json` writes a summary |
 | [tools/blender/render_preview.py](../../tools/blender/render_preview.py) | Headless Blender: overview (front, side, back) and a grid with each segment highlighted |
 | [tools/phyre/character.py](../../tools/phyre/character.py) | Rebuilds a model from an edited glTF file (see "Rebuilding a model"): `info`, `export`, `build`, `models`, `roundtrip [--glb]` |
-| [tools/render/fxm.py](../../tools/render/fxm.py) | The mod's own runtime model file (`.fxm`, plans A3–A4) from a spec in `content/models/render/`: `build` (with bind-pose, texture and tangent checks), `info <file>`, `preview <name>` (the material map over the base texture: red subsurface, green hair, blue metal); format in ffx-exe.md, "Skinned replacement", and shading in "Character shading" |
+| [tools/render/fxm.py](../../tools/render/fxm.py) | The mod's own runtime model file (`.fxm`, plans A3–A5) from a spec in `content/models/render/`: `build` (with bind-pose, texture, tangent and chain checks), `info <file>`, `preview <name>` (the material map over the base texture: red subsurface, green hair, blue metal), `chains <name> [group]` (the hair and cloth chains and colliders, front and side); format in ffx-exe.md, "Skinned replacement", shading in "Character shading", physics in "Hair and cloth physics" |
+| [tools/render/chains.py](../../tools/render/chains.py) | Hair and cloth chains for `fxm.py` (plan A5): splits a group of vertices into strands, places a chain of new joints along each, re-weights the vertices onto them, and packs the chains and colliders |
 | [tools/blender/model_test_edit.py](../../tools/blender/model_test_edit.py) | Headless Blender: a test edit of an exported character (body subdivided, hair scaled, a hair layer re-weighted), or `--plain` for a no-edit pass |
 
 ```
@@ -99,7 +100,7 @@ How the links resolve:
 
 What this means for workstream A:
 - **The hair has no physics today.** Each hair segment is bound rigidly to a single bone. Better hair is entirely ours to add.
-- **PhyreEngine cloth is used**, on the hood and small flaps. The new renderer must either drive these pieces itself or leave the originals in place.
+- **PhyreEngine cloth is used**, on the hood and small flaps. The new renderer must either drive these pieces itself or leave the originals in place. Our replacement drives them itself (plan A5: chains on the hood, vest corners, hip strap and shorts flap, as well as the hair).
 - Segments can be hidden one at a time, so a partial replacement is possible (new hair only, say).
 
 Yuna (`c002`): 80 joints and 22 segments. Her large sleeves export sticking out flat behind the arms, probably the cloth rest shape before simulation (not confirmed).
@@ -141,7 +142,8 @@ What `fxm.py build` reads (Tidus: [tidus.json](../../content/models/render/tidus
 - `chr`, `source` (the game model, e.g. `c001`);
 - `base_texture`: a game texture name from the source's `tex/d3d11/` (kept in its block format) or a PNG; optional `normal_texture`;
 - `material_map`: `size`, `default` material, `materials` (roughness, metal, subsurface, hair, each 0–1) and `regions` (`[material, x0, y0, x1, y1]` in base-texture pixels, later ones win), baked into an RGBA8 map;
-- `alpha_cutoff`, and `parts`: `segments`, `two_sided`, `strand` (`"v"` or `"u"`, the direction hair strands run in the texture), `tint`, `colour` (used without a texture), `alpha_cutoff`.
+- `alpha_cutoff`, and `parts`: `segments`, `two_sided`, `strand` (`"v"` or `"u"`, the direction hair strands run in the texture), `tint`, `colour` (used without a texture), `alpha_cutoff`;
+- `physics` (A5): `groups` of segments that swing (`anchor` joint; `centre` + `start` radius for strands that spread out, or `direction` + `start` fraction for strands that hang; `strands`, `joints`, `blend`; the simulation settings `stiffness`, `damping`, `gravity`, `follow`, `radius`, `limit`, `wind`; the `colliders` it uses) and `colliders` (`joint`, points `a` and optional `b` in model space, `radius`). Documented in [chains.py](../../tools/render/chains.py).
 
 `c001`'s UVs all sit in 0..1 of the one atlas `c001.dds.phyre` (1024², DXT5, 11 mips, V = 0 at the top). Its alpha cuts out the hair strips, the lattice and the chains, so every part is alpha-tested. The material regions for Tidus were drawn by hand over the atlas: 39% cloth, 28% leather, 12% skin, 7% metal, 6% hair, 4% painted hair, 2.5% mail, 1% teeth, 0.1% eyes.
 

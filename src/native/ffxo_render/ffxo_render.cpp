@@ -17,6 +17,12 @@
 // (phyrechrlitshader's $Globals, layout in docs/re/ffx-exe.md) is bound to our pixel shader too, and its light level
 // (scene ambient + character ambient + shade colour), key light, fog, eye and view are read from there, so the model
 // follows each map's and scene's lighting the way the game's own model does.
+//
+// A5 makes hair and cloth swing: an .fxm's chains of joints after the game's skeleton are simulated by physics.h
+// (ffxo_render_simulate, called by ffxo.core with the game's joint matrices before it skins), with live settings
+// (ffxo_render_physics_set), a restart at teleports and camera cuts, and a debug view of the chains and colliders.
+
+#include "physics.h"
 
 #include <d3d11.h>
 #include <d3dcompiler.h>
@@ -288,6 +294,10 @@ struct Model {
     std::vector<ID3D11ShaderResourceView*> textures;
     ID3D11Buffer* vb = nullptr;
     ID3D11Buffer* ib = nullptr;
+    // A5: its hair and cloth chains (read from the file at the first simulate, on the render thread)
+    phys::Rig rig;
+    bool rig_read = false, rig_failed = false;
+    std::string rig_note = "chains not read yet";
 };
 std::vector<Model> g_models;
 ID3D11VertexShader* g_skin_vs;
@@ -442,21 +452,27 @@ bool init(ID3D11DeviceContext* ctx) {
     return true;
 }
 
-// Reads an .fxm file and creates its GPU buffers (CPU copies are dropped right after).
-bool load_model(Model& m) {
-    m.loaded = true;
-    FILE* f = nullptr;
-    if (_wfopen_s(&f, m.path.c_str(), L"rb") != 0 || !f) { m.failed = true; m.note = "file not found"; return false; }
+std::vector<unsigned char> read_file(const std::wstring& path) {
     std::vector<unsigned char> d;
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return d;
     fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
     if (n > 0) { d.resize((size_t)n); if (fread(d.data(), 1, (size_t)n, f) != (size_t)n) d.clear(); }
     fclose(f);
-    struct Header { char magic[4]; UINT version, joints, vertices, indices, submeshes, textures, reserved; };
+    return d;
+}
+
+// Reads an .fxm file and creates its GPU buffers (CPU copies are dropped right after).
+bool load_model(Model& m) {
+    m.loaded = true;
+    std::vector<unsigned char> d = read_file(m.path);
+    if (d.empty()) { m.failed = true; m.note = "file not found or empty"; return false; }
+    struct Header { char magic[4]; UINT version, joints, vertices, indices, submeshes, textures, game_joints; };
     struct TexHeader { UINT format, width, height, levels, size, reserved; };
     const size_t JOINT = 32 + 4 + 64, VERT = 72;
     if (d.size() < sizeof(Header)) { m.failed = true; m.note = "file too short"; return false; }
     Header h; memcpy(&h, d.data(), sizeof h);
-    if (memcmp(h.magic, "FXM2", 4) != 0 || h.version != 2) { m.failed = true; m.note = "not an FXM2 file (tools/render/fxm.py build)"; return false; }
+    if (memcmp(h.magic, "FXM3", 4) != 0 || h.version != 3) { m.failed = true; m.note = "not an FXM3 file (tools/render/fxm.py build)"; return false; }
     if (h.joints > MAX_BONES) { m.failed = true; m.note = "more than 256 joints"; return false; }
     size_t at = sizeof h + h.joints * JOINT;
     if (at + (size_t)h.submeshes * sizeof(Submesh) > d.size()) { m.failed = true; m.note = "file too short for its submeshes"; return false; }
@@ -465,6 +481,9 @@ bool load_model(Model& m) {
         at += sizeof s;
         m.subs.push_back(s);
     }
+    size_t physics = phys::block_size(d.data() + at, d.size() - at);
+    if (!physics) { m.failed = true; m.note = "file too short for its chains"; return false; }
+    at += physics;
     HRESULT hr = S_OK;
     for (UINT i = 0; i < h.textures && SUCCEEDED(hr); i++) {
         TexHeader th;
@@ -685,6 +704,75 @@ void set_common(ID3D11DeviceContext* ctx, ID3D11DepthStencilState* dss) {
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 }
 
+// Lit boxes with the game's currently bound targets (ffxo_render_draw). Returns the number drawn, or -1.
+int draw_boxes(ID3D11DeviceContext* ctx, const float* clip_from_game, const DebugObject* objs, int count) {
+    if (count <= 0) return 0;
+    ID3D11DepthStencilState* dss = scene_depth_state(ctx);
+    if (!dss) { g_skipped++; return -1; }
+    Saved s;
+    save(ctx, s);
+    set_common(ctx, dss);
+    ctx->VSSetShader(g_vs, nullptr, 0);
+    ctx->PSSetShader(g_ps, nullptr, 0);
+    ctx->IASetInputLayout(g_layout);
+    UINT stride = sizeof(Vertex), offset = 0;
+    ctx->IASetVertexBuffers(0, 1, &g_vb, &stride, &offset);
+    ctx->IASetIndexBuffer(g_ib, DXGI_FORMAT_R16_UINT, 0);
+    ctx->VSSetConstantBuffers(0, 1, &g_cb);
+    ctx->PSSetConstantBuffers(0, 1, &g_cb);
+    int drawn = 0;
+    for (int i = 0; i < count; i++) {
+        D3D11_MAPPED_SUBRESOURCE m;
+        if (FAILED(ctx->Map(g_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) break;
+        Constants* k = (Constants*)m.pData;
+        memcpy(k->clip_from_game, clip_from_game, sizeof k->clip_from_game);
+        memcpy(k->model, objs[i].model, sizeof k->model);
+        memcpy(k->colour, objs[i].colour, sizeof k->colour);
+        ctx->Unmap(g_cb, 0);
+        ctx->DrawIndexed(36, 0, 0);
+        drawn++;
+    }
+    restore(ctx, s);
+    return drawn;
+}
+
+// A5 debug view: a small box at each chain joint (a colour per group) and a box around each collider (red), where the
+// last simulate put them.
+void draw_chains(ID3D11DeviceContext* ctx, const float* clip_from_game, const Model& m) {
+    const phys::Rig& r = m.rig;
+    if (r.last_world.size() < (size_t)r.joints * 16) return;
+    const float* w = r.last_world.data();
+    static const float COLOURS[6][3] = { {1, 0.8f, 0.2f}, {0.3f, 0.9f, 0.4f}, {0.3f, 0.6f, 1}, {0.9f, 0.4f, 0.9f}, {0.3f, 0.9f, 0.9f}, {1, 1, 1} };
+    std::vector<DebugObject> objs;
+    for (const phys::Chain& c : r.chains)
+        for (int k = 0; k < c.count; k++) {
+            phys::V3 p = phys::trans(*(const phys::M4*)(w + 16 * (c.first + k)));
+            DebugObject o = {};
+            o.model[0] = o.model[5] = o.model[10] = k == 0 ? 0.3f : 0.2f;
+            o.model[12] = p.x; o.model[13] = p.y; o.model[14] = p.z; o.model[15] = 1;
+            const float* col = COLOURS[c.group % 6];
+            o.colour[0] = col[0]; o.colour[1] = col[1]; o.colour[2] = col[2]; o.colour[3] = 1;
+            objs.push_back(o);
+        }
+    for (const phys::Collider& c : r.colliders) {
+        const phys::M4& W = *(const phys::M4*)(w + 16 * c.joint);
+        phys::V3 a = phys::point(c.a, W), b = phys::point(c.b, W), ab = b - a;
+        float len = phys::length(ab);
+        phys::V3 z = len > 1e-4f ? ab * (1 / len) : phys::V3{ 0, 1, 0 };
+        phys::V3 x = phys::cross(z, std::fabs(z.y) < 0.9f ? phys::V3{ 0, 1, 0 } : phys::V3{ 1, 0, 0 });
+        x = x * (1 / phys::length(x));
+        phys::V3 y = phys::cross(z, x);
+        float d = 2 * c.radius * 0.7f;   // about the capsule's cross-section, so the chains around it still show
+        DebugObject o = {};
+        phys::V3 rows[4] = { x * d, y * d, z * (len + d), (a + b) * 0.5f };
+        for (int i = 0; i < 4; i++) { o.model[i * 4] = rows[i].x; o.model[i * 4 + 1] = rows[i].y; o.model[i * 4 + 2] = rows[i].z; }
+        o.model[15] = 1;
+        o.colour[0] = 0.85f; o.colour[1] = 0.15f; o.colour[2] = 0.15f; o.colour[3] = 1;
+        objs.push_back(o);
+    }
+    draw_boxes(ctx, clip_from_game, objs.data(), (int)objs.size());
+}
+
 }  // namespace
 
 // Registers an .fxm model to draw with ffxo_render_draw_skinned; it is loaded at its first draw (the device is only
@@ -775,7 +863,88 @@ API int ffxo_render_draw_skinned(ID3D11DeviceContext* ctx, const float* clip_fro
     }
     restore(ctx, s);
     g_skinned_draws++;
+    if (phys::g_settings.debug && m.rig_read && !m.rig_failed) draw_chains(ctx, clip_from_game, m);
     return drawn;
+}
+
+// A5: poses the chain joints of model `id` for this frame. `world` holds the game's joint world matrices (16 floats
+// each, row-vector form, game space) for the model's game joints, with room for all `count` joints; the chains' are
+// written. `clip` (16 floats) and `eye` (3) are the game's camera (either may be null). Returns the number of chain
+// joints posed (0 if the model has none), or -1 (see ffxo_render_physics_status).
+API int ffxo_render_simulate(int id, float* world, int count, const float* clip, const float* eye) {
+    if (id < 0 || id >= (int)g_models.size() || !world) return -1;
+    Model& m = g_models[(size_t)id];
+    if (!m.rig_read) {
+        m.rig_read = true;
+        std::vector<unsigned char> d = read_file(m.path);
+        std::string err;
+        if (d.empty()) { m.rig_failed = true; m.rig_note = "file not found or empty"; }
+        else if (!phys::parse(m.rig, d.data(), d.size(), err)) { m.rig_failed = true; m.rig_note = err; }
+        else {
+            char t[160];
+            snprintf(t, sizeof t, "%zu chains in %zu groups, %zu colliders, %d joints (%d the game's)", m.rig.chains.size(),
+                     m.rig.groups.size(), m.rig.colliders.size(), m.rig.joints, m.rig.game_joints);
+            m.rig_note = t;
+        }
+    }
+    if (m.rig_failed || count != m.rig.joints) return -1;
+    LARGE_INTEGER f, c;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&c);
+    return phys::simulate(m.rig, world, (double)c.QuadPart / (double)f.QuadPart, clip, eye);
+}
+
+// A5 settings. For a chain setting (stiffness, damping, gravity, follow, radius, limit, wind): `group` is a group name
+// (hair, hood, ...) or "all"; returns the number of chains changed. For one that applies to every chain (enabled,
+// debug, wind_x, wind_y, wind_z, gust, hz, teleport, cut_distance, cut_degrees), `group` is ignored; returns 1.
+// -1 for an unknown name.
+API int ffxo_render_physics_set(const char* group, const char* name, float value) {
+    if (!group || !name) return -1;
+    phys::Settings& S = phys::g_settings;
+    struct { const char* n; float* f; } globals[] = {
+        { "wind_x", &S.wind.x }, { "wind_y", &S.wind.y }, { "wind_z", &S.wind.z }, { "gust", &S.gust },
+        { "teleport", &S.teleport }, { "cut_distance", &S.cut_distance }, { "cut_degrees", &S.cut_degrees },
+    };
+    if (strcmp(name, "enabled") == 0) { S.enabled = value != 0; return 1; }
+    if (strcmp(name, "debug") == 0) { S.debug = value != 0; return 1; }
+    if (strcmp(name, "hz") == 0) { S.hz = value < 15 ? 15 : value > 240 ? 240 : value; return 1; }
+    for (auto& g : globals) if (strcmp(name, g.n) == 0) { *g.f = value; return 1; }
+    int n = -1;
+    for (Model& m : g_models)
+        if (m.rig_read && !m.rig_failed) {
+            int k = phys::set_param(m.rig, group, name, value);
+            if (k < 0) return -1;
+            n = (n < 0 ? 0 : n) + k;
+        }
+    return n < 0 ? 0 : n;
+}
+
+// Starts every model's chains again at their animated pose (a room change, or asked for).
+API void ffxo_render_physics_reset() {
+    for (Model& m : g_models) m.rig.reset_asked = true;
+}
+
+// A line of text: the settings, and per model its chains, their settings and counts.
+API const char* ffxo_render_physics_status() {
+    static char out[3000];
+    const phys::Settings& S = phys::g_settings;
+    std::string s;
+    char t[400];
+    snprintf(t, sizeof t, "physics %s%s, %g steps/s, wind (%g, %g, %g) gust %g, restart past %g units or a camera cut of %g units / %g degrees",
+             S.enabled ? "on" : "off", S.debug ? " (debug view)" : "", S.hz, S.wind.x, S.wind.y, S.wind.z, S.gust,
+             S.teleport, S.cut_distance, S.cut_degrees);
+    s = t;
+    for (const Model& m : g_models) {
+        snprintf(t, sizeof t, "; model %d: %s", (int)(&m - g_models.data()), m.rig_note.c_str());
+        s += t;
+        if (!m.rig_read || m.rig_failed) continue;
+        const phys::Rig& r = m.rig;
+        snprintf(t, sizeof t, "; %llu frames, %llu steps, %llu restarts (last: %s), %llu collider pushes, %llu swing limits, "
+                 "stretch %.2f%%; ", r.frames, r.steps, r.resets, r.last_reset.c_str(), r.contacts, r.limited, r.worst_stretch * 100);
+        s += t + phys::describe(r);
+    }
+    snprintf(out, sizeof out, "%s", s.c_str());
+    return out;
 }
 
 // Shading parameters for our models (up to 8 floats, in order): shape (0 = the game's flat light .. 1), specular,
@@ -816,35 +985,8 @@ API int ffxo_render_read_game_constants(float* out, int max_floats) {
 API int ffxo_render_draw(ID3D11DeviceContext* ctx, const float* clip_from_game, const DebugObject* objs, int count) {
     if (!ctx || g_failed) return -1;
     if (!g_dev && !init(ctx)) return -1;
-    if (count <= 0) return 0;
-    ID3D11DepthStencilState* dss = scene_depth_state(ctx);
-    if (!dss) { g_skipped++; return -1; }
-
-    Saved s;
-    save(ctx, s);
-    set_common(ctx, dss);
-    ctx->VSSetShader(g_vs, nullptr, 0);
-    ctx->PSSetShader(g_ps, nullptr, 0);
-    ctx->IASetInputLayout(g_layout);
-    UINT stride = sizeof(Vertex), offset = 0;
-    ctx->IASetVertexBuffers(0, 1, &g_vb, &stride, &offset);
-    ctx->IASetIndexBuffer(g_ib, DXGI_FORMAT_R16_UINT, 0);
-    ctx->VSSetConstantBuffers(0, 1, &g_cb);
-    ctx->PSSetConstantBuffers(0, 1, &g_cb);
-    int drawn = 0;
-    for (int i = 0; i < count; i++) {
-        D3D11_MAPPED_SUBRESOURCE m;
-        if (FAILED(ctx->Map(g_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) break;
-        Constants* k = (Constants*)m.pData;
-        memcpy(k->clip_from_game, clip_from_game, sizeof k->clip_from_game);
-        memcpy(k->model, objs[i].model, sizeof k->model);
-        memcpy(k->colour, objs[i].colour, sizeof k->colour);
-        ctx->Unmap(g_cb, 0);
-        ctx->DrawIndexed(36, 0, 0);
-        drawn++;
-    }
-    restore(ctx, s);
-    g_draws++;
+    int drawn = draw_boxes(ctx, clip_from_game, objs, count);
+    if (drawn > 0) g_draws++;
     return drawn;
 }
 

@@ -575,6 +575,8 @@ public static unsafe class Quests {
                 log?.Invoke($"Quest cmd: {RenderHook.command(p[1])}"); return;
             case "replace" when p.Length == 2:   // "replace on|off": A3, Tidus drawn by our own skinned model
                 log?.Invoke($"Quest cmd: {RenderHook.replace_command(p[1])}"); return;
+            case "physics":   // "physics [on|off | reset | debug on|off | wind x y z | <group> <setting> <value>]": A5, hair and cloth
+                log?.Invoke($"Quest cmd: {RenderHook.physics_command(p[1..])}"); return;
             case "shade":   // "shade [<setting> <value> | view <name> | dump | reset]": A4, how our models are shaded
                 log?.Invoke($"Quest cmd: {RenderHook.shade_command(p[1..])}"); return;
             case "files" when p.Length == 2:   // "files on|off": log every map and event file the game opens
