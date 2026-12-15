@@ -116,14 +116,18 @@ struct Rig {
     float worst_stretch = 0;
 };
 
-// Reads the chains of an FXM3 file (d: the whole file). False with `err` set if it is not one or is cut short.
+// The .fxm version this reads (tools/render/fxm.py): FXM3 added the chains (A5), FXM4 the face (A6).
+constexpr char FXM_MAGIC[5] = "FXM4";
+constexpr uint32_t FXM_VERSION = 4;
+
+// Reads the chains of an .fxm file (d: the whole file). False with `err` set if it is not one or is cut short.
 inline bool parse(Rig& r, const unsigned char* d, size_t n, std::string& err) {
     struct Header { char magic[4]; uint32_t version, joints, vertices, indices, submeshes, textures, game_joints; };
     const size_t JOINT = 32 + 4 + 64, SUBMESH = 48, CHAIN = 64, COLLIDER = 32, GROUP_NAME = 32;
     Header h;
     if (n < sizeof h) { err = "file too short"; return false; }
     memcpy(&h, d, sizeof h);
-    if (memcmp(h.magic, "FXM3", 4) != 0 || h.version != 3) { err = "not an FXM3 file (tools/render/fxm.py build)"; return false; }
+    if (memcmp(h.magic, FXM_MAGIC, 4) != 0 || h.version != FXM_VERSION) { err = "not an FXM4 file (tools/render/fxm.py build)"; return false; }
     if (h.game_joints == 0 || h.game_joints > h.joints) { err = "bad game joint count"; return false; }
     size_t at = sizeof h;
     if (at + h.joints * JOINT > n) { err = "file too short for its joints"; return false; }

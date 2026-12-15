@@ -28,8 +28,12 @@ namespace FFXO.Core;
 ///     ffxo_render each frame from the game's pose before skinning, and start again at room changes, teleports and
 ///     camera cuts. <c>physics …</c> changes it live (docs/re/ffx-exe.md, "Hair and cloth physics").
 ///     </para>
+///     <para>
+///     Plan milestone A6 (render_hook_face.cs): the game's eye frames are mirrored on our face, with blinks of our own,
+///     and the head can turn to look at the camera or another actor. <c>face …</c> (docs/re/ffx-exe.md, "Faces").
+///     </para>
 /// </summary>
-public static unsafe class RenderHook {
+public static unsafe partial class RenderHook {
     [StructLayout(LayoutKind.Sequential)]
     private struct DebugObject {
         public Matrix4x4 model;     // row-vector form, game space (System.Numerics' layout is the HLSL row_major one)
@@ -72,6 +76,7 @@ public static unsafe class RenderHook {
         public bool skin_ok;
         public ulong frames_replaced, draws_hidden, cutscene_draws_hidden, pose_failures, draw_failures, physics_failures;
         public string pose_note = "";
+        public Look? look;                            // A6: how its head turns to look at something (render_hook_face.cs)
     }
     private static readonly List<Replacement> _replacements = new();
 #if DEBUG
@@ -119,6 +124,7 @@ public static unsafe class RenderHook {
             _physics_reset = (delegate* unmanaged[Cdecl]<void>)pres;
             _physics_status = (delegate* unmanaged[Cdecl]<nint>)pst;
         }
+        load_face_exports(lib);
         load_note = "loaded";
         load_models(Path.Combine(mod_dir, "resources", "models"));
         return true;
@@ -134,7 +140,10 @@ public static unsafe class RenderHook {
                 using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(spec));
                 r.chr = doc.RootElement.GetProperty("chr").GetInt32();
                 if (!File.Exists(fxm)) { load_note += $"; {r.name}: no {Path.GetFileName(fxm)} (tools/render/fxm.py build)"; continue; }
-                (r.inverse_bind, r.parents, r.game_joints) = read_joints(fxm);
+                string[] names;
+                (r.inverse_bind, r.parents, r.game_joints, names) = read_joints(fxm);
+                if (doc.RootElement.TryGetProperty("face", out var face) && face.TryGetProperty("look", out var look))
+                    r.look = Look.create(look, names, r.parents, r.inverse_bind, r.game_joints, ref load_note);
                 fixed (char* p = fxm) r.model = _load_model(p);
                 r.bones = new float[r.inverse_bind.Length * 16];
                 r.world = new Matrix4x4[r.inverse_bind.Length];
@@ -145,20 +154,25 @@ public static unsafe class RenderHook {
         }
     }
 
-    /// <summary>The inverse bind matrices and parents of an .fxm file's joints, and how many are the game's (layout: tools/render/fxm.py).</summary>
-    private static (Matrix4x4[], int[], int) read_joints(string path) {
+    /// <summary>The inverse bind matrices, parents and names of an .fxm file's joints, and how many are the game's (layout: tools/render/fxm.py).</summary>
+    private static (Matrix4x4[], int[], int, string[]) read_joints(string path) {
         byte[] d = File.ReadAllBytes(path);
-        if (d.Length < 32 || d[0] != 'F' || d[1] != 'X' || d[2] != 'M' || d[3] != '3') throw new InvalidDataException("not an FXM3 file (tools/render/fxm.py build)");
+        if (d.Length < 32 || d[0] != 'F' || d[1] != 'X' || d[2] != 'M' || d[3] != '4') throw new InvalidDataException("not an FXM4 file (tools/render/fxm.py build)");
         int joints = BitConverter.ToInt32(d, 8), game = BitConverter.ToInt32(d, 28);
         if (d.Length < 32 + joints * 100 || game <= 0 || game > joints) throw new InvalidDataException("bad joint table");
         var ibm = new Matrix4x4[joints];
         var parents = new int[joints];
+        var names = new string[joints];
         fixed (byte* b = d)
             for (int j = 0; j < joints; j++) {
-                parents[j] = *(int*)(b + 32 + j * 100 + 32);
-                ibm[j] = Skeleton.load((float*)(b + 32 + j * 100 + 36));
+                byte* at = b + 32 + j * 100;
+                int len = 0;
+                while (len < 32 && at[len] != 0) len++;
+                names[j] = System.Text.Encoding.UTF8.GetString(at, len);
+                parents[j] = *(int*)(at + 32);
+                ibm[j] = Skeleton.load((float*)(at + 36));
             }
-        return (ibm, parents, game);
+        return (ibm, parents, game, names);
     }
 
     /// <summary>
@@ -185,6 +199,7 @@ public static unsafe class RenderHook {
         }
         r.draws_hidden++;
         if (bare_flip) r.cutscene_draws_hidden++;
+        face_capture(ctx, r, Array.IndexOf(r.index_buffers, ib));   // A6: if it is the face, what its eyes show
         return true;
     }
 
@@ -206,6 +221,8 @@ public static unsafe class RenderHook {
         if (inst == 0 || !Skeleton.game_pose(a, inst, out var world, out _)) { r.pose_note = "no pose"; return false; }
         if (world.Length != r.game_joints) { r.pose_note = $"game skeleton has {world.Length} joints, the model {r.game_joints}"; return false; }
         Array.Copy(world, r.world, world.Length);
+        // A6: the head turned towards what it looks at (before the chains, so the hair follows it)
+        r.look?.apply(r.world, Vector3.Transform(eye, GameCamera.WORLD));   // the camera's eye is in render space; WORLD is its own inverse
         // A5: our chain joints after the game's, posed by the hair and cloth simulation (or rigidly on their parents)
         if (r.world.Length > r.game_joints) {
             int posed = -1;
@@ -268,6 +285,8 @@ public static unsafe class RenderHook {
     public static void on_room_change() {
         GpuCameraHook.forget_buffers();
         if (_physics_reset != null) _physics_reset();
+        if (_face_reset != null) _face_reset();
+        foreach (var r in _replacements) r.look?.reset();
     }
 
     public static string replacement_status() {
@@ -275,7 +294,7 @@ public static unsafe class RenderHook {
         return string.Join("; ", _replacements.Select(r =>
             $"{r.name} (chr {r.chr}, slot {r.slot}, {r.index_buffers.Length} index buffers): {r.frames_replaced} frames replaced, " +
             $"{r.draws_hidden} draws hidden ({r.cutscene_draws_hidden} with cutscene constants), {r.pose_failures} pose failures ({r.pose_note}), {r.draw_failures} draw failures, " +
-            $"{r.physics_failures} frames with rigid chains")) + "; " + physics_status;
+            $"{r.physics_failures} frames with rigid chains")) + "; " + physics_status + "; " + face_status;
     }
 
     public static string physics_status => _physics_status == null ? "no physics exports" : Marshal.PtrToStringAnsi(_physics_status()) ?? "?";

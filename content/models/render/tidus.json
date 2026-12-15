@@ -78,6 +78,17 @@
       {"name": "shin_l", "joint": "SkeletonNode_92", "a": [0.85, -5.2, 0], "b": [0.85, -1.5, 0], "radius": 0.55}
     ]
   },
+  "face": {
+    "note": "Plan A6: the game draws Tidus's eyes as frames over the atlas (c001_anim_n0..n22: open, blinks, squints, frowns); the renderer mirrors the frames the game shows and adds blinks of its own. eye_rect is where n0 matches the atlas (94x60 pixels at 358, 699). look: the joints and eye point (model space, Y down, he faces -Z) the head turns with when it looks at something.",
+    "segment": 9,
+    "frames": "c001_anim_n{}_p0",
+    "count": 23,
+    "eye_rect": [0.3496, 0.6826, 0.4414, 0.7412],
+    "open": 0,
+    "half": 3,
+    "closed": 1,
+    "look": {"neck": "SkeletonNode_60", "head": "SkeletonNode_61", "eyes": [0, -16.8, -0.8]}
+  },
   "parts": [
     {"name": "hair", "segments": [0, 1, 2, 3], "two_sided": true, "strand": "v", "colour": [0.86, 0.72, 0.38]},
     {"name": "face", "segments": [9], "two_sided": true, "colour": [0.93, 0.74, 0.62]},

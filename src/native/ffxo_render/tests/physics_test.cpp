@@ -1,4 +1,4 @@
-// Offline checks of the chain solver (physics.h), without the game: scripts/test-physics.ps1 builds and runs it.
+// Offline checks of the chain solver (physics.h), without the game: scripts/test-render.ps1 builds and runs it.
 //
 //   physics_test [model.fxm]
 //

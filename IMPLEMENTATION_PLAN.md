@@ -258,6 +258,15 @@ These are art targets and performance guides, not limits imposed by the 32-bit p
      - In game (2026-12-15): Calm Lands field (standing, running, turning) and a battle. About 5,400 frames with no failures and no frames falling back to rigid chains; stretch at most 0.01%. The debug view shows the chains and colliders in place.
      - Not yet checked: a real room change (same reset path as the tested `physics reset`), cutscenes, and tuning by eye in motion. The hair is held tight by its 15° limit and hardly moves in wind.
 6. **A6 Faces:** facial retarget plus blinking and look-at.
+   - *Status:* built (`src/native/ffxo_render/face.h`, `src/ffxo.core/render_hook_face.cs`, the `face` command); see docs/re/ffx-exe.md, "Faces".
+     - The game animates eyes with texture frames laid over the face by its shader (up to six layers), and the mouth with two joints under the head. Our skin already follows the joints. So the "retarget" is: copy the game's eye layers onto our face each frame, and know which frame each is by its pixels (open, half, shut, ...). The model file (`FXM4`) carries the 23 eye frames with their hashes.
+     - Our own blink fills in when the game has not blinked for 6–10 s. Look-at (off by default) turns the neck and head toward the camera or an actor, within 60° of where the animation points the face, easing in and out. The hair follows it.
+     - In game (2026-12-15), Calm Lands field:
+       - The face draw carries the eye layers (the open frame at full weight, on the rectangle found offline). Of 3,694 draws, all were read back, with no pose or draw failures.
+       - The game blinks by itself about every 3.7 s, so our blink seldom fires.
+       - Forced long blinks show the shut-eye picture on our model, measured in the eye pixels (12 of 30 shots shut, none without our blinks).
+       - Looking at the camera turned the head 50° and back. Looking at an actor 108° away turned the head too, but over the shoulder, so the limit is capped at 90°.
+     - Not yet checked: cutscenes (talking, other eye frames), battles, and the game's blink frames on our face (too quick to catch at one shot a second). No close camera was available in the field, so the face was about 25 pixels wide in every shot.
 7. **A7 Full party** plus outfits; memory and performance pass on the heaviest scenes.
 
 ### 5.5 Risks

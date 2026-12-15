@@ -23,7 +23,7 @@ Status: 2026-12-01. Models decoded with our own tools (below); game files extrac
 | [tools/phyre/export_gltf.py](../../tools/phyre/export_gltf.py) | `.dae.phyre` → `.glb` (Y-up, metres; `--raw` keeps game units), one node per segment with cloth and palette data in node extras; `--json` writes a summary |
 | [tools/blender/render_preview.py](../../tools/blender/render_preview.py) | Headless Blender: overview (front, side, back) and a grid with each segment highlighted |
 | [tools/phyre/character.py](../../tools/phyre/character.py) | Rebuilds a model from an edited glTF file (see "Rebuilding a model"): `info`, `export`, `build`, `models`, `roundtrip [--glb]` |
-| [tools/render/fxm.py](../../tools/render/fxm.py) | The mod's own runtime model file (`.fxm`, plans A3–A5) from a spec in `content/models/render/`: `build` (with bind-pose, texture, tangent and chain checks), `info <file>`, `preview <name>` (the material map over the base texture: red subsurface, green hair, blue metal), `chains <name> [group]` (the hair and cloth chains and colliders, front and side); format in ffx-exe.md, "Skinned replacement", shading in "Character shading", physics in "Hair and cloth physics" |
+| [tools/render/fxm.py](../../tools/render/fxm.py) | The mod's own runtime model file (`.fxm`, plans A3–A6) from a spec in `content/models/render/`: `build` (with bind-pose, texture, tangent, chain and face-frame checks), `info <file>`, `preview <name>` (the material map over the base texture: red subsurface, green hair, blue metal), `chains <name> [group]` (the hair and cloth chains and colliders, front and side); format in ffx-exe.md, "Skinned replacement", shading in "Character shading", physics in "Hair and cloth physics", eyes in "Faces" |
 | [tools/render/chains.py](../../tools/render/chains.py) | Hair and cloth chains for `fxm.py` (plan A5): splits a group of vertices into strands, places a chain of new joints along each, re-weights the vertices onto them, and packs the chains and colliders |
 | [tools/blender/model_test_edit.py](../../tools/blender/model_test_edit.py) | Headless Blender: a test edit of an exported character (body subdivided, hair scaled, a hair layer re-weighted), or `--plain` for a no-edit pass |
 
@@ -147,14 +147,20 @@ What `fxm.py build` reads (Tidus: [tidus.json](../../content/models/render/tidus
 
 `c001`'s UVs all sit in 0..1 of the one atlas `c001.dds.phyre` (1024², DXT5, 11 mips, V = 0 at the top). Its alpha cuts out the hair strips, the lattice and the chains, so every part is alpha-tested. The material regions for Tidus were drawn by hand over the atlas: 39% cloth, 28% leather, 12% skin, 7% metal, 6% hair, 4% painted hair, 2.5% mail, 1% teeth, 0.1% eyes.
 
-## Faces: texture animation, not bones
-The 23 `c001_anim_*` textures plus `textureanimationchar.ags.phyre` strongly suggest that eyes and mouth are animated by **swapping texture regions**, as on PS2, rather than by face bones. To confirm: decode the `.ags.phyre` and watch which texture index is active while Tidus talks.
+## Faces: eye frames and two mouth joints
+**Eyes are texture frames; the mouth is bones.**
+- The 23 `c001_anim_*` textures (128 × 64, DXT5 or DXT1) are **eye and brow pictures** only: open, shut, half shut, squints, frowns, raised brows, with no mouth shapes. Six are the same picture.
+- The face shader lays up to six of them over rectangles of the atlas, with a weight each.
+- The mouth moves with two joints under the head (`SkeletonNode_63`, `SkeletonNode_64`), which the face segment is skinned to.
+- Details, and how our model mirrors them (plan A6), are in [ffx-exe.md](ffx-exe.md), "Faces".
 
-Consequence for workstream A (plan §5.2, "Faces"): our face rig is driven by the game's current texture-animation frame indices (e.g. mouth shape n, eye state m) mapped to blendshape weights, plus our own blinking/eye motion. Retargeting face bones may not apply.
+Consequence for workstream A (plan §5.2, "Faces"): a face rig for new art is driven by the game's jaw joints (mouth) and by which eye frame the game shows (each frame is recognised by its pixels), mapped to blendshapes, plus our own blinks and look-at.
+
+- `face` (A6, in the model spec): `segment`, `frames` (a texture name pattern with `{}` for 0..`count`−1), `count`, `eye_rect` (UVs on the base texture), the `open`, `half` and `closed` frames, and `look` (`neck` and `head` joint names, the `eyes` point in model space) for the look-at.
 
 
 ## Next steps
-1. Decode `.ags.phyre` and the per-frame texture-animation state on the live actor.
+1. Decode `.ags.phyre` (the game's eye animation set) if its timing is needed; the frames it shows are read at the draw instead (plan A6).
 2. Relate `.chr`/`.mgrp` (PS2 skeleton + motion) to the HD skeleton: do the `SkeletonNode_N` numbers match PS2 joint indices?
 3. Have the glTF exports carry their textures (`fxm.py` already reads them through `tools/phyre/texture.py`).
 4. Find where the cloth models (`m_clothmodelIndex`) are defined (likely another file next to the model).

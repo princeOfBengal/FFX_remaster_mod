@@ -30,17 +30,29 @@ from, and what each part of the texture is made of:
 - "parts": per group of segments: "two_sided" (light the side facing the camera; hair cards, thin cloth), "strand"
   ("v" or "u": which texture direction hair strands run along), "tint" (multiplies the base colour), "colour" (flat
   colour when there is no base texture). Segments not listed use the last part.
+- "physics": hair and cloth chains with their colliders (A5; tools/render/chains.py).
+- "face" (A6): the game's eye frames, so the renderer knows what the eyes it mirrors are doing and can blink them
+  itself: {"segment": 9, "frames": "c001_anim_n{}_p0", "count": 23, "eye_rect": [u0, v0, u1, v1], "open": 0,
+  "half": 3, "closed": 1}. "frames" names the game textures ({} = 0 .. count-1); each is stored with a hash of its
+  largest level, which the renderer matches against the textures the game binds at its face draw. "eye_rect" is where
+  the frames go on the base texture (its UVs) when the game binds none; "open", "half" and "closed" say which frames
+  those are (a blink is half, closed, half).
 
 The output, content/models/render/build/<name>.fxm, is made from the game's files, so it is gitignored. The core
 project ships it as resources/models/<name>.fxm, next to the spec.
 
 File layout (little-endian), all in the game's model space (Y down, game units):
-    header   'FXM2', version 2, joint count, vertex count, index count, submesh count, texture count, 1 reserved u32
+    header   'FXM4', version 4, joint count, vertex count, index count, submesh count, texture count, game joint count
+             (the first ones are the game's skeleton, the rest our chains)
     joints   per joint: name (32 bytes, NUL padded), parent (i32), inverse bind matrix (16 floats, the game's
              column-major layout, i.e. row-vector form when read row by row)
     submeshes per submesh (48 bytes): first index, index count, source segment, flags (u32 each; bit 0 two-sided,
              bit 1 strands along u), base, material and normal texture (i32 each, -1 = none), alpha cutoff (float),
              tint or flat colour (4 floats)
+    physics  the chains and colliders (tools/render/chains.py)
+    face     frame count (u32, 0 = none), face segment (i32), eye rectangle (4 floats), open, half and closed frame
+             (i32 each, -1 none); per frame: name (16 bytes, NUL padded), FNV-1a hash of its largest level (u32),
+             texture index (i32)
     textures per texture: DXGI format, width, height, mip levels, data bytes, 1 reserved (u32 each), then the levels
              largest first, back to back (block-compressed rows of 4x4 blocks, or 4 bytes a pixel)
     vertices per vertex (72 bytes): position (3 floats), normal (3 floats), tangent (3 floats + handedness, the sign
@@ -71,7 +83,9 @@ import chains  # noqa: E402
 
 SPECS = ROOT / "content" / "models" / "render"
 BUILD = SPECS / "build"
-MAGIC, VERSION = b"FXM3", 3
+MAGIC, VERSION = b"FXM4", 4
+FACE_HEAD = struct.Struct("<Ii4f3i")
+FACE_FRAME = struct.Struct("<16sIi")
 MAX_JOINTS = 256
 HEADER = struct.Struct("<4s7I")
 JOINT_BYTES = 32 + 4 + 64
@@ -212,6 +226,54 @@ def build_textures(spec: dict) -> tuple[list[TextureData], dict, list[str]]:
     return textures, index, notes
 
 
+def fnv1a(data: bytes) -> int:
+    """FNV-1a, 32 bits: the renderer hashes the textures the game binds the same way (src/native/ffxo_render/face.h)."""
+    h = 2166136261
+    for b in data:
+        h = ((h ^ b) * 16777619) & 0xFFFFFFFF
+    return h
+
+
+def build_face(spec: dict, textures: list[TextureData], segments: set[int]) -> tuple[bytes, list[str], list[str]]:
+    """The face block (A6) and its frame textures (added to `textures`): notes and problems."""
+    face = spec.get("face")
+    if not face:
+        return FACE_HEAD.pack(0, -1, 0, 0, 0, 0, -1, -1, -1), [], []
+    problems = []
+    count = int(face["count"])
+    seg = int(face["segment"])
+    rect = [float(x) for x in face["eye_rect"]]
+    if seg not in segments:
+        problems.append(f"face segment {seg} is not among the model's segments")
+    if not (0 <= rect[0] < rect[2] <= 1 and 0 <= rect[1] < rect[3] <= 1):
+        problems.append(f"face eye_rect {rect} is not a rectangle inside 0..1")
+    marks = {k: int(face.get(k, -1)) for k in ("open", "half", "closed")}
+    for k, v in marks.items():
+        if not -1 <= v < count:
+            problems.append(f"face {k} frame {v} is not one of its {count} frames")
+    frames = b""
+    hashes: dict[int, str] = {}
+    same = []
+    for i in range(count):
+        name = face["frames"].format(i)
+        t, _ = load_colour_texture("face", name, spec["source"], srgb=False)
+        h = fnv1a(t.levels[0])
+        if h in hashes:
+            same.append(f"{name} = {hashes[h]}")   # the game repeats some pictures; a match is taken as the first
+        else:
+            hashes[h] = name
+        short = name.encode("ascii")[-15:]
+        frames += FACE_FRAME.pack(short, h, len(textures))
+        textures.append(t)
+    block = FACE_HEAD.pack(count, seg, *rect, marks["open"], marks["half"], marks["closed"]) + frames
+    first = textures[-count] if count else None
+    notes = [f"face: segment {seg}, {count} frames ({first.width}x{first.height}, DXGI {first.fmt})" if first else "face: no frames",
+             "face: " + ", ".join(f"{k} {face['frames'].format(v)}" for k, v in marks.items() if v >= 0)]
+    if same:
+        notes.append("face: the same pictures: " + "; ".join(same))
+    return block, notes, problems
+
+
 def build_model(spec: dict) -> tuple[bytes, dict]:
     path, data = load(spec["source"])
     m = extract(Cluster(path, data))
@@ -287,6 +349,7 @@ def build_model(spec: dict) -> tuple[bytes, dict]:
             ibm_all.append([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -p[0], -p[1], -p[2], 1])   # bind: no turn, at p
     if len(names) > MAX_JOINTS:
         raise ValueError(f"{len(names)} joints: the renderer takes at most {MAX_JOINTS}")
+    face_block, face_notes, face_problems = build_face(spec, textures, set(seg_data))
 
     verts = bytearray()
     g = 0
@@ -304,13 +367,15 @@ def build_model(spec: dict) -> tuple[bytes, dict]:
     for sub in subs:
         out += sub
     out += phys.pack()
+    out += face_block
     for t in textures:
         out += t.pack()
     out += verts
     out += struct.pack(f"<{len(indices)}I", *indices)
     info = {"source": path, "joints": len(names), "game_joints": n_joints, "vertices": base, "triangles": len(indices) // 3,
             "submeshes": len(subs), "skipped": skipped, "textures": tex_notes, "physics": phys.notes,
-            "physics_problems": phys.problems, "strand_of": phys.strand_of, "chains": phys.chains, "colliders": phys.colliders}
+            "physics_problems": phys.problems, "strand_of": phys.strand_of, "chains": phys.chains, "colliders": phys.colliders,
+            "face": face_notes, "face_problems": face_problems}
     return bytes(out), info
 
 
@@ -364,6 +429,13 @@ def read(path: Path | bytes) -> dict:
                      "alpha_cutoff": cutoff, "colour": col})
         o += SUBMESH.size
     physics, o = chains.unpack(d, o)
+    count, seg, *rest = FACE_HEAD.unpack_from(d, o)
+    o += FACE_HEAD.size
+    face = {"segment": seg, "eye_rect": rest[:4], "open": rest[4], "half": rest[5], "closed": rest[6], "frames": []}
+    for _ in range(count):
+        name, h, tex = FACE_FRAME.unpack_from(d, o)
+        face["frames"].append({"name": name.split(b"\0")[0].decode("ascii"), "hash": h, "texture": tex})
+        o += FACE_FRAME.size
     textures = []
     for _ in range(nt):
         fmt, w, h, levels, size, _ = TEXHEAD.unpack_from(d, o)
@@ -375,8 +447,8 @@ def read(path: Path | bytes) -> dict:
     idx = list(struct.unpack_from(f"<{ni}I", d, o))
     if o + 4 * ni != len(d):
         raise ValueError(f"{path}: {len(d) - o - 4 * ni} bytes left over")
-    return {"joints": joints, "game_joints": ngame, "submeshes": subs, "physics": physics, "textures": textures,
-            "vertices": verts, "indices": idx}
+    return {"joints": joints, "game_joints": ngame, "submeshes": subs, "physics": physics, "face": face,
+            "textures": textures, "vertices": verts, "indices": idx}
 
 
 def check(path: Path) -> list[str]:
@@ -411,6 +483,20 @@ def check(path: Path) -> list[str]:
         problems.append("some of our own joints are in no chain")
     if any(not 0 <= c["joint"] < nj for c in ph["colliders"]):
         problems.append("a collider is on a joint that is not there")
+    fa = f["face"]
+    if fa["frames"]:
+        if not any(s["segment"] == fa["segment"] for s in f["submeshes"]):
+            problems.append(f"the face segment {fa['segment']} has no submesh")
+        for fr in fa["frames"]:
+            t = f["textures"][fr["texture"]] if 0 <= fr["texture"] < len(f["textures"]) else None
+            if t is None:
+                problems.append(f"face frame {fr['name']} names a texture that is not there")
+                continue
+            first = level_bytes(t["format"], t["width"], t["height"])
+            if fnv1a(t["data"][:first]) != fr["hash"]:
+                problems.append(f"face frame {fr['name']}: its hash is not that of its texture")
+        if any(not -1 <= fa[k] < len(fa["frames"]) for k in ("open", "half", "closed")):
+            problems.append("the face's open, half or closed frame is not one of its frames")
     for s in f["submeshes"]:
         if s["first"] + s["count"] > len(f["indices"]) or s["count"] % 3:
             problems.append(f"submesh at {s['first']} has a bad range")
@@ -460,9 +546,9 @@ def cmd_build(_a) -> None:
               + (f"; skipped {', '.join(info['skipped'])}" if info["skipped"] else ""))
         for t in info["textures"]:
             print(f"  {t}")
-        for t in info["physics"]:
+        for t in info["physics"] + info["face"]:
             print(f"  {t}")
-        problems += info["physics_problems"]
+        problems += info["physics_problems"] + info["face_problems"]
         for p in problems:
             print(f"  PROBLEM: {p}")
         if problems:
@@ -490,6 +576,10 @@ def cmd_info(a) -> None:
               f"{sim}; colliders {cols}")
     for i, c in enumerate(ph["colliders"]):
         print(f"  collider {i}: joint {c['joint']}, radius {c['radius']:g}, local {[round(x, 2) for x in c['a']]} - {[round(x, 2) for x in c['b']]}")
+    fa = f["face"]
+    if fa["frames"]:
+        marks = ", ".join(f"{k} {fa['frames'][fa[k]]['name']}" for k in ("open", "half", "closed") if fa[k] >= 0)
+        print(f"  face: segment {fa['segment']}, eye rectangle {[round(x, 4) for x in fa['eye_rect']]}, {len(fa['frames'])} frames ({marks})")
     for p in check(Path(a.file)):
         print(f"  PROBLEM: {p}")
 
